@@ -100,8 +100,8 @@ export function AgentPanel(props: { sync: SyncController; setup?: boolean }) {
       <Show when={agent.phase() === 'active'}>
         <h2>Agent connected</h2>
         <p>
-          Keep this tab open. Changes appear in Day. Disconnect in Settings, close this tab or let access
-          expire after 30 minutes.
+          Keep this tab open. Changes appear in Day. You can disconnect here or above the navigation bar.
+          Access ends when you close this tab or after 30 minutes.
         </p>
       </Show>
       <Show

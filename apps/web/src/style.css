@@ -48,6 +48,9 @@ body {
   overflow: hidden;
   height: 100%;
 }
+.app.agent-connected {
+  --clearance: calc(var(--nav-gap) + 136px);
+}
 main {
   overflow: auto;
   flex: 1;
@@ -1277,6 +1280,19 @@ footer button,
   user-select: none;
   -webkit-user-select: none;
   cursor: pointer;
+}
+.toast.agent-status {
+  cursor: default;
+  touch-action: auto;
+}
+.agent-status::before {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: #60d8b8;
 }
 .toast span {
   overflow: hidden;
