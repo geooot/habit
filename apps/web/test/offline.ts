@@ -404,7 +404,13 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
   await agent.goto(url)
   await agent.getByRole('button', { name: 'Start fresh' }).click()
   const prompt = await agent.getByLabel('Setup prompt').inputValue()
-  assert.match(prompt, /CLI cannot create goals/)
+  assert.match(prompt, /create the approved goals for me/)
+  assert.match(prompt, /paired with edit permission/)
+  assert.match(
+    prompt,
+    /habit create-goal --title "Morning walk" --repeat weekly --target 3 --key morning-walk/,
+  )
+  assert.match(prompt, /Never ask me to share codes or secrets/)
   await agent.getByRole('button', { name: 'Copy setup prompt' }).click()
   await agent.getByText('Prompt copied').waitFor()
   assert.equal(await agent.evaluate(() => navigator.clipboard.readText()), prompt)

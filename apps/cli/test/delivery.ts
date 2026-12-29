@@ -96,7 +96,34 @@ test(
       await page.getByRole('switch').click()
       await page.locator('input[role=switch]:not(:checked):enabled').waitFor()
       await pair('Laptop', 'log')
+      const goal = (target = '3') => [
+        'create-goal',
+        '--title',
+        'Morning walk',
+        '--repeat',
+        'weekly',
+        '--target',
+        target,
+        '--key',
+        'morning-walk',
+      ]
+      assert.match(await command('Laptop', ...goal()).result(1), /lacks goals access/)
+      await pair('Agent', 'edit')
+      const created = JSON.parse(await command('Agent', ...goal()).result())
+      assert.ok(created.pending && created.goalId && created.itemId)
+      assert.deepEqual(JSON.parse(await command('Agent', ...goal()).result()), created)
+      assert.match(await command('Agent', ...goal('4')).result(1), /Key already used/)
+      assert.match(await command('Agent', ...goal('0')).result(1), /positive whole number/)
+      const ownerId = JSON.parse(await command('Agent', 'devices').result()).find(
+        (device: { capabilities: string[] }) => device.capabilities.includes('manage'),
+      ).deviceId
+      await button('Listen for a connection').click()
+      await page.getByText('Listening', { exact: true }).waitFor()
+      await command('Agent', 'sync', '--peer', ownerId).result()
+      await page.getByText('Synced with device').waitFor()
       await button('Day').click()
+      await button('Add one to Morning walk').waitFor()
+      await page.getByText('0 of 3', { exact: true }).waitFor()
       await browser.setOffline(true)
       await button('Add one to Brush teeth').click()
       await page.getByText('1 of 2', { exact: true }).waitFor()

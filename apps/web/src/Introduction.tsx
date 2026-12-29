@@ -9,7 +9,7 @@ const benefits = [
   ['progress', 'See your progress', 'Follow your check-ins over time, even offline.'],
 ]
 const prompt =
-  'Help me plan my first Habit goals. Ask about my routine, then suggest up to three small goals with a name, repeat schedule and measurable target. Walk me through entering each in Habit using Create goal. The CLI cannot create goals. A paired CLI with permission can list due tasks and log simple check-ins. Do not run commands, request pairing codes or assume access to my data.'
+  'Create my first Habit goals for me. Ask about my routine, suggest up to three daily or weekly check-in goals, and wait for my approval. If I give you access to a Habit CLI paired with edit permission, create the approved goals for me. For example, run habit create-goal --title "Morning walk" --repeat weekly --target 3 --key morning-walk. Use a unique key per goal and reuse it on retries. Help me sync and verify the goals in Habit. Without access, guide me through private pairing with --access edit or manual setup. Never ask me to share codes or secrets.'
 
 export function Introduction(props: {
   sync: SyncController
@@ -40,7 +40,7 @@ export function Introduction(props: {
             {step() === 'welcome'
               ? 'Welcome to Habit'
               : step() === 'agent'
-                ? 'Plan with an agent'
+                ? 'Create goals with an agent'
                 : 'Sync your setup'}
           </h1>
         </header>
@@ -60,8 +60,8 @@ export function Introduction(props: {
           </Show>
           <Show when={step() === 'agent'}>
             <p>
-              Paste this prompt into an agent you trust to turn your routine into goals. You’ll add them in
-              Habit.
+              Paste this prompt into an agent you trust. It can suggest goals and create the ones you approve
+              using a paired Habit CLI.
             </p>
             <textarea
               aria-label="Setup prompt"
@@ -70,7 +70,10 @@ export function Introduction(props: {
               value={prompt}
               onFocus={(e) => e.currentTarget.select()}
             />
-            <p class="sub">No agent is connected. Only the prompt goes to your clipboard.</p>
+            <p class="sub">
+              No agent is connected. Only the prompt is copied. To allow goal creation, continue to Habit and
+              pair the CLI in Settings. Edit access also allows reading your history and editing entries.
+            </p>
             <p role="status">{feedback()}</p>
           </Show>
           <Show when={step() === 'pair'}>

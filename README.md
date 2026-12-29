@@ -21,7 +21,7 @@ Open [Habit on loopback](http://127.0.0.1:8787). This serves the production PWA 
 
 ## Try a few goals
 
-Choose **Start fresh** on first launch. You can copy a generic planning prompt for an agent you trust or choose **Skip and set up manually** to go straight to Day. Habit sends nothing to an agent. Use **Create goal** to set a recurring rule. Day shows the tasks due under that rule.
+Choose **Start fresh** on first launch. You can copy a prompt asking a trusted agent to plan and create goals you approve or choose **Skip and set up manually** to go straight to Day. Habit sends nothing to an agent. Use **Create goal** to set a recurring rule. Day shows the tasks due under that rule.
 
 | Goal | How to set it up |
 | --- | --- |
@@ -70,7 +70,20 @@ pnpm habit log --item ITEM_ID --key morning-brush-2027-01-06 --date 2027-01-06
 pnpm habit sync --peer DEVICE_ID
 ```
 
-Use a scheduled date for your own goal. Logging and reading work offline. The CLI currently logs simple check-ins. Use the web app for typed entries, repeated rows and corrections. The MCP and Lose It! clients remain planned.
+Use a scheduled date for your own goal. Logging and reading work offline. The CLI supports simple check-ins and daily or weekly check-in goals. Use the web app for typed entries, repeated rows and corrections. The MCP and Lose It! clients remain planned.
+
+## Create goals with an agent
+
+An agent with access to a paired CLI can create goals for you. **Edit access also allows reading your full history and editing entries.** Only grant it to a trusted device. The setup prompt contains no personal data. Review the proposed goals before authorizing the agent to create them.
+
+To set up a separate CLI profile, run the pairing command yourself with your Habit origin. Continue to Habit, open Settings and enter the code privately. Compare the verification text and approve on both devices. Existing read and log profiles keep their permissions.
+
+```sh
+pnpm habit --dir "$HOME/.local/share/habit-agent" pair --server http://127.0.0.1:8787 --access edit --label Agent
+pnpm habit --dir "$HOME/.local/share/habit-agent" create-goal --title "Morning walk" --repeat weekly --target 3 --key morning-walk
+```
+
+Use `daily` or `weekly` and a positive whole number of check-ins. The start date defaults to today in the account time zone. Optional flags include `--date YYYY-MM-DD` and `--emoji`. Reuse the same key for retries only. Goals save locally. To deliver them, select **Listen for a connection** in Settings, then use `devices` and `sync --peer DEVICE_ID` with the same CLI profile. Check Day in Habit.
 
 ## Storage and trust
 

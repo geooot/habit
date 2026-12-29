@@ -8,6 +8,7 @@ import { installPolyfill } from 'werift/polyfill/dom'
 import {
   addLocal,
   connect,
+  createCountGoal,
   dayView,
   enroll,
   enrollment,
@@ -17,6 +18,7 @@ import {
   pairingCode,
   pairingRoom,
   projectPeer,
+  requireCapability,
   synchronize,
   type Access,
   type Installation,
@@ -24,11 +26,13 @@ import {
 import { openStore } from './store.ts'
 
 const help = `habit [--dir DIRECTORY] COMMAND
-  pair --server https://habit.example --access sync|read|log --label NAME
+  pair --server https://habit.example --access sync|read|log|edit --label NAME
   devices                         List paired device IDs and capabilities
   serve                           Listen for authenticated peer connections
   sync --peer ID                  Connect to one listening device
   due [--date YYYY-MM-DD]         Read local progress as JSON
+  create-goal --title NAME --repeat daily|weekly --target COUNT --key ID [--emoji EMOJI] [--date YYYY-MM-DD]
+                                  Create a check-in goal offline (edit access)
   log --item ID --key ID [--date YYYY-MM-DD]   Log a simple check offline`
 async function main() {
   const { values, positionals } = parseArgs({
@@ -42,6 +46,10 @@ async function main() {
       date: { type: 'string' },
       key: { type: 'string' },
       item: { type: 'string' },
+      title: { type: 'string' },
+      repeat: { type: 'string' },
+      target: { type: 'string' },
+      emoji: { type: 'string' },
       help: { type: 'boolean' },
     },
   })
@@ -73,7 +81,8 @@ async function main() {
     if (command === 'pair') {
       if (state) throw new Error('Already paired. Use another profile directory to keep this one.')
       const access = values.access ?? 'read'
-      if (!['sync', 'read', 'log'].includes(access)) throw new Error('Choose sync, read or log access.')
+      if (!['sync', 'read', 'log', 'edit'].includes(access))
+        throw new Error('Choose sync, read, log or edit access.')
       const keys = await enrollment(values.label ?? 'Habit CLI', access as Access)
       const code = pairingCode()
       const linkPromise = connect(server, await pairingRoom(code), false, stop.signal, 120000)
@@ -144,6 +153,52 @@ async function main() {
     const projection = await projectPeer(state.peer, state.profile)
     const { snapshot } = projection
     const date = values.date ?? localDate(new Date().toISOString(), snapshot.timeZone)
+    if (command === 'create-goal') {
+      requireCapability(member(state.profile).device, snapshot.accountId, 'goals')
+      const title = values.title?.trim()
+      const target = Number(values.target)
+      const emoji = values.emoji ?? '🎯'
+      if (!title || !values.key?.trim()) throw new Error('Supply both --title and --key.')
+      if (values.repeat !== 'daily' && values.repeat !== 'weekly')
+        throw new Error('Choose --repeat daily or weekly.')
+      if (!Number.isSafeInteger(target) || target < 1)
+        throw new Error('Supply a positive whole number of check-ins for --target.')
+      const weekly = values.repeat === 'weekly'
+      const id = state.profile.deviceId + '/' + values.key
+      const existing = projection.operations.find((o) => o.id === id)
+      let revision
+      if (existing) {
+        const original = existing.change.kind === 'revision' && existing.change.revision
+        const test = original && original.items[0].target.test
+        if (
+          !original ||
+          !test ||
+          test.op !== 'atLeast' ||
+          test.value !== target ||
+          original.title !== title ||
+          original.emoji !== emoji ||
+          (original.schedule.kind === 'week') !== weekly ||
+          (values.date !== undefined && original.effectiveFrom !== date)
+        )
+          throw new Error('Key already used with different input.')
+        revision = original
+      } else {
+        const next = createCountGoal(snapshot, { title, emoji, target, start: date, weekly })
+        const operation = { ...next.lastOperation!, id }
+        revision = next.revisions.at(-1)!
+        const peer = await addLocal(state.peer, state.profile, operation)
+        await persist({ ...state, peer, pending: [...state.pending, id] })
+      }
+      console.log(
+        JSON.stringify({
+          id,
+          goalId: revision.goalId,
+          itemId: revision.items[0].itemId,
+          pending: state.pending.includes(id),
+        }),
+      )
+      return
+    }
     const view = dayView(snapshot, date)
     if (command === 'due') {
       console.log(
