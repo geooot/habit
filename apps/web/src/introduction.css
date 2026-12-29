@@ -24,7 +24,8 @@ main.intro {
   font-size: clamp(30px, 7vw, 40px);
   text-wrap: balance;
 }
-.intro-content {
+.intro-content,
+.intro-welcome {
   display: grid;
   gap: clamp(12px, 2.6vh, 24px);
   min-width: 0;
@@ -93,4 +94,20 @@ main.intro {
     width: min(100%, 410px);
     justify-self: center;
   }
+}
+
+.intro-actions .install {
+  color: var(--sub);
+  font-size: 14px;
+}
+.install-guide h2,
+.install-guide h3 {
+  margin: 16px 0 6px;
+}
+.install-guide h3 {
+  font-size: 16px;
+  color: var(--purple);
+}
+.install-guide p {
+  line-height: 1.5;
 }

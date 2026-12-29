@@ -1,4 +1,5 @@
 const paths = {
+  homeScreen: 'M8 3h8a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3ZM9 11h6m-3-3v6m-1 4h2',
   plus: 'M12 5v14M5 12h14',
   tick: 'M5 12l4 4L19 6',
   next: 'm9 6 6 6-6 6',

@@ -355,3 +355,51 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
   await agent.getByRole('navigation').waitFor()
   assert.equal(await agent.locator('.goal-tip').count(), 0)
 })
+
+test('home screen setup is optional, uses each browser prompt once and hides in standalone mode', async (t) => {
+  const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
+  t.after(() => server.close())
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROME,
+    channel: process.env.CHROME ? undefined : 'chrome',
+  })
+  t.after(() => browser.close())
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  })
+  page.setDefaultTimeout(4500)
+  const install = page.getByRole('button', { name: 'Add to Home Screen' })
+  await page.goto(server.resolvedUrls!.local[0])
+  await install.waitFor()
+  // Headless Chrome does not expose the operating system install dialog.
+  async function offer(outcome: 'dismissed' | 'accepted') {
+    await page.evaluate((outcome) => {
+      const event = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), {
+        prompt: async () => {
+          document.body.dataset.choice = outcome
+        },
+        userChoice: Promise.resolve({ outcome }),
+      })
+      window.dispatchEvent(event)
+    }, outcome)
+  }
+  await offer('dismissed')
+  await install.click()
+  assert.equal(await page.locator('body').getAttribute('data-choice'), 'dismissed')
+  await install.click()
+  const guide = page.getByRole('dialog')
+  await guide.getByText('iPhone or iPad').waitFor()
+  await guide.getByRole('button', { name: 'Done' }).click()
+  await page.getByRole('button', { name: 'Start fresh' }).click()
+  await page.getByRole('button', { name: 'Back' }).click()
+  await offer('accepted')
+  await install.click()
+  await install.waitFor({ state: 'hidden' })
+  assert.equal(await page.locator('body').getAttribute('data-choice'), 'accepted')
+  await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }))
+  await page.reload()
+  await page.getByRole('button', { name: 'Sync an existing setup' }).waitFor()
+  assert.equal(await install.count(), 0)
+})

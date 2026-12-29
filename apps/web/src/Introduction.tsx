@@ -1,3 +1,4 @@
+import { HomeScreen } from './HomeScreen'
 import { createSignal, Show } from 'solid-js'
 import { SyncActivity, type SyncController } from './Settings'
 import './introduction.css'
@@ -44,7 +45,7 @@ export function Introduction(props: {
           </h1>
         </header>
         <div class="intro-content">
-          <Show when={step() === 'welcome'}>
+          <div class="intro-welcome" hidden={step() !== 'welcome'}>
             {benefits.map(([id, title, detail]) => (
               <div class="benefit">
                 <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">
@@ -63,8 +64,9 @@ export function Introduction(props: {
               <button class="link" onClick={pair}>
                 Sync an existing setup
               </button>
+              <HomeScreen />
             </div>
-          </Show>
+          </div>
           <Show when={step() === 'agent'}>
             <p>
               Paste this prompt into an agent you trust to turn your routine into goals. You’ll add them in
