@@ -539,7 +539,7 @@
     #habit .track:after {
       content: '';
       display: block;
-      height: var(--travel);
+      height: calc(var(--travel) - var(--open));
     }
     #habit .snap {
       position: absolute;
@@ -548,7 +548,7 @@
       scroll-snap-align: start;
       pointer-events: none;
     }
-    #habit .snap.month-stop {
+    #habit .snap.week-stop {
       top: var(--travel);
       bottom: 0;
       height: auto;
@@ -556,8 +556,8 @@
     #habit .sheet {
       position: sticky;
       top: 0;
-      min-height: var(--screen);
-      padding-bottom: calc(var(--clearance) + var(--room) - var(--open));
+      min-height: calc(var(--screen) + var(--open));
+      padding-bottom: var(--clearance);
     }
     #habit .labels {
       display: grid;
@@ -1139,6 +1139,7 @@
         const first = monday(monthStart(month))
         const count = Math.ceil((monthStart(month, 1) - first) / 7)
         const selectedRow = Math.min(count - 1, Math.max(0, (monday(day) - first) / 7))
+        const travel = (count - 1) * rowHeight
         const heading = `<div class="mast">
           <div class="hero">${scene}<h1>${dname}</h1>${button('toggle', 'Show month', long(day) + icon('down', 15), 'date')}</div>
           <div class="head" inert><h2>${fmt(month, { month: 'long', year: 'numeric' })}</h2><div>${button('prev', 'Previous month', icon('back'), 'action')}${button('next', 'Next month', icon('next'), 'action')}</div></div>
@@ -1152,8 +1153,8 @@
             .filter((t) => open(t) && t.kind !== 'sets')
             .map(row)
             .join('') + (gym.some(open) ? routine(gym) : '')
-        return `<div class="track" data-index="${selectedRow}" style="--room:${(count - 1) * rowHeight}px">
-          <div class="snap"></div><div class="snap month-stop"></div>
+        return `<div class="track" data-index="${selectedRow}" style="--travel:${travel}px">
+          <div class="snap"></div><div class="snap week-stop"></div>
           <div class="sheet">
           <div id="swipe">${heading}<div class="calendar">${cal}${button('toggle', 'Show month', icon('down', 18), 'grip')}</div></div>
           <div class="pad">${day !== today ? `<div class="split"><b>${fmt(day, { weekday: 'short', month: 'short', day: 'numeric' })}</b>${button('today', 'Go to today', 'Today', 'link')}</div>` : ''}
@@ -1326,26 +1327,26 @@
  ${group(recent.map((e) => `<div class="row">${button('visit:' + logs.indexOf(e), long(e.d), symbol(t) + `<span class="copy">${fmt(e.d, { weekday: 'short', month: 'short', day: 'numeric' })}<small>${e.sets ? e.sets.length + ' sets' : num(e.v) + ' ' + esc(t.unit || 'entry')}${e.diff ? ' · Difficulty ' + e.diff + '/5' : ''}</small></span>`, 'body')}${icon('next', 17)}</div>`).join('') || '<p class="message">No entries yet</p>')}</div>`
         )
       }
-      const rowHeight = 48,
-        travel = 4 * rowHeight
+      const rowHeight = 48
       const motion = matchMedia('(prefers-reduced-motion: reduce)')
+      // Offset from the week snap point. Null opens a new month at its first row.
       let track,
+        travel,
         dayY = 0
-      main.style.setProperty('--travel', travel + 'px')
       main.style.setProperty('--week-height', rowHeight + 'px')
       // The browser owns momentum and snapping. Only the visible rows and header change while scrolling.
       function syncCalendar() {
         if (!track) return
-        dayY = Math.max(0, main.scrollTop)
-        if (dayY >= travel && track.dataset.open === 'true') return
-        const fraction = Math.min(1, dayY / travel)
+        dayY = Math.max(0, main.scrollTop) - travel
+        if (dayY >= 0 && track.dataset.collapsed === 'true') return
+        const fraction = Math.max(0, -dayY / travel)
         expanded = fraction >= 0.5
         const p = motion.matches ? Number(expanded) : fraction
         const rows = track.querySelectorAll('.week')
         const index = Number(track.dataset.index)
         const shift = index * rowHeight * (1 - p)
         const extra = (rows.length - 1) * rowHeight * p
-        track.dataset.open = String(dayY >= travel)
+        track.dataset.collapsed = String(dayY >= 0)
         track.style.setProperty('--progress', p)
         track.style.setProperty('--open', extra + 'px')
         track.style.setProperty('--shift', -shift + 'px')
@@ -1357,7 +1358,7 @@
         const handle = track.querySelector('.grip')
         handle.setAttribute('aria-expanded', expanded)
         handle.setAttribute('aria-label', expanded ? 'Close month' : 'Show month')
-        if (!dayY && monthStart(month) !== monthStart(day)) {
+        if (dayY >= 0 && monthStart(month) !== monthStart(day)) {
           month = day
           render()
         }
@@ -1367,11 +1368,10 @@
       new ResizeObserver(resize).observe(main)
       motion.addEventListener('change', syncCalendar)
       function scrollCalendar(open) {
-        main.scrollTo({ top: open ? travel : 0, behavior: motion.matches ? 'instant' : 'smooth' })
+        main.scrollTo({ top: open ? 0 : travel, behavior: motion.matches ? 'instant' : 'smooth' })
       }
       function render() {
-        const y = page === 'Day' ? dayY : 0
-        if (page === 'Day' && y === 0) month = day
+        if (page === 'Day' && dayY !== null && dayY >= 0) month = day
         main.classList.toggle('agenda', page === 'Day')
         main.innerHTML = { Day: home, Goals: goals, Progress: progress, Detail: detail, Build: builder }[
           page
@@ -1386,8 +1386,11 @@
           .join('')
         track = main.querySelector('.track')
         resize()
-        if (track) track.style.setProperty('--open', '0px')
-        main.scrollTop = y
+        if (track) {
+          travel = parseFloat(track.style.getPropertyValue('--travel'))
+          track.style.setProperty('--open', '0px')
+        }
+        main.scrollTop = track && dayY !== null ? Math.max(0, travel + dayY) : 0
         syncCalendar()
         if (page === 'Build') preview()
       }
@@ -1421,7 +1424,7 @@
           case 'prev':
           case 'next':
             month = monthStart(month, a === 'next' ? 1 : -1)
-            dayY = travel
+            dayY = null
             break
           case 'day':
           case 'today':
@@ -1429,6 +1432,7 @@
             day = a === 'today' ? today : a === 'week' && monday(day) === i ? day : i
             showWeek = a === 'week'
             month = day
+            if (expanded) dayY = null
             render()
             scrollCalendar(false)
             return

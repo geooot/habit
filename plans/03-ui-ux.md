@@ -24,7 +24,7 @@ Keep the selected date visible above the tasks. A small landscape marks the top 
 | Horizontal swipe across the strip | Move one week, keeping the weekday. Month arrows provide a tap alternative for reaching other dates. |
 | Month date | Collapse to that date. Today returns to the current day. Keep the same Monday-first layout, with the week number at the left. |
 
-Swipe up anywhere on Day to reveal the month. The sheet stays sticky while the selected week moves into its place in the grid. Earlier and later weeks appear progressively above and below it. The first 192 px of scroll map to this transition. At the month snap point, keep scrolling to read the tasks. Reverse the motion to return to the week. Use proximity snapping so the task list can stop freely. Keep clipped dates out of keyboard navigation and switch directly between views with reduced motion enabled.
+Day opens at the week snap point. Pull down at the top of the list to reveal the month. The sheet stays sticky while earlier and later weeks appear around the selected week. Each additional row takes 48 px of travel. Swipe up to collapse the month, then continue through the tasks in the same motion. Use proximity snapping so the task list can stop freely. Keep clipped dates out of keyboard navigation and switch directly between views with reduced motion enabled.
 
 Use the [shared scoring rules](01-data-model.md#evaluation) everywhere. Announce progress as text for assistive technology. A day with no assignments is neutral. Future work stays visible as a preview, with logging disabled. Closed windows allow backfill using their original revision.
 

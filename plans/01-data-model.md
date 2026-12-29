@@ -202,7 +202,7 @@ Use one shared projection for the week strip, expanded month, CLI and MCP. Input
 
 **Check-off.** A simple check or +1 can save immediately with Undo and an optional difficulty action. When fields are needed, open a dedicated entry page prefilled with date, task and units. Cancel writes nothing. On save, return to the same selected date and recompute ordering. A partial log leaves the task available.
 
-**Month and metrics.** Swipe up or tap to expand the calendar into week rows with the same leading week cells and daily rings. Count a week spanning two months only once in summaries, using its start date. Goal management previews the next due dates before saving. Charts expose recorded metrics, aggregate values, target history and difficulty. Exclude missing samples from averages and distinguish unrecorded days from measured zeros.
+**Month and metrics.** Pull down or tap to expand the calendar into week rows with the same leading week cells and daily rings. Count a week spanning two months only once in summaries, using its start date. Goal management previews the next due dates before saving. Charts expose recorded metrics, aggregate values, target history and difficulty. Exclude missing samples from averages and distinguish unrecorded days from measured zeros.
 
 ## Storage and clients
 
