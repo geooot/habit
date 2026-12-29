@@ -1,17 +1,17 @@
-import { connect, type Channel, type Installation, type Persist, synchronize } from '@habit/client'
+import {
+  liveChannel,
+  liveRoom,
+  connect,
+  type Channel,
+  type Installation,
+  type Persist,
+  synchronize,
+} from '@habit/client'
 
 type LiveOptions = {
   state: () => Installation
   writer: (source: string) => Persist
   changed: (id: string, connected: boolean) => void
-}
-
-// Two browsers independently choose opposite WebRTC roles in a room unique
-// to this pair. A waiting browser never takes the CLI's one-shot listen slot.
-async function roomFor(account: string, local: string, remote: string) {
-  const key = JSON.stringify(['habit-live-v1', account, ...[local, remote].sort()])
-  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
 type Ticket = ReturnType<typeof Promise.withResolvers<void>>
@@ -26,7 +26,7 @@ function follow(id: string, options: LiveOptions) {
   let failures = 0
   const profile = options.state().profile
   const offer = profile.deviceId < id
-  const room = roomFor(profile.accountId, profile.deviceId, id)
+  const room = liveRoom(profile.accountId, profile.deviceId, id)
 
   function reject(error: unknown) {
     for (const ticket of [...queued, ...active]) ticket.reject(error)
@@ -59,15 +59,7 @@ function follow(id: string, options: LiveOptions) {
         link.close()
       }
     }, 30000)
-    const channel: Channel = {
-      ...link,
-      async receive() {
-        for (;;) {
-          const frame = await link.receive()
-          if (frame !== '!ping') return frame
-        }
-      },
-    }
+    const channel = liveChannel(link)
     try {
       start()
       for (;;) {

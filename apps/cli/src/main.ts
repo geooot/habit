@@ -7,28 +7,25 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { installPolyfill } from 'werift/polyfill/dom'
 import encodeQR from 'qr'
 import {
-  addLocal,
   connect,
-  createCountGoal,
-  dayView,
   enroll,
   enrollment,
-  localDate,
-  logCheck,
   member,
   pairingCode,
   pairingQR,
   pairingRoom,
-  projectPeer,
-  requireCapability,
   synchronize,
   type Access,
   type Installation,
 } from '@habit/client'
+import { actions } from '@habit/client/actions'
 import { openStore } from './store.ts'
 
 const help = `habit [--dir DIRECTORY] COMMAND
   pair --server https://habit.example --access sync|read|log|edit --label NAME
+  mcp pair --server ORIGIN [--access read|log|edit] [--label NAME]
+                                  Pair a separate agent profile interactively
+  mcp serve                       Start the paired stdio MCP server
   devices                         List paired device IDs and capabilities
   serve                           Listen for authenticated peer connections
   sync --peer ID                  Connect to one listening device
@@ -55,12 +52,14 @@ async function main() {
       help: { type: 'boolean' },
     },
   })
-  const [command] = positionals
+  const mcp = positionals[0] === 'mcp'
+  const command = positionals[mcp ? 1 : 0]
   if (values.help || !command) {
     console.log(help)
     return
   }
-  const store = await openStore(values.dir ?? join(homedir(), '.local', 'share', 'habit'))
+  if (mcp && (positionals.length !== 2 || !['pair', 'serve'].includes(command))) throw new Error(help)
+  const store = await openStore(values.dir ?? join(homedir(), '.local', 'share', mcp ? 'habit-mcp' : 'habit'))
   const uninstall = installPolyfill({
     mediaRegister: [],
     peerConnectionConfig: {
@@ -74,6 +73,8 @@ async function main() {
   process.once('SIGTERM', () => stop.abort())
   try {
     const server = store.data?.server ?? values.server
+    if (mcp && !store.data && command === 'serve')
+      throw new Error('Pair first with habit mcp pair --server ORIGIN --access edit.')
     if (!server) throw new Error('Pair first using --server and --access.')
     let state = store.data?.state
     async function persist(next: Installation) {
@@ -85,7 +86,8 @@ async function main() {
       const access = values.access ?? 'read'
       if (!['sync', 'read', 'log', 'edit'].includes(access))
         throw new Error('Choose sync, read, log or edit access.')
-      const keys = await enrollment(values.label ?? 'Habit CLI', access as Access)
+      if (mcp && access === 'sync') throw new Error('MCP requires read, log or edit access.')
+      const keys = await enrollment(values.label ?? (mcp ? 'Habit agent' : 'Habit CLI'), access as Access)
       const code = pairingCode()
       const linkPromise = connect(server, await pairingRoom(code), false, stop.signal, 120000)
       if (process.stderr.isTTY && process.stderr.columns >= 74)
@@ -120,6 +122,12 @@ async function main() {
       return
     }
     if (!state) throw new Error('No paired profile.')
+    if (mcp) {
+      if (!state.profile.secret) throw new Error('This device can sync encrypted records only.')
+      const { serve } = await import('./mcp.ts')
+      await serve(server, () => state!, persist, stop)
+      return
+    }
     if (command === 'devices') {
       console.log(JSON.stringify(state.profile.members.map((m) => ({ ...m.device, label: m.label }))))
       return
@@ -153,93 +161,23 @@ async function main() {
       } while (!target && !stop.signal.aborted)
       return
     }
-    if (!state.profile.secret) throw new Error('This device can sync encrypted records only.')
-    const projection = await projectPeer(state.peer, state.profile)
-    const { snapshot } = projection
-    const date = values.date ?? localDate(new Date().toISOString(), snapshot.timeZone)
+    const local = await actions(state, persist, values.date)
     if (command === 'create-goal') {
-      requireCapability(member(state.profile).device, snapshot.accountId, 'goals')
+      const { repeat, emoji, date, key } = values
       const title = values.title?.trim()
       const target = Number(values.target)
-      const emoji = values.emoji ?? '🎯'
-      if (!title || !values.key?.trim()) throw new Error('Supply both --title and --key.')
-      if (values.repeat !== 'daily' && values.repeat !== 'weekly')
-        throw new Error('Choose --repeat daily or weekly.')
+      if (!title || !key?.trim()) throw new Error('Supply both --title and --key.')
+      if (repeat !== 'daily' && repeat !== 'weekly') throw new Error('Choose --repeat daily or weekly.')
       if (!Number.isSafeInteger(target) || target < 1)
         throw new Error('Supply a positive whole number of check-ins for --target.')
-      const weekly = values.repeat === 'weekly'
-      const id = state.profile.deviceId + '/' + values.key
-      const existing = projection.operations.find((o) => o.id === id)
-      let revision
-      if (existing) {
-        const original = existing.change.kind === 'revision' && existing.change.revision
-        const test = original && original.items[0].target.test
-        if (
-          !original ||
-          !test ||
-          test.op !== 'atLeast' ||
-          test.value !== target ||
-          original.title !== title ||
-          original.emoji !== emoji ||
-          (original.schedule.kind === 'week') !== weekly ||
-          (values.date !== undefined && original.effectiveFrom !== date)
-        )
-          throw new Error('Key already used with different input.')
-        revision = original
-      } else {
-        const next = createCountGoal(snapshot, { title, emoji, target, start: date, weekly })
-        const operation = { ...next.lastOperation!, id }
-        revision = next.revisions.at(-1)!
-        const peer = await addLocal(state.peer, state.profile, operation)
-        await persist({ ...state, peer, pending: [...state.pending, id] })
-      }
-      console.log(
-        JSON.stringify({
-          id,
-          goalId: revision.goalId,
-          itemId: revision.items[0].itemId,
-          pending: state.pending.includes(id),
-        }),
-      )
-      return
+      return console.log(JSON.stringify(await local.create({ title, repeat, target, emoji, date, key })))
     }
-    const view = dayView(snapshot, date)
-    if (command === 'due') {
-      console.log(
-        JSON.stringify({
-          date,
-          ...view,
-          pending: state.pending.length,
-          lastSync: state.lastSync,
-          unreadable: projection.unreadable,
-        }),
-      )
-      return
-    }
+    if (command === 'due') return console.log(JSON.stringify(local.due()))
     if (command === 'log') {
-      if (!values.item || !values.key) throw new Error('Supply both --key and --item.')
-      const id = state.profile.deviceId + '/' + values.key
-      const existing = projection.operations.find((o) => o.id === id)
-      if (existing) {
-        if (
-          existing.change.kind !== 'log' ||
-          existing.change.entry.itemId !== values.item ||
-          (values.date && existing.change.entry.activityDate !== date)
-        )
-          throw new Error('Key already used with different input.')
-        console.log(
-          JSON.stringify({ id, entryId: existing.change.entry.entryId, pending: state.pending.includes(id) }),
-        )
-        return
-      }
-      const task = [...view.daily, ...view.weekly].find((task) => task.itemId === values.item)
-      if (!task) throw new Error('Unknown or unscheduled item.')
-      const next = logCheck(snapshot, task, date)
-      const operation = { ...next.lastOperation!, id }
-      const peer = await addLocal(state.peer, state.profile, operation)
-      await persist({ ...state, peer, pending: [...state.pending, id] })
-      console.log(JSON.stringify({ id, entryId: next.entries.at(-1)!.entryId, pending: true }))
-      return
+      if (!values.item || !values.key?.trim()) throw new Error('Supply both --key and --item.')
+      return console.log(
+        JSON.stringify(await local.log({ itemId: values.item, key: values.key, date: values.date })),
+      )
     }
     throw new Error(help)
   } finally {

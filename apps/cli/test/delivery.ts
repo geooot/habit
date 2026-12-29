@@ -1,3 +1,5 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -108,6 +110,29 @@ test(
         'morning-walk',
       ]
       assert.match(await command('Laptop', ...goal()).result(1), /lacks goals access/)
+      const restricted = new Client({ name: 'restricted', version: '1' })
+      try {
+        await restricted.connect(
+          new StdioClientTransport({
+            command: process.execPath,
+            args: ['dist/main.js', '--dir', join(dir, 'Laptop'), 'mcp', 'serve'],
+          }),
+        )
+        const denied = await restricted.callTool({
+          name: 'habit_create_goal',
+          arguments: { title: 'Walk', repeat: 'daily', target: 1, key: 'walk' },
+        })
+        assert.equal(denied.isError, true)
+        assert.deepEqual(denied.structuredContent, { error: 'access_denied' })
+        const edit = await restricted.callTool({
+          name: 'habit_update_goal',
+          arguments: { goalId: 'any', emoji: '🪥', key: 'change-icon' },
+        })
+        assert.equal(edit.isError, true)
+        assert.deepEqual(edit.structuredContent, { error: 'access_denied' })
+      } finally {
+        await restricted.close()
+      }
       await pair('Agent', 'edit')
       const created = JSON.parse(await command('Agent', ...goal()).result())
       assert.ok(created.pending && created.goalId && created.itemId)
@@ -411,5 +436,104 @@ test(
     await both('2 of 2 · Done')
     await tabs('Settings')
     await both('Connected')
+  },
+)
+
+test(
+  'Settings pairs a stdio MCP peer and exchanges goals and check-ins with the owner',
+  { timeout: 80000 },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'habit-mcp-'))
+    const server = await listen()
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
+      channel: process.env.CHROME ? undefined : 'chrome',
+    })
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    page.setDefaultTimeout(15000)
+    const args = ['dist/main.js', '--dir', dir, 'mcp']
+    const pair = spawn(process.execPath, [...args, 'pair', '--server', server.url, '--access', 'edit'])
+    const paired = once(pair, 'close')
+    const client = new Client({ name: 'habit-test', version: '1' })
+    t.after(async () => {
+      pair.kill()
+      await client.close()
+      await browser.close()
+      await server.close()
+      await rm(dir, { recursive: true, force: true })
+    })
+    let output = ''
+    pair.stderr.on('data', (chunk) => (output += chunk))
+    async function wait(pattern: RegExp) {
+      for (let i = 0; i < 300; i++) {
+        const found = pattern.exec(output)
+        if (found) return found[1]
+        await delay(50)
+      }
+      throw new Error('Missing pairing prompt')
+    }
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+    await page.goto(server.url)
+    await click('Start fresh')
+    const guide = new URL('/llms.txt', server.url)
+    const response = await fetch(guide)
+    assert.match(response.headers.get('content-type')!, /^text\/plain/)
+    assert.ok((await response.text()).includes('MCP endpoint: ' + server.url + '/mcp'))
+    await click('Skip and set up manually')
+    await click('Settings')
+    await page.getByLabel('Device code').fill(await wait(/Device code (\S+)/))
+    await click('Review device')
+    const comparison = await wait(/Compare on both devices: (.+)\nMatch\?/)
+    await page.getByLabel('Verification').waitFor()
+    assert.equal(await page.getByLabel('Verification').textContent(), comparison)
+    pair.stdin.write('yes\n')
+    await click('Match and approve')
+    assert.equal((await paired)[0], 0)
+    await page.getByText('Device paired and synced').waitFor()
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [...args, 'serve'] }))
+    assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), [
+      'habit_create_goal',
+      'habit_due',
+      'habit_goals',
+      'habit_log',
+      'habit_sync',
+      'habit_update_goal',
+    ])
+    async function call(name: string, args: Record<string, unknown> = {}) {
+      const reply = await client.callTool({ name, arguments: args })
+      assert.ok(!reply.isError, JSON.stringify(reply.content))
+      return reply.structuredContent as Record<string, unknown>
+    }
+    assert.equal((await call('habit_sync')).pending, 0)
+    const goal = { title: 'Stretch', target: 3, repeat: 'weekly', key: 'stretch' }
+    const created = await call('habit_create_goal', goal)
+    assert.deepEqual(await call('habit_create_goal', goal), created)
+    assert.equal(
+      (await client.callTool({ name: 'habit_create_goal', arguments: { ...goal, target: 4 } })).isError,
+      true,
+    )
+    const goals = (await call('habit_goals')).goals as Array<{ goalId: string }>
+    assert.deepEqual(
+      goals.map((g) => g.goalId),
+      [created.goalId],
+    )
+    const check = { itemId: created.itemId, key: 'first' }
+    const [first, retry] = await Promise.all([call('habit_log', check), call('habit_log', check)])
+    assert.deepEqual(first, retry)
+    const patch = { goalId: created.goalId, emoji: '🧘', key: 'stretch-icon' }
+    const edited = await call('habit_update_goal', patch)
+    assert.deepEqual(await call('habit_update_goal', patch), edited)
+    assert.equal(edited.itemId, created.itemId)
+    assert.equal((await call('habit_due')).pending, 3)
+    assert.equal((await call('habit_sync')).pending, 0)
+    await click('Day')
+    await page.getByText('1 of 3', { exact: true }).waitFor()
+    await click('Add one to Stretch')
+    await page.getByText('2 of 3', { exact: true }).waitFor()
+    await call('habit_sync')
+    const tasks = (await call('habit_due')).weekly as Array<{ itemId: string; checkIns: number }>
+    assert.equal(tasks[0].itemId, created.itemId)
+    assert.equal(tasks[0].checkIns, 2)
+    assert.ok(!('entries' in tasks[0]))
   },
 )

@@ -34,7 +34,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   pnpmDeps = fetchPnpmDeps {
     inherit (finalAttrs) pname src;
     fetcherVersion = 5;
-    hash = "sha256-c/lRCIQxQL0wUtveGMO2V7ht87kULapxeU0ZhGl1J3M=";
+    hash = "sha256-3h5VSeoax98oW7bSu3kwpMTb6NJ07JfZDujczi7uYMs=";
   };
 
   buildPhase = ''
@@ -82,7 +82,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
       import { listen } from '$out/lib/habit/apps/server/dist/server.js'
       const server = await listen()
       try {
-        for (const path of ['/', '/sw.js', '/manifest.webmanifest']) {
+        for (const path of ['/', '/sw.js', '/manifest.webmanifest', '/llms.txt']) {
           const response = await fetch(server.url + path)
           if (!response.ok) throw new Error('Missing PWA asset ' + path)
         }

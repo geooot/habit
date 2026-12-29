@@ -31,7 +31,11 @@ export type {
   Task,
 } from '@habit/domain'
 
-export type Operation = { id: string; change: Change | { kind: 'batch'; changes: Change[] } }
+export type Operation = {
+  id: string
+  requestHash?: string
+  change: Change | { kind: 'batch'; changes: Change[] }
+}
 export type Snapshot = Data & { pendingCount: number; lastOperation?: Operation }
 
 export function createSnapshot(accountId: string, timeZone: string): Snapshot {
@@ -128,3 +132,5 @@ export * from './session.ts'
 export * from './pairing.ts'
 export * from './transport.ts'
 export * from './peer.ts'
+export * from './live.ts'
+export * from './next-start.ts'

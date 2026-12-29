@@ -13,8 +13,10 @@
   },
   "dependencies": {
     "@habit/client": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "qr": "0.7.2",
-    "werift": "0.29.4"
+    "werift": "0.29.4",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "playwright-core": "1.66.1"

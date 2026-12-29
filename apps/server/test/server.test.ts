@@ -1,3 +1,5 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
@@ -160,4 +162,93 @@ test('a peer cannot answer its own offer or signal before the other peer joins',
   await receive(b)
   a.send(JSON.stringify({ type: 'answer', sdp: 'v=0' }))
   assert.equal((await once(a, 'close'))[0], 1008)
+})
+
+test('browser agent codes are bounded, origin checked, and expire before approval', async (t) => {
+  const { url, connect } = await start(t, { maxRooms: 1, agentPairMs: 200 })
+  await assert.rejects(once(connect('agent'), 'open'), /403/)
+  await assert.rejects(once(connect('agent', 'https://other.example'), 'open'), /403/)
+  const browser = connect('agent', url)
+  const { code } = JSON.parse(await receive(browser))
+  const closed = once(browser, 'close')
+  assert.match(code, /^[\w-]{32}$/)
+  await assert.rejects(once(connect('agent', url), 'open'), /503/)
+  const endpoint = url + '/mcp'
+  const headers = { Authorization: 'Bearer ' + code }
+  assert.equal((await fetch(endpoint, { method: 'POST' })).status, 401)
+  assert.equal(
+    (await fetch(endpoint, { method: 'POST', headers: { ...headers, Origin: 'https://other.example' } }))
+      .status,
+    403,
+  )
+  assert.equal((await fetch(endpoint, { headers })).status, 405)
+  await closed
+  assert.equal((await fetch(endpoint, { headers })).status, 401)
+  const second = connect('agent', url)
+  assert.notEqual(JSON.parse(await receive(second)).code, code)
+  second.send(JSON.stringify({ type: 'approve' }))
+  await once(second, 'close')
+})
+
+test('approved browser sessions expire and release pending calls', { timeout: 5000 }, async (t) => {
+  const { url, connect } = await start(t, { agentSessionMs: 350 })
+  const browser = connect('agent', url)
+  const { code } = JSON.parse(await receive(browser))
+  const endpoint = new URL('/mcp', url)
+  const headers = { Authorization: 'Bearer ' + code }
+  const client = new Client({ name: 'Test agent', version: '1' })
+  t.after(() => client.close())
+  const transport = new StreamableHTTPClientTransport(endpoint, { requestInit: { headers } })
+  const review = receive(browser)
+  await client.connect(transport)
+  assert.equal(JSON.parse(await review).type, 'review')
+  browser.send(JSON.stringify({ type: 'approve' }))
+  assert.equal(JSON.parse(await receive(browser)).type, 'connected')
+  const closed = once(browser, 'close')
+  const request = receive(browser)
+  const pending = client.callTool({ name: 'habit_due', arguments: {} })
+  assert.equal(JSON.parse(await request).name, 'habit_due')
+  assert.deepEqual((await pending).structuredContent, { error: 'browser_disconnected' })
+  await closed
+  assert.equal(
+    (
+      await fetch(endpoint, {
+        method: 'POST',
+        headers: { ...headers, 'mcp-session-id': transport.sessionId! },
+      })
+    ).status,
+    401,
+  )
+})
+
+test('the agent guide advertises the public MCP endpoint without trusting forwarded headers', async (t) => {
+  const { url } = await start(t)
+  const guide = await fetch(url + '/llms.txt?ignored=1')
+  const text = await guide.text()
+  assert.ok(text.includes('MCP endpoint: ' + url + '/mcp'))
+  assert.match(guide.headers.get('content-type')!, /^text\/plain/)
+  assert.equal(guide.headers.get('cache-control'), 'no-store')
+  const head = await fetch(url + '/llms.txt', { method: 'HEAD' })
+  assert.equal(head.headers.get('content-length'), String(Buffer.byteLength(text)))
+  assert.equal(await head.text(), '')
+
+  const { get } = await import('node:http')
+  async function request(base: string, host: string) {
+    const req = get(base + '/llms.txt', {
+      headers: {
+        Host: host,
+        'X-Forwarded-Host': 'wrong.example',
+        'X-Forwarded-Proto': 'http',
+      },
+    })
+    const [response] = await once(req, 'response')
+    const body = await new Response(response).text()
+    return { status: response.statusCode, body }
+  }
+  const proxy = await request(url, 'habit.example:8443')
+  assert.ok(proxy.body.includes('MCP endpoint: https://habit.example:8443/mcp'))
+  assert.ok((await request(url, '[::1]:8787')).body.includes('http://[::1]:8787/mcp'))
+  assert.equal((await request(url, 'bad@host.example')).status, 400)
+  const pinned = await start(t, { origin: 'https://public.example:9443' })
+  assert.ok((await request(pinned.url, 'internal.example')).body.includes('https://public.example:9443/mcp'))
 })
