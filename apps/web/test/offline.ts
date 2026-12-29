@@ -508,3 +508,69 @@ test('home screen setup is optional, uses each browser prompt once and hides in 
   await page.getByRole('button', { name: 'Sync an existing setup' }).waitFor()
   assert.equal(await install.count(), 0)
 })
+
+test('native focus and keyboard dismissal do not scroll or resize a sliding sheet', async (t) => {
+  const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
+  t.after(() => server.close())
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROME,
+    channel: process.env.CHROME ? undefined : 'chrome',
+  })
+  t.after(() => browser.close())
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    reducedMotion: 'no-preference',
+  })
+  page.setDefaultTimeout(4500)
+  await page.goto(server.resolvedUrls!.local[0])
+  // Pause at the first keyframe so showModal's focus behavior can be measured
+  // independently of the frame rate on the test machine.
+  await page.addStyleTag({ content: 'dialog[open] > .panel {animation-play-state: paused !important}' })
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  async function openSheet(name: string) {
+    await click(name)
+    const frames = await page.locator('dialog[open] > .panel').evaluate((panel) => {
+      const dialog = panel.parentElement!
+      const animation = panel.getAnimations()[0]
+      const duration = Number(animation.effect!.getComputedTiming().duration)
+      return [0, 0.25, 0.5, 1].map((progress) => {
+        animation.currentTime = duration * progress
+        if (progress === 0.5) {
+          // The keyboard from the preceding form finishes retracting.
+          Reflect.deleteProperty(visualViewport!, 'height')
+          visualViewport!.dispatchEvent(new Event('resize'))
+        }
+        const { top, height } = panel.getBoundingClientRect()
+        return { top, height, scroll: dialog.scrollTop }
+      })
+    })
+    assert.ok(Math.abs(frames[0].top - 844) < 1, name)
+    for (const [i, frame] of frames.entries()) {
+      assert.equal(frame.scroll, 0, name)
+      assert.ok(Math.abs(frame.height - frames[0].height) < 0.1, name)
+      if (i) assert.ok(frame.top < frames[i - 1].top, name)
+    }
+    assert.ok(Math.abs(frames[3].top + frames[3].height - 844) < 1, name)
+  }
+  await openSheet('Add to Home Screen')
+  await click('Done')
+  await click('Start fresh')
+  await click('Skip and set up manually')
+  await click('Create goal')
+  await openSheet('Choose icon')
+  await click('Close')
+  const keyboard = () =>
+    page.evaluate(() => {
+      Object.defineProperty(visualViewport!, 'height', { value: 510, configurable: true })
+      visualViewport!.dispatchEvent(new Event('resize'))
+    })
+  await page.getByLabel('Goal name').focus()
+  await keyboard()
+  await openSheet('Add metric')
+  await page.getByLabel('Metric name').focus()
+  await keyboard()
+  assert.equal(await page.locator('dialog[open]').evaluate((el) => el.clientHeight), 510)
+  assert.equal(await page.locator('#habit').evaluate((el) => el.clientHeight), 844)
+})
