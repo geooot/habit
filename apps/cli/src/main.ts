@@ -31,6 +31,7 @@ import { openStore } from './store.ts'
 
 const help = `habit [--dir DIRECTORY] COMMAND
   pair --server https://habit.example --access sync|read|log|edit --label NAME
+  storage --server ORIGIN [--label NAME]   Pair a sync-only peer and serve it, or resume its profile
   devices                         List paired device IDs and capabilities
   serve                           Serve sync and read-only storage recovery over WebRTC
   sync --peer ID                  Connect to one listening device
@@ -62,7 +63,12 @@ async function main() {
     console.log(help)
     return
   }
-  const store = await openStore(values.dir ?? join(homedir(), '.local', 'share', 'habit'))
+  const storage = command === 'storage'
+  if (storage && values.access && values.access !== 'sync')
+    throw new Error('Storage requires sync-only access.')
+  const store = await openStore(
+    values.dir ?? join(homedir(), '.local', 'share', storage ? 'habit-storage' : 'habit'),
+  )
   const uninstall = installPolyfill({
     mediaRegister: [],
     peerConnectionConfig: {
@@ -76,18 +82,27 @@ async function main() {
   process.once('SIGTERM', () => stop.abort())
   try {
     const server = store.data?.server ?? values.server
-    if (!server) throw new Error('Pair first using --server and --access.')
+    if (!server)
+      throw new Error(
+        storage
+          ? 'Specify --server with the Habit server origin.'
+          : 'Pair first using --server and --access.',
+      )
+    if (storage && values.server && new URL(server).origin !== new URL(values.server).origin)
+      throw new Error(
+        'This storage profile already uses a different server. Run storage without --server to resume it or choose a fresh --dir.',
+      )
     let state = store.data?.state
     async function persist(next: Installation) {
       await store.save({ server: server!, state: next })
       state = next
     }
-    if (command === 'pair') {
+    if (command === 'pair' || (storage && !state)) {
       if (state) throw new Error('Already paired. Use another profile directory to keep this one.')
-      const access = values.access ?? 'read'
+      const access = storage ? 'sync' : (values.access ?? 'read')
       if (!['sync', 'read', 'log', 'edit'].includes(access))
         throw new Error('Choose sync, read, log or edit access.')
-      const keys = await enrollment(values.label ?? 'Habit CLI', access as Access)
+      const keys = await enrollment(values.label ?? (storage ? 'Homelab' : 'Habit CLI'), access as Access)
       const code = pairingCode()
       const linkPromise = connect(server, await pairingRoom(code), false, stop.signal, 120000)
       if (process.stderr.isTTY && process.stderr.columns >= 74)
@@ -95,7 +110,7 @@ async function main() {
       console.error('Device code ' + code)
       const link = await linkPromise
       try {
-        await enroll(
+        state = await enroll(
           keys,
           link,
           async (details) => {
@@ -119,14 +134,20 @@ async function main() {
       } finally {
         link.close()
       }
-      return
+      if (!storage) return
     }
     if (!state) throw new Error('No paired profile.')
+    if (storage) {
+      const device = member(state.profile).device
+      requireCapability(device, state.profile.accountId, 'sync')
+      if (device.capabilities.length !== 1 || state.profile.secret)
+        throw new Error('Use a separate sync-only profile for storage.')
+    }
     if (command === 'devices') {
       console.log(JSON.stringify(state.profile.members.map((m) => ({ ...m.device, label: m.label }))))
       return
     }
-    if (command === 'serve' || command === 'sync') {
+    if (storage || command === 'serve' || command === 'sync') {
       const target = command === 'sync' ? values.peer : undefined
       if (command === 'sync' && !target) throw new Error('Specify --peer with a device ID.')
       if (target) member(state.profile, target)

@@ -1,8 +1,10 @@
-import { Backups } from './Backups'
+import { PairDevice } from './PairDevice'
+import { StorageSetup } from './StorageSetup'
+import { Backups, BackupSheet } from './Backups'
 import { createSignal, For, Show } from 'solid-js'
 import type { Member } from '@habit/client'
 import type { SyncController } from './sync'
-import { DeviceCode, PairingScanner } from './PairingQR'
+import { DeviceCode } from './PairingQR'
 import './settings.css'
 export type { SyncController }
 
@@ -67,14 +69,7 @@ export function SyncActivity(props: { sync: SyncController; separateActions?: bo
 
 export function Settings(props: { sync: SyncController }) {
   const sync = props.sync
-  const [input, setInput] = createSignal('')
-  const [scanning, setScanning] = createSignal(false)
-  function review(code: string) {
-    setInput(code)
-    void sync.pair(code).then(() => {
-      if (sync.message() === 'Device paired and synced') setInput('')
-    })
-  }
+  const [setup, setSetup] = createSignal<'storage' | 'key'>()
   const profile = () => sync.current()?.profile
   const owner = () => profile()?.ownerId === profile()?.deviceId
   const others = () =>
@@ -161,7 +156,9 @@ export function Settings(props: { sync: SyncController }) {
               </small>
             </Show>
           </div>
-          <SyncActivity sync={sync} />
+          <Show when={setup() !== 'storage'}>
+            <SyncActivity sync={sync} />
+          </Show>
           <Backups sync={sync} />
           <Show when={sync.unreadable()}>
             <p role="alert" class="sync-message">
@@ -172,69 +169,7 @@ export function Settings(props: { sync: SyncController }) {
         <div>
           <Show when={owner()}>
             <h2 class="section">Pair a device</h2>
-            <form
-              class="block box"
-              onSubmit={(e) => {
-                e.preventDefault()
-                review(input())
-              }}
-            >
-              <button
-                class="ghost scan-code"
-                type="button"
-                disabled={!!sync.busy()}
-                onClick={() => setScanning(true)}
-              >
-                <svg
-                  aria-hidden="true"
-                  width="22"
-                  height="22"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.8"
-                  stroke-linejoin="round"
-                  stroke-linecap="round"
-                >
-                  <path d="M3 7V4a1 1 0 0 1 1-1h3m10 0h3a1 1 0 0 1 1 1v3m0 10v3a1 1 0 0 1-1 1h-3M7 21H4a1 1 0 0 1-1-1v-3M7 7h3v3H7zM14 7h3v3h-3zM7 14h3v3H7zM14 14h1v1h2v2m-3 0h.1" />
-                </svg>
-                Scan QR code
-              </button>
-              <label>
-                Device code
-                <input
-                  autocapitalize="off"
-                  autocomplete="off"
-                  spellcheck={false}
-                  required
-                  placeholder="Code from the other device"
-                  value={input()}
-                  onInput={(e) => setInput(e.currentTarget.value)}
-                />
-              </label>
-              <button class="primary pair-manual" disabled={!!sync.busy() || !input().trim()}>
-                Review device
-              </button>
-              <Show when={!profile() && !sync.localCount()}>
-                <button
-                  class="link wide"
-                  disabled={!!sync.busy()}
-                  type="button"
-                  onClick={() => void sync.request()}
-                >
-                  Join an existing account
-                </button>
-              </Show>
-            </form>
-            <Show when={scanning()}>
-              <PairingScanner
-                close={() => setScanning(false)}
-                found={(code) => {
-                  setScanning(false)
-                  review(code)
-                }}
-              />
-            </Show>
+            <PairDevice sync={sync} />
           </Show>
           <Show when={profile()}>
             {(p) => (
@@ -258,15 +193,34 @@ export function Settings(props: { sync: SyncController }) {
                   </Show>
                   <For each={group(true)}>{row}</For>
                 </div>
-                <Show when={group(false).length}>
-                  <h2 class="section">Sync only</h2>
-                  <div class="block box">
-                    <small>These devices can store encrypted changes. They can’t read your habits.</small>
-                    <For each={group(false)}>{row}</For>
-                  </div>
-                </Show>
               </>
             )}
+          </Show>
+          <h2 class="section">Storage peers</h2>
+          <div class="block box">
+            <p>
+              Keep an encrypted copy on an always-on device so your other devices can sync at different times.
+            </p>
+            <small>Storage peers can’t read your habits.</small>
+            <For each={group(false)}>{row}</For>
+            <Show
+              when={owner()}
+              fallback={
+                <Show when={!group(false).length}>
+                  <small>Set up storage on the owner device.</small>
+                </Show>
+              }
+            >
+              <button class="ghost" disabled={!!sync.busy()} onClick={() => setSetup('storage')}>
+                {group(false).length ? 'Add storage peer' : 'Set up storage peer'}
+              </button>
+            </Show>
+          </div>
+          <Show when={setup() === 'storage'}>
+            <StorageSetup sync={sync} close={(key) => setSetup(key ? 'key' : undefined)} />
+          </Show>
+          <Show when={setup() === 'key'}>
+            <BackupSheet sync={sync} initial="key" close={() => setSetup(undefined)} />
           </Show>
           <p class="sub hint">
             Experimental sync · Keep a trusted copy. Clearing site data removes this browser’s keys.

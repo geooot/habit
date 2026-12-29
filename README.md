@@ -58,11 +58,16 @@ Automatic sync reconnects visible browsers and checks for missed changes on laun
 Run each command from the checkout. Use separate private directories owned by your user. The CLI creates a missing directory with mode 0700. Keep the directory outside the repository.
 
 ```sh
-pnpm habit --dir "$HOME/.local/share/habit-storage" pair --server http://127.0.0.1:8787 --access sync --label Homelab
-pnpm habit --dir "$HOME/.local/share/habit-storage" serve
+pnpm habit storage --server http://127.0.0.1:8787 --label Homelab
 ```
 
-Wide interactive terminals show a QR code alongside the device code. Follow the same comparison and approval steps in Settings and the terminal. Leave `serve` running. In a separate terminal pair a second profile with `log` access, or use `read` for read-only access.
+On the owner device, choose **Settings → Storage peers → Set up storage peer**. Pick the installation type and run the command on the machine that will store the encrypted copy. On a different machine, use an HTTPS address for the same signaling service. Wide terminals show a QR code alongside the device code. Choose **I have a code**, scan or type the code, then compare the verification text before approving in both places. The storage setup flow rejects requests for read or edit access.
+
+The `storage` command pairs with sync-only access and starts serving immediately. Leave it running. It uses a separate profile at `~/.local/share/habit-storage`. Run `pnpm habit storage` again to resume that profile. Use `--dir` to select a different private folder. For a managed service follow the [NixOS guide](nix/README.md). Once the peer is listening, choose **Check connection**, then **View recovery key** and save the key and full peer ID.
+
+The storage peer and signaling server are independent processes. The server introduces peers over WebSocket. Habit transfers encrypted changes directly over WebRTC. The storage machine needs a path to the signaling server and the other devices. It can run without serving the web app.
+
+In a separate terminal pair a second profile with `log` access, or use `read` for read-only access.
 
 ```sh
 pnpm habit pair --server http://127.0.0.1:8787 --access log --label Laptop

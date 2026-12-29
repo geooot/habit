@@ -17,6 +17,7 @@ import {
   removeDevice,
   sponsor,
   synchronize,
+  type Member,
   type Installation,
   type Review,
   type Snapshot,
@@ -139,8 +140,10 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     setMessage('')
     try {
       setMessage(await task(controller.signal))
+      return true
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Connection failed. Try again.')
+      return false
     } finally {
       decision?.(false)
       setCode('')
@@ -193,8 +196,9 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
       base = next
     }
   }
-  function pair(input: string) {
-    return run('Pairing', async (signal) => {
+  async function pair(input: string, storageOnly = false) {
+    let paired: Member | undefined
+    const success = await run('Pairing', async (signal) => {
       const room = await pairingRoom(input.trim())
       await withChannel(room, true, signal, async (link) => {
         const count = store.operations.length
@@ -208,13 +212,26 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
             'This device',
             store.recoveryKey,
           ))
-        await sponsor(owner, link, confirm, async (next) => {
+        const review: Review = (details) => {
+          if (storageOnly && details.access !== 'sync')
+            throw new Error('This code requests access to your habits. Use a sync-only storage code.')
+          return confirm(details)
+        }
+        // Owners created before recovery support need a signed recovery package
+        // in the directory the peer receives during the initial exchange.
+        const prepared =
+          storageOnly && !owner.profile.recoveryKey
+            ? { ...owner, profile: await enableRecovery(owner.profile, store.recoveryKey) }
+            : owner
+        const joined = await sponsor(prepared, link, review, async (next) => {
           if (count !== store.operations.length) throw new Error('Local data changed. Pair again.')
           await commit(next)
         })
+        paired = joined.profile.members.at(-1)
       })
       return 'Device paired and synced'
     })
+    return success ? paired : undefined
   }
   function request() {
     return run('Waiting for owner', async (signal) => {

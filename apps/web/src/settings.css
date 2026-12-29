@@ -107,3 +107,32 @@
   border-radius: 50%;
   margin-right: 6px;
 }
+.storage-steps {
+  display: flex;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+.storage-steps span {
+  flex: 1;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--track);
+}
+.storage-steps .reached {
+  background: var(--purple);
+}
+.storage-code {
+  display: grid;
+  gap: 12px;
+}
+.storage-setup .backup-secret code {
+  font-size: 14px;
+  text-align: left;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+.storage-setup .live-device {
+  color: var(--green);
+}

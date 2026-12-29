@@ -46,7 +46,7 @@ export function Backups(props: { sync: SyncController; intro?: boolean }) {
   )
 }
 
-function BackupSheet(props: { sync: SyncController; initial: Action; close: () => void }) {
+export function BackupSheet(props: { sync: SyncController; initial: Action; close: () => void }) {
   const sync = props.sync
   const [action, setAction] = createSignal(props.initial)
   const [key, setKey] = createSignal('')
