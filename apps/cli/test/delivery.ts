@@ -171,7 +171,7 @@ test(
 )
 
 test(
-  'two browsers pair by QR, resolve conflicting corrections and sync the decision',
+  'browsers using different hostnames pair by QR, resolve conflicting corrections and sync the decision',
   { timeout: 60000 },
   async (t) => {
     const server = await listen({ port: 0 })
@@ -184,18 +184,19 @@ test(
       await server.close()
     })
     const pages = await Promise.all(
-      [0, 1].map(async () => {
+      [server.url, server.url.replace('127.0.0.1', 'localhost')].map(async (address) => {
         const page = await browser.newPage({
           viewport: { width: 375, height: 812 },
           hasTouch: true,
           isMobile: true,
         })
         page.setDefaultTimeout(8500)
-        await page.goto(server.url)
+        await page.goto(address)
         return page
       }),
     )
     const [a, b] = pages
+    assert.notEqual(new URL(a.url()).origin, new URL(b.url()).origin)
     const click = (p: Page, name: string) => p.getByRole('button', { name, exact: true }).click()
     await click(a, 'Create goal')
     await a.getByLabel('Goal name').fill('Walk')

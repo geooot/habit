@@ -21,8 +21,9 @@ function fingerprint(description: RTCSessionDescription | null) {
   return value.toLowerCase()
 }
 
-// The data channel signs its two DTLS fingerprints in a fixed order. SDP
-// supplied by signaling alone never identifies an approved installation.
+// Both installations must agree on the rendezvous and the actual WebRTC
+// channel. Each validates its own signaling URL, which can differ across
+// a reverse proxy. The offerer's DTLS fingerprint always comes first.
 export async function connect(
   server: string,
   room: string,
@@ -72,7 +73,12 @@ export async function connect(
         const local = fingerprint(pc.localDescription),
           remote = fingerprint(pc.remoteDescription)
         if (local === remote) throw new Error('Invalid WebRTC peer')
-        const binding = JSON.stringify([url, initiator ? local : remote, initiator ? remote : local])
+        const binding = JSON.stringify([
+          'habit-channel-v2',
+          room,
+          initiator ? local : remote,
+          initiator ? remote : local,
+        ])
         socket.close()
         clearTimeout(timer)
         pending.resolve({

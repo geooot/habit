@@ -14,7 +14,7 @@ export function DeviceCode(props: { code: string }) {
         src={encodeQR(pairingQR(props.code), 'data-url', { ecc: 'medium', border: 4, scale: 8 })}
       />
       <code>{props.code}</code>
-      <small>Use the same Habit address on both devices. This code expires in two minutes.</small>
+      <small>Connect both devices to the same Habit server. This code expires in two minutes.</small>
     </>
   )
 }

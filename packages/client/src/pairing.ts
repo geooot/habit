@@ -242,6 +242,10 @@ async function receiveText(link: Channel) {
 }
 type Sponsor = { accountId: string; ownerId: string; signing: JWK; binding: string }
 type Request = { keys: PublicKeys; label: string; access: Access; binding: string }
+function checkSession(link: Channel, binding: string) {
+  if (binding !== link.binding)
+    throw new Error('Wrong pairing session. Update and reopen Habit on both devices, then use a new code.')
+}
 export type Review = (details: { label: string; access: Access; comparison: string }) => Promise<boolean>
 async function compare(sponsor: Sponsor, request: Request, review: Review) {
   const digest = await crypto.subtle.digest('SHA-256', bytes([sponsor, request]))
@@ -271,8 +275,8 @@ export async function approve(
   }
   link.send(JSON.stringify(sponsor))
   const request: Request = JSON.parse(await link.receive())
+  checkSession(link, request.binding)
   if (
-    request.binding !== link.binding ||
     typeof request.access !== 'string' ||
     !Object.hasOwn(permissions, request.access) ||
     typeof request.label !== 'string' ||
@@ -296,7 +300,7 @@ export async function join(
   save: (profile: Profile) => Promise<void>,
 ) {
   const sponsor: Sponsor = JSON.parse(await link.receive())
-  if (sponsor.binding !== link.binding) throw new Error('Wrong pairing session')
+  checkSession(link, sponsor.binding)
   const request: Request = {
     keys: keys.public,
     access: keys.access,
