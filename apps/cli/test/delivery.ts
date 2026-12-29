@@ -1,3 +1,6 @@
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -145,6 +148,29 @@ test(
         'morning-walk',
       ]
       assert.match(await command('Laptop', ...goal()).result(1), /lacks goals access/)
+      const restricted = new Client({ name: 'restricted', version: '1' })
+      try {
+        await restricted.connect(
+          new StdioClientTransport({
+            command: process.execPath,
+            args: ['dist/main.js', '--dir', join(dir, 'Laptop'), 'mcp', 'serve'],
+          }),
+        )
+        const denied = await restricted.callTool({
+          name: 'habit_create_goal',
+          arguments: { title: 'Walk', repeat: 'daily', target: 1, key: 'walk' },
+        })
+        assert.equal(denied.isError, true)
+        assert.deepEqual(denied.structuredContent, { error: 'access_denied' })
+        const edit = await restricted.callTool({
+          name: 'habit_update_goal',
+          arguments: { goalId: 'any', emoji: '🪥', key: 'change-icon' },
+        })
+        assert.equal(edit.isError, true)
+        assert.deepEqual(edit.structuredContent, { error: 'access_denied' })
+      } finally {
+        await restricted.close()
+      }
       await pair('Agent', 'edit')
       const created = JSON.parse(await command('Agent', ...goal()).result())
       assert.ok(created.pending && created.goalId && created.itemId)
@@ -471,5 +497,247 @@ test(
     await both('2 of 2 · Done')
     await tabs('Settings')
     await both('Connected')
+  },
+)
+
+test(
+  'Settings pairs a stdio MCP peer and exchanges goals and check-ins with the owner',
+  { timeout: 80000 },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'habit-mcp-'))
+    const server = await listen()
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
+      channel: process.env.CHROME ? undefined : 'chrome',
+    })
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    page.setDefaultTimeout(15000)
+    const args = ['dist/main.js', '--dir', dir, 'mcp']
+    const pair = spawn(process.execPath, [...args, 'pair', '--server', server.url, '--access', 'edit'])
+    const paired = once(pair, 'close')
+    const client = new Client({ name: 'habit-test', version: '1' })
+    t.after(async () => {
+      pair.kill()
+      await client.close()
+      await browser.close()
+      await server.close()
+      await rm(dir, { recursive: true, force: true })
+    })
+    let output = ''
+    pair.stderr.on('data', (chunk) => (output += chunk))
+    async function wait(pattern: RegExp) {
+      for (let i = 0; i < 300; i++) {
+        const found = pattern.exec(output)
+        if (found) return found[1]
+        await delay(50)
+      }
+      throw new Error('Missing pairing prompt')
+    }
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+    await page.goto(server.url)
+    await click('Start fresh')
+    const guide = new URL('/llms.txt', server.url)
+    assert.ok((await page.getByLabel('Setup prompt').inputValue()).includes(guide.href))
+    const response = await fetch(guide)
+    assert.match(response.headers.get('content-type')!, /^text\/plain/)
+    assert.ok((await response.text()).includes('MCP endpoint: ' + server.url + '/mcp'))
+    await click('Skip and set up manually')
+    await click('Settings')
+    await page.getByLabel('Device code').fill(await wait(/Device code (\S+)/))
+    await click('Review device')
+    const comparison = await wait(/Compare on both devices: (.+)\nMatch\?/)
+    await page.getByLabel('Verification').waitFor()
+    assert.equal(await page.getByLabel('Verification').textContent(), comparison)
+    pair.stdin.write('yes\n')
+    await click('Match and approve')
+    assert.equal((await paired)[0], 0)
+    await page.getByText('Device paired and synced').waitFor()
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [...args, 'serve'] }))
+    assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), [
+      'habit_create_goal',
+      'habit_due',
+      'habit_goals',
+      'habit_log',
+      'habit_sync',
+      'habit_update_goal',
+    ])
+    async function call(name: string, args: Record<string, unknown> = {}) {
+      const reply = await client.callTool({ name, arguments: args })
+      assert.ok(!reply.isError, JSON.stringify(reply.content))
+      return reply.structuredContent as Record<string, unknown>
+    }
+    assert.equal((await call('habit_sync')).pending, 0)
+    const goal = { title: 'Stretch', target: 3, repeat: 'weekly', key: 'stretch' }
+    const created = await call('habit_create_goal', goal)
+    assert.deepEqual(await call('habit_create_goal', goal), created)
+    assert.equal(
+      (await client.callTool({ name: 'habit_create_goal', arguments: { ...goal, target: 4 } })).isError,
+      true,
+    )
+    const goals = (await call('habit_goals')).goals as Array<{ goalId: string }>
+    assert.deepEqual(
+      goals.map((g) => g.goalId),
+      [created.goalId],
+    )
+    const check = { itemId: created.itemId, key: 'first' }
+    const [first, retry] = await Promise.all([call('habit_log', check), call('habit_log', check)])
+    assert.deepEqual(first, retry)
+    const patch = { goalId: created.goalId, emoji: '🧘', key: 'stretch-icon' }
+    const edited = await call('habit_update_goal', patch)
+    assert.deepEqual(await call('habit_update_goal', patch), edited)
+    assert.equal(edited.itemId, created.itemId)
+    assert.equal((await call('habit_due')).pending, 3)
+    assert.equal((await call('habit_sync')).pending, 0)
+    await click('Day')
+    await page.getByText('1 of 3', { exact: true }).waitFor()
+    await click('Add one to Stretch')
+    await page.getByText('2 of 3', { exact: true }).waitFor()
+    await call('habit_sync')
+    const tasks = (await call('habit_due')).weekly as Array<{ itemId: string; checkIns: number }>
+    assert.equal(tasks[0].itemId, created.itemId)
+    assert.equal(tasks[0].checkIns, 2)
+    assert.ok(!('entries' in tasks[0]))
+  },
+)
+
+test(
+  'browser MCP isolates sessions, requires approval and saves to the open store',
+  { timeout: 45000 },
+  async (t) => {
+    const server = await listen()
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
+      channel: process.env.CHROME ? undefined : 'chrome',
+    })
+    const endpoint = new URL('/mcp', server.url)
+    const clients: Client[] = []
+    t.after(async () => {
+      for (const client of clients) await client.close()
+      await browser.close()
+      await server.close()
+    })
+    async function start() {
+      const page = await browser.newPage({
+        viewport: { width: 390, height: 844 },
+        permissions: ['clipboard-read', 'clipboard-write'],
+      })
+      page.setDefaultTimeout(6000)
+      const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+      await page.goto(server.url)
+      await click('Start fresh')
+      await click('Copy setup prompt')
+      await page.getByText('Prompt copied').waitFor()
+      // Connect using only what the user pasted into the agent.
+      const prompt = await page.evaluate(() => navigator.clipboard.readText())
+      assert.ok(prompt === (await page.getByLabel('Setup prompt').inputValue()))
+      assert.ok(prompt.includes(server.url + '/llms.txt'))
+      assert.ok(prompt.includes('wait for my approval'))
+      assert.ok(prompt.includes('as many as I want'))
+      const address = /^MCP endpoint: (\S+)$/m.exec(prompt)?.[1]
+      const authorization = /^Authorization: (Bearer [\w-]{32})$/m.exec(prompt)?.[1]
+      assert.ok(address && authorization)
+      assert.equal(address, endpoint.href)
+      const headers = { Authorization: authorization }
+      const transport = new StreamableHTTPClientTransport(new URL(address), { requestInit: { headers } })
+      const client = new Client({ name: 'Test agent', version: '1' })
+      clients.push(client)
+      await client.connect(transport)
+      await page.getByText('Test agent', { exact: true }).waitFor()
+      assert.equal(await page.getByLabel('Setup prompt').count(), 0)
+      const call = async (name: string, args: Record<string, unknown> = {}) => {
+        const reply = await client.callTool({ name, arguments: args })
+        assert.ok(!reply.isError, JSON.stringify(reply.content))
+        return reply.structuredContent as Record<string, unknown>
+      }
+      return { click, page, headers, transport, client, call }
+    }
+    const a = await start()
+    const b = await start()
+    const goal = { title: 'Walk', repeat: 'daily', target: 3, key: 'morning-walk' }
+    const blocked = await a.client.callTool({ name: 'habit_create_goal', arguments: goal })
+    assert.equal(blocked.isError, true)
+    assert.deepEqual(blocked.structuredContent, { error: 'approval_required' })
+    assert.equal((await fetch(endpoint, { method: 'POST', headers: a.headers })).status, 404)
+    assert.equal(
+      (
+        await fetch(endpoint, {
+          method: 'POST',
+          headers: { ...a.headers, 'mcp-session-id': b.transport.sessionId! },
+        })
+      ).status,
+      404,
+    )
+    await a.click('Approve agent')
+    await a.page.getByText('Agent connected').waitFor()
+    assert.deepEqual((await a.call('habit_goals')).goals, [])
+    const saved = await a.call('habit_create_goal', goal)
+    assert.deepEqual(await a.call('habit_create_goal', goal), saved)
+    await a.call('habit_log', { itemId: saved.itemId, key: 'walk-am' })
+    const patch = { goalId: saved.goalId, emoji: '🚶', key: 'walk-icon' }
+    const updated = await a.call('habit_update_goal', patch)
+    assert.deepEqual(await a.call('habit_update_goal', patch), updated)
+    const scheduled = await a.call('habit_goals', { date: updated.effectiveFrom })
+    assert.equal((scheduled.goals as { emoji: string }[])[0].emoji, '🚶')
+    await a.click('Continue to Habit')
+    await a.page.getByText('1 of 3', { exact: true }).waitFor()
+    const indicator = a.page.locator('.agent-status')
+    await indicator.getByText('Agent connected').click()
+    await a.page.keyboard.press('Escape')
+    const pill = await indicator.boundingBox()
+    const nav = await a.page.getByRole('navigation', { name: 'Main' }).boundingBox()
+    assert.ok(pill && nav && pill.y + pill.height <= nav.y)
+    await a.click('Add one to Walk')
+    await a.page.getByText('2 of 3', { exact: true }).waitFor()
+    await a.page.getByRole('button', { name: 'Undo', exact: true }).waitFor()
+    assert.equal(await indicator.isVisible(), false)
+    await a.page.keyboard.press('Escape')
+    await indicator.waitFor()
+    const tasks = (await a.call('habit_due')).daily as Array<{ checkIns: number }>
+    assert.equal(tasks[0].checkIns, 2)
+    assert.ok(!('entries' in tasks[0]))
+    await b.click('Approve agent')
+    await b.page.getByText('Agent connected').waitFor()
+    assert.deepEqual((await b.call('habit_goals')).goals, [])
+    // Exercise the published examples through the actual HTTP tool schemas.
+    const guide = await (await fetch(server.url + '/llms.txt')).text()
+    const examples = guide.split('\n').filter((line) => line.startsWith('{"title":'))
+    assert.ok(examples.length > 3)
+    for (const example of examples) await b.call('habit_create_goal', JSON.parse(example))
+    const { goals } = (await b.call('habit_goals')) as { goals: import('@habit/client').GoalRevision[] }
+    assert.equal(goals.length, examples.length)
+    const cardio = goals.find((g) => g.title === 'Cardio')!.items[0]
+    await b.call('habit_log', {
+      itemId: cardio.itemId,
+      values: { [cardio.fields[0].fieldId]: 60 },
+      key: 'session-1',
+    })
+    const { weekly } = (await b.call('habit_due')) as { weekly: import('@habit/client').Task[] }
+    assert.equal(weekly.find((t) => t.itemId === cardio.itemId)!.score, 0.5)
+    await b.click('Continue to Habit')
+    await b.page.getByText('60 of 120 min', { exact: true }).waitFor()
+    const remoteIndicator = b.page.locator('.agent-status')
+    await remoteIndicator.waitFor()
+    await b.transport.terminateSession()
+    await remoteIndicator.waitFor({ state: 'hidden' })
+    await b.click('Settings')
+    await b.page.getByText(/Connection ended/).waitFor()
+    await a.click('Goals')
+    await a.click('Disconnect')
+    await indicator.waitFor({ state: 'hidden' })
+    await a.click('Settings')
+    await a.page.getByText('Get pairing code').waitFor()
+    await a.page.reload()
+    await a.page.getByText('Get pairing code').waitFor()
+    await a.click('Day')
+    await a.page.getByText('2 of 3', { exact: true }).waitFor()
+    assert.equal(
+      (
+        await fetch(endpoint, {
+          method: 'POST',
+          headers: { ...a.headers, 'mcp-session-id': a.transport.sessionId! },
+        })
+      ).status,
+      401,
+    )
   },
 )

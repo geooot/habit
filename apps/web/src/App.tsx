@@ -157,6 +157,7 @@ export function App(props: {
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal('')
   const [notice, setNotice] = createSignal<Notice>()
+  const agentConnected = () => props.sync.agent.phase() === 'active'
   let saving = false
   const focused = () => !!detail() || building()
   const preview = () => day() > today()
@@ -343,7 +344,11 @@ export function App(props: {
         when={intro() !== 'welcome'}
         fallback={<Introduction sync={props.sync} finish={finish} error={introError()} />}
       >
-        <div class="app" inert={focused()} aria-hidden={focused() ? 'true' : undefined}>
+        <div
+          class={['app', { 'agent-connected': agentConnected() }]}
+          inert={focused()}
+          aria-hidden={focused() ? 'true' : undefined}
+        >
           <Show
             when={tab() === 'Day'}
             fallback={
@@ -448,7 +453,20 @@ export function App(props: {
               <button onClick={() => setError('')}>Dismiss</button>
             </div>
           </Show>
-          <Show keyed when={!error() && notice()}>
+          <Show
+            keyed
+            when={!error() && notice()}
+            fallback={
+              <Show when={agentConnected()}>
+                <div class="toast-area">
+                  <div class="toast agent-status">
+                    <span role="status">Agent connected</span>
+                    <button onClick={props.sync.agent.stop}>Disconnect</button>
+                  </div>
+                </div>
+              </Show>
+            }
+          >
             {(notification) => (
               <Toast
                 message={notification.message}

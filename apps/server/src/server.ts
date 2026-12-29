@@ -1,3 +1,5 @@
+import { agentGuide } from './llms.ts'
+import { agentRelay } from './agents.ts'
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -24,6 +26,8 @@ type Options = {
   maxRooms?: number
   roomTtlMs?: number
   attemptsPerMinute?: number
+  agentPairMs?: number
+  agentSessionMs?: number
 }
 
 type Room = {
@@ -68,6 +72,8 @@ export async function listen({
   maxRooms = 64,
   roomTtlMs = 120_000,
   attemptsPerMinute = 240,
+  agentPairMs,
+  agentSessionMs,
 }: Options = {}) {
   if (origin !== undefined && (!origin.startsWith('https://') || new URL(origin).origin !== origin)) {
     throw new Error('Expected an HTTPS origin without a path')
@@ -86,16 +92,51 @@ export async function listen({
       "object-src 'none'",
     ].join('; ')
 
+  const agents = agentRelay(maxRooms, agentPairMs, agentSessionMs)
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('Content-Security-Policy', policy(req.headers.host))
+    if (req.url === '/mcp') {
+      if (
+        req.headers.origin !== undefined &&
+        !browserOrigins(req.headers.host, origin).includes(req.headers.origin)
+      ) {
+        res.writeHead(403).end()
+        return
+      }
+      try {
+        await agents.handle(req, res)
+      } catch {
+        if (!res.headersSent) res.writeHead(400)
+        res.end()
+      }
+      return
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, { Allow: 'GET, HEAD' }).end()
       return
     }
     const path = req.url?.split('?')[0]
+    if (path === '/llms.txt') {
+      // A pinned public origin wins. Otherwise the proxy preserves Host and
+      // terminates HTTPS, while local development uses loopback HTTP.
+      const [local, secure] = browserOrigins(req.headers.host, origin)
+      if (!local) {
+        res.writeHead(400).end()
+        return
+      }
+      const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(local).hostname)
+      const body = agentGuide(origin ?? (loopback ? local : secure))
+      res
+        .writeHead(200, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Content-Length': Buffer.byteLength(body),
+        })
+        .end(req.method === 'HEAD' ? undefined : body)
+      return
+    }
     const file = ['/', '/goals', '/progress', '/settings'].includes(path ?? '') ? '/index.html' : path
     const type = file && contentTypes[extname(file)]
     if (file && type && /^\/(?:[\w-]+\/)*[\w-]+[\w.-]*$/.test(file)) {
@@ -128,6 +169,13 @@ export async function listen({
     }
     if (++attempts > attemptsPerMinute) return reject('429 Too Many Requests')
     const id = /^\/signal\/([A-Za-z0-9_-]{16,128})$/.exec(req.url ?? '')?.[1]
+    if (req.url === '/signal/agent') {
+      if (!req.headers.origin || !browserOrigins(req.headers.host, origin).includes(req.headers.origin))
+        return reject('403 Forbidden')
+      if (agents.full()) return reject('503 Service Unavailable')
+      sockets.handleUpgrade(req, socket, head, (ws) => void agents.attach(ws).catch(() => ws.terminate()))
+      return
+    }
     if (!id) return reject('404 Not Found')
     if (
       req.headers.origin !== undefined &&

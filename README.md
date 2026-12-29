@@ -21,7 +21,7 @@ Open [Habit on loopback](http://127.0.0.1:8787). This serves the production PWA 
 
 ## Try a few goals
 
-Choose **Start fresh** on first launch. You can copy a prompt asking a trusted agent to plan and create goals you approve or choose **Skip and set up manually** to go straight to Day. Habit sends nothing to an agent. Use **Create goal** to set a recurring rule. Day shows the tasks due under that rule.
+Choose **Start fresh** on first launch. You can copy a prompt asking a trusted agent to plan and create goals you approve or choose **Skip and set up manually** to go straight to Day. Copying the prompt gives no access to your store. Use **Create goal** to set a recurring rule. Day shows the tasks due under that rule.
 
 | Goal | How to set it up |
 | --- | --- |
@@ -83,13 +83,42 @@ pnpm habit log --item ITEM_ID --key morning-brush-2027-01-06 --date 2027-01-06
 pnpm habit sync --peer DEVICE_ID
 ```
 
-Use a scheduled date for your own goal. Logging and reading work offline. The CLI supports simple check-ins and daily or weekly check-in goals. Use the web app for typed entries, repeated rows and corrections. The MCP and Lose It! clients remain planned.
+Use a scheduled date for your own goal. Logging and reading work offline. The CLI supports simple check-ins and daily or weekly check-in goals. Use the web app for typed entries, repeated rows and corrections. The Lose It! client remains planned.
 
 ## Create goals with an agent
 
-An agent with access to a paired CLI can create goals for you. **Edit access also allows reading your full history and editing entries.** Only grant it to a trusted device. The setup prompt contains no personal data. Review the proposed goals before authorizing the agent to create them.
+Choose **Start fresh** and copy the setup prompt to a trusted agent. It points to [the connection guide](apps/server/src/llms.ts) at `/llms.txt` on this Habit server. The guide includes the full MCP URL using `ORIGIN` when configured, otherwise the validated request host with HTTP for loopback and HTTPS elsewhere. The prompt includes the MCP URL and a temporary bearer code. Paste it only into a trusted agent because the code may remain in chat history.
 
-To set up a separate CLI profile, run the pairing command yourself with your Habit origin. Continue to Habit, open Settings and enter the code privately. Compare the verification text and approve on both devices. Existing read and log profiles keep their permissions.
+1. Choose **Start fresh** or open **Settings → Agent access → Get pairing code** on the owner browser.
+2. Select **Copy setup prompt** and paste it into your agent. An agent that can use Streamable HTTP MCP directly can connect from the prompt. For clients requiring manual configuration, Settings also shows the endpoint and bearer token under **Manual MCP setup**. Use HTTPS or same-machine loopback. The agent must be able to reach this server.
+3. Review the request in Habit and approve within five minutes. The client name is self-reported. Each code authorizes one MCP session. Both the bearer code and the session header are required after initialization.
+4. Keep the tab open. Agree on goals with the agent and check the results in Day. Select **Disconnect** above the navigation bar or disconnect in Settings when finished. Closing or reloading the tab ends access, as does the 30-minute session limit.
+
+The agent can read goal rules and task progress (`habit_goals`, `habit_due`), create goals (`habit_create_goal`), schedule partial revisions (`habit_update_goal`) and log check-ins, readings or repeated rows (`habit_log`). Approval grants all five tools for the session. Goals support weekdays, intervals, independent items and typed fields, including time or calorie totals. Edits preserve history and take effect after today and any previous revision, on a Monday for changes involving weekly schedules. The browser saves writes directly and syncs with paired devices as usual. Use unique keys per write and reuse them for retries.
+
+**Trust the signaling server and the agent.** The server sees tool arguments and results in transit. It holds the routing credential and session in memory and receives no store keys. The browser connection uses `/signal/agent`. Route it and `/mcp` to the same process and forward the Authorization and MCP session headers. Avoid logging these headers or bodies.
+
+### Optional persistent stdio peer
+
+For a trusted computer with a local MCP host, you can instead pair a separate persistent device. **Edit access lets the paired device read your full history and change goals and entries.** Run this privately after building Habit. Substitute your own Habit origin.
+
+```sh
+node apps/cli/dist/main.js mcp pair --server http://127.0.0.1:8787 --access edit
+```
+
+Choose **Pair a device** in Settings. Scan the QR or enter the code, compare the verification text and approve on both devices. Keep codes out of chat. Pairing uses a separate profile at `~/.local/share/habit-mcp`. Use the same OS user and profile when launching the stdio server. Here’s an example MCP host configuration for a source build.
+
+```json
+{
+  "mcpServers": {
+    "habit": { "command": "node", "args": ["/absolute/path/to/habit/apps/cli/dist/main.js", "mcp", "serve"] }
+  }
+}
+```
+
+Keep Habit visible on the owner device with automatic sync enabled. The agent can call `habit_sync` before reading and after saving, `habit_goals` and `habit_due` to inspect rules and tasks, `habit_create_goal` and `habit_update_goal` to configure goals and `habit_log` for check-ins and measurements. Writes save locally until synced. Use one unique key per write and reuse it on retries. Review results in Day. Revoke the device in Settings to block future sync. Previously shared data stays on that device.
+
+### CLI alternative
 
 ```sh
 pnpm habit --dir "$HOME/.local/share/habit-agent" pair --server http://127.0.0.1:8787 --access edit --label Agent
@@ -112,7 +141,7 @@ Backups and storage transfers are limited to 32 MiB each. A peer can serve an ol
 
 ## Storage and trust
 
-- The signaling process serves static assets and exchanges session descriptions in short-lived rooms. It sees connection metadata and network candidates. WebRTC needs a direct network path. No external STUN or TURN server is configured.
+- For device sync the signaling process serves static assets and exchanges session descriptions in short-lived rooms. Browser MCP uses the separate relay described above. It sees connection metadata and network candidates. WebRTC needs a direct network path. No external STUN or TURN server is configured.
 - The shared client signs changes with device keys, encrypts them with AES-GCM and exchanges Yjs deltas over authenticated WebRTC channels. The owner signs membership and wraps content keys for each authorized reader. A peer with only the sync capability receives ciphertext and membership metadata. It cannot read goals, notes or values.
 - IndexedDB holds encrypted records and a non-extractable local key. Code served by the app origin can use that key. The CLI stores an encrypted file and a local key side by side, so protect the whole directory and host. A sync-only profile has no habit content key even with access to both files.
 - The current implementation replays the full journal. Deltas are limited to 16 MiB per exchange and the signed device list to 1 MiB. There is no automatic history compaction. This implementation has not had an independent security audit.

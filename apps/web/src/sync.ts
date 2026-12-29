@@ -1,3 +1,5 @@
+import { snapshotActions } from '@habit/client/actions'
+import { agentSession, executeTool } from './agent'
 import { createSignal } from 'solid-js'
 import {
   addLocal,
@@ -100,28 +102,55 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     )
   }
   function save(next: Snapshot) {
-    return enqueue(async () => {
-      if (next === snapshot) return snapshot
-      if (
-        next.accountId !== snapshot.accountId ||
-        !next.lastOperation ||
-        next.pendingCount !== snapshot.pendingCount + 1
-      )
-        throw new Error('Data changed. Reopen this item and try again.')
-      const original = state
-      const op = next.lastOperation
-      if (!original) {
-        await store.write(op)
-        snapshot = next
-        setLocalCount(next.pendingCount)
-      } else {
-        const peer = await addLocal(original.peer, original.profile, op)
-        await commit({ ...original, peer, pending: [...original.pending, op.id] }, original)
-        schedule()
-      }
-      return snapshot
-    })
+    return enqueue(() => saveLocal(next))
   }
+  async function saveLocal(next: Snapshot) {
+    if (next === snapshot) return snapshot
+    if (
+      next.accountId !== snapshot.accountId ||
+      !next.lastOperation ||
+      next.pendingCount !== snapshot.pendingCount + 1
+    )
+      throw new Error('Data changed. Reopen this item and try again.')
+    const original = state
+    const op = next.lastOperation
+    if (!original) {
+      await store.write(op)
+      snapshot = next
+      setLocalCount(next.pendingCount)
+    } else {
+      const peer = await addLocal(original.peer, original.profile, op)
+      await commit({ ...original, peer, pending: [...original.pending, op.id] }, original)
+      schedule()
+    }
+    return snapshot
+  }
+  const agent = agentSession((name, args, active) =>
+    enqueue(async () => {
+      // Recheck inside the same queue as user edits and peer commits.
+      if (!active() || (state && state.profile.deviceId !== state.profile.ownerId))
+        throw new Error('Session ended')
+      const operations = state ? (await projectPeer(state.peer, state.profile)).operations : store.operations
+      if (!active()) throw new Error('Session ended')
+      return executeTool(name, args, (date) =>
+        snapshotActions(
+          {
+            snapshot,
+            operations,
+            pending: state?.pending ?? operations.map((o) => o.id),
+            lastSync: state?.lastSync,
+            unreadable: unreadable(),
+            async save(next, id) {
+              if (!active()) throw new Error('Session ended')
+              await saveLocal({ ...next, lastOperation: { ...next.lastOperation!, id } })
+              if (!state) callback?.(snapshot)
+            },
+          },
+          date,
+        ),
+      )
+    }),
+  )
   const confirm: Review = (details) =>
     new Promise((resolve) => {
       setApproval(details)
@@ -373,6 +402,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     retrieve,
     replace,
     initial: snapshot,
+    agent,
     introduction: store.introduction,
     remember: store.remember,
     save,

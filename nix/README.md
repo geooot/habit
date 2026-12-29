@@ -38,7 +38,7 @@ Both services are disabled by default. The following host module enables just th
 }
 ```
 
-Keep the TLS certificate, Tailscale access rules and Caddy configuration on the host. Reverse proxy the entire HTTPS origin to `127.0.0.1:8787`, including WebSocket upgrades on `/signal/`. The module opens no firewall ports. Check that the PWA, service worker and WSS connection work over the tailnet and that other networks cannot reach the origin. Do not log room paths, headers or message bodies at the proxy.
+Keep the TLS certificate, Tailscale access rules and Caddy configuration on the host. Reverse proxy the entire HTTPS origin to `127.0.0.1:8787`, including WebSocket upgrades on `/signal/`. For browser MCP, forward the bearer and MCP session headers on `/mcp` to the same process that serves `/signal/agent`. This relay sees tool arguments and results. The module opens no firewall ports. Check that the PWA, service worker and WSS connection work over the tailnet and that other networks cannot reach the origin. Do not log room paths, headers or message bodies at the proxy.
 
 The web process runs as a dynamic user. Its environment uses `HOST`, `PORT` and an optional `ORIGIN`. An optional `services.habit.environmentFile` can supply runtime settings outside the Nix store. Avoid overriding the module's variables there. With no origin configured, the server accepts browser origins over HTTP or HTTPS matching the request host and port. Preserve Host when proxying, or pin the exact external HTTPS origin with `ORIGIN`. Native clients may omit the Origin header. Keep access private because this server has no account login. Treat updates to the web app as sensitive since it supplies code to trusted clients.
 

@@ -136,3 +136,14 @@
 .storage-setup .live-device {
   color: var(--green);
 }
+
+.settings-main .agent-panel code {
+  padding: 12px;
+  text-align: left;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.agent-panel input {
+  font-family: ui-monospace, monospace;
+  font-size: 14px;
+}
