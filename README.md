@@ -3,3 +3,5 @@
 # habit
 
 Created in [T3 Code](https://t3.codes).
+
+[Implementation plan](plans/README.md) · [Data model](plans/01-data-model.md)
