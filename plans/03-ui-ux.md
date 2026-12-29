@@ -2,7 +2,7 @@
 
 [Try the prototype](habit.html) · [Data model](01-data-model.md) · [Offline behavior](02-sync.md)
 
-**Design question.** Can I see what remains today, record it with one hand, and understand how it changed my week? Use three persistent destinations. Day opens on today, Goals manages future intentions, and Progress shows recorded history.
+**Design question.** Can I see what remains today, record it with one hand, and understand how it changed my week? Use three main destinations. Day opens on today, Goals manages future intentions, and Progress shows recorded history.
 
 The prototype uses Wednesday, June 17, 2026 as a fixed sample day. Changes live in memory and reset on reload. It runs directly as a file. The screens below describe the intended product, including behaviors beyond this prototype.
 
@@ -11,6 +11,8 @@ The prototype uses Wednesday, June 17, 2026 as a fixed sample day. Changes live 
 Dark mode pairs a near-black canvas with charcoal task groups. Keep violet for progress, selection and actions. Use native emoji for goal icons and keep the custom illustrations for tab destinations. Emoji appearance follows the device. Leave action glyphs simple and pair each illustration with text.
 
 Float the three tabs in a translucent capsule with a highlighted rim, background blur and a violet selection that slides between tabs. Use an opaque surface when reduced transparency is requested or blur is unavailable. In standalone mode the viewport fills the device. Respect the top and side safe areas and use the larger of 12 px or the bottom inset below the capsule. Reserve scroll space for the full bar plus clearance so the last row, form buttons and Undo remain reachable.
+
+Show the floating tabs only on Day, Goals and Progress. Goal creation, goal editing and item details each open a focused screen with a back control. Pin the primary button in a separate footer above the bottom safe area. Let the form scroll independently, with its last control fully reachable. On read-only details, offer Done. Fit the screen and open sheets to the visible viewport when the keyboard appears.
 
 ## Day
 
@@ -45,14 +47,14 @@ Save in a local transaction, return to the selected date and announce what chang
 
 ## Goals
 
-Tap the icon next to the goal name to choose from suggested emojis or enter one with the device keyboard. Show the selection immediately in the preview. Save it with the goal and use it across Day, Goals, entry details and Progress. Back discards an unsaved selection. Default to one check each day, so an ordinary habit needs only a name. Offer more detail progressively.
+Tap the icon next to the goal name to open a modal bottom sheet. Choose a suggestion in one tap or enter one emoji with the device keyboard and tap Use emoji. Close, Escape and tapping the backdrop dismiss without changing the selection. Return focus to the icon. Show the selection immediately in the preview. Save it with the goal and use it across Day, Goals, entry details and Progress. Back discards an unsaved selection. Default to one check each day, so an ordinary habit needs only a name. Offer more detail progressively.
 
 1. **Repeat** offers weekdays, an anchored interval or an entire week. Preview the next due dates and explain a partial first week.
-2. **What counts** starts with number of entries. For a metric, select or create a field and choose an aggregation and compatible comparison. Show a sentence like “Read at least 100 pages across the week.”
-3. **Extra fields** capture optional observations. Let a user change their order, type, unit, constraints and required status. Repeatable groups support sets or practice attempts. Add another item when it needs independent credit. Reuse the same form by duplicating an item.
-4. **Preview** shows a sample entry, resulting credit and how the task will appear. Save an immutable revision. Editing shows its effective date and preserves prior windows. Archiving keeps charts and history.
+2. **Add metric** opens a sheet for a name and type. Numbers can have a unit. Choice metrics require at least two distinct options. Text, yes/no, date and time use their corresponding input controls. Leave Use for progress off to collect an optional value in the entry history.
+3. **What counts?** defaults to the number of check-ins. Choose a metric here or turn on Use for progress in its sheet. Either route updates the same selection. A numeric metric contributes its sum. Other types count entries with a value, including a “No” answer. The chosen value is required on each entry. Label each metric “Counts toward target” or “Log only”. Removing the selected metric before creation restores check-in counting.
+4. **Preview** shows the goal, target, unit and schedule. For example, a weekly reading goal can sum Pages read to 100 and record Book as optional text. Logging 25 pages leaves 75, regardless of the book title.
 
-Templates only prefill the builder. The prototype supports a subset covering daily, single-weekday and weekly schedules, counts, sums, optional text fields, emoji selection, renaming and archiving. It demonstrates richer fields through seeded examples. The full schema editor, dated revision changes and arbitrary item groups remain implementation work.
+The prototype supports daily, single-weekday and weekly schedules, counts, sums and six metric types. Newly added metrics can be edited or removed before saving. Existing targets and saved metric definitions stay fixed in this prototype. The full builder will add compatible comparisons, repeatable groups, multiple items and dated revisions as described in the [data model](01-data-model.md).
 
 ## Progress
 

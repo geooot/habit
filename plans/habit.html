@@ -287,12 +287,119 @@
       gap: 0;
       color: var(--sub);
     }
-    #habit .emoji-toggle[aria-expanded='true'] {
-      border-color: var(--purple);
+
+    #habit [hidden] {
+      display: none !important;
     }
-    #habit .emoji-panel {
-      padding: 10px;
+    #habit .focused:after {
+      display: none;
+    }
+    #habit .focused main {
+      padding-bottom: 0;
+      scroll-padding-bottom: 20px;
+    }
+    #habit footer {
+      flex: none;
+      padding: 12px 19px var(--nav-gap);
+      background: var(--paper);
+      border-top: 1px solid var(--line);
+    }
+    #habit footer button {
+      width: 100%;
+    }
+    #habit dialog {
+      position: fixed;
+      inset: auto;
+      margin: 0;
+      padding: 0;
+      max-width: none;
+      max-height: none;
+      overflow: hidden;
+      background: transparent;
+      color: var(--ink);
+      border: none;
+    }
+    #habit dialog[open] {
+      display: flex;
+      align-items: end;
+      background: #05040c66;
+      border-radius: inherit;
+    }
+    #habit dialog::backdrop {
+      background: transparent;
+    }
+    #habit .panel {
+      background: var(--paper);
+      border-radius: 28px 28px 0 0;
+      max-height: calc(100% - var(--safe-top) - 12px);
+      width: 100%;
+      padding: 8px calc(18px + var(--safe-right)) var(--nav-gap) calc(18px + var(--safe-left));
+      overflow: auto;
+      overscroll-behavior: contain;
+      box-shadow: 0 -12px 40px #0002;
+    }
+    #habit .panel h2 {
+      font-size: 21px;
+    }
+    #habit .panel .split {
+      margin: 4px 0 10px;
+    }
+    #habit .panel .split button {
+      width: 44px;
+    }
+    #habit .panel .handle {
+      height: 4px;
+      width: 36px;
+      margin: 0 auto;
+      border-radius: 4px;
+      background: var(--track);
+    }
+    #habit .metrics {
+      margin: 18px 0;
+    }
+    #habit .metrics p {
+      margin: 5px 0 8px;
+    }
+    #habit .metrics .row {
+      padding: 0;
+    }
+    #habit .metrics .row + .row:before {
+      left: 0;
+      right: 0;
+    }
+    #habit .metrics .link {
+      min-height: 44px;
+    }
+    #habit .metrics .copy {
+      flex: 1;
+    }
+    #habit .rule {
+      padding-top: 12px;
+      border-top: 1px solid var(--line);
+    }
+    #habit .rule label {
+      margin-top: 0;
+    }
+    #habit .rule .target {
       margin-top: 12px;
+    }
+    #habit .panel .sub {
+      margin-top: 6px;
+    }
+    #habit .panel input[type='checkbox'] {
+      height: 19px;
+    }
+    #habit .panel .delete {
+      color: light-dark(#b3223e, #ff9aaa);
+    }
+    #habit .goal-preview {
+      margin-top: 14px;
+    }
+    #habit select {
+      text-overflow: ellipsis;
+    }
+    #habit .form h1 {
+      overflow-wrap: anywhere;
     }
     #habit .emoji-grid {
       display: grid;
@@ -815,6 +922,8 @@
     <div class="app">
       <main></main>
       <nav aria-label="Main"></nav>
+      <footer hidden></footer>
+      <dialog aria-labelledby="panel-title"></dialog>
       <div class="notice split" role="status"></div>
     </div>
   </div>
@@ -823,6 +932,9 @@
       const root = document.getElementById('habit'),
         main = root.querySelector('main'),
         nav = root.querySelector('nav'),
+        footer = root.querySelector('footer'),
+        dialog = root.querySelector('dialog'),
+        app = root.querySelector('.app'),
         notice = root.querySelector('.notice')
       if (
         window.self === window.top &&
@@ -1019,6 +1131,8 @@
           return !last
             ? 'Limit ' + num(t.target) + ' kcal'
             : num(v) + ' of ' + num(t.target) + ' kcal' + (settled && !score ? ' · Over' : '')
+        if (t.measure != null && t.kind === 'count')
+          return num(v) + ' of ' + t.target + ' · ' + esc(t.fields[t.measure].name)
         if (t.kind === 'count' && t.target === 1) return ''
         return (
           num(v) +
@@ -1113,10 +1227,28 @@
       const input = (name, label, value = '', attrs = '') =>
         `<label>${esc(label)}<input name="${name}" value="${esc(value)}" ${attrs}></label>`
       const numeric = 'type="number" inputmode="decimal" step="any"'
-      const select = (name, label, values, value) =>
-        `<label>${label}<select name="${name}">${values.map(([id, text]) => `<option value="${id}" ${String(value) === String(id) ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`
+      const select = (name, label, values, value, required = false) =>
+        `<label>${esc(label)}<select name="${name}" ${required ? 'required' : ''}>${values.map(([id, text]) => `<option value="${id}" ${String(value) === String(id) ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`
       function setFields([reps = 10, load = 65, rpe = 7] = []) {
         return `<div class="set">${input('reps', 'Reps', reps, 'type="number" min="1" required')}${input('load', 'Load (lb)', load, numeric + ' min="0"')}${input('rpe', 'RPE', rpe, numeric + ' min="1" max="10"')}${button('drop', 'Remove set', icon('x', 16))}</div>`
+      }
+      function metricInput(f, i, t, last) {
+        const required = t.measure === i
+        const label = f.name + (f.unit ? ' (' + f.unit + ')' : '') + (required ? '' : ' (optional)')
+        const key = 'extra' + i,
+          value = last?.fields?.[i] ?? ''
+        if (f.type === 'boolean' || f.type === 'choice') {
+          const values = f.type === 'boolean' ? ['Yes', 'No'] : f.choices
+          return select(
+            key,
+            label,
+            [['', 'Choose…'], ...values.map((v, j) => [j, v])],
+            values.indexOf(value),
+            required,
+          )
+        }
+        const attrs = f.type === 'number' ? numeric + (required ? ' min="0"' : '') : 'type="' + f.type + '"'
+        return input(key, label, value, attrs + (required ? ' required' : ''))
       }
       function detail() {
         const t = active,
@@ -1126,7 +1258,7 @@
         const fields =
           t.kind === 'sets'
             ? `<div id="sets">${[[], []].map(setFields).join('')}</div>${button('set', 'Add set', icon('plus', 17) + 'Add set', 'link')}`
-            : t.kind === 'count'
+            : t.kind === 'count' || t.measure != null
               ? ''
               : input(
                   'value',
@@ -1137,7 +1269,7 @@
         const hist = es
           .map(
             (e) =>
-              `<div class="row"><div class="copy" style="flex:1">${e.sets ? e.sets.length + ' sets · ' + e.sets.map((s) => s[0]).join(' / ') + ' reps' : t.unit ? num(e.v) + ' ' + esc(t.unit) : 'Logged'}<small>${fmt(e.d)}${e.diff ? ' · Difficulty ' + e.diff + '/5' : ''}${e.note ? ' · ' + esc(e.note) : ''}${(e.fields || []).map((v, i) => (v ? ' · ' + esc(t.fields[i]) + ' ' + esc(v) : '')).join('')}</small></div>${button('remove:' + logs.indexOf(e), 'Undo this entry', 'Undo', 'link')}</div>`,
+              `<div class="row"><div class="copy" style="flex:1">${e.sets ? e.sets.length + ' sets · ' + e.sets.map((s) => s[0]).join(' / ') + ' reps' : t.unit ? num(e.v) + ' ' + esc(t.unit) : 'Logged'}<small>${fmt(e.d)}${e.diff ? ' · Difficulty ' + e.diff + '/5' : ''}${e.note ? ' · ' + esc(e.note) : ''}${(e.fields || []).map((v, i) => (v !== '' && !(t.kind === 'sum' && t.measure === i) ? ' · ' + esc(t.fields[i].name) + ' ' + esc(v) + ' ' + esc(t.fields[i].unit) : '')).join('')}</small></div>${button('remove:' + logs.indexOf(e), 'Undo this entry', 'Undo', 'link')}</div>`,
           )
           .join('')
         return (
@@ -1151,14 +1283,14 @@
        ? ''
        : `<form id="log">
  ${t.kind === 'sets' ? title('New performance') : ''}${fields}
- ${t.fields.map((f, i) => input('extra' + i, f + ' (optional)')).join('')}
+ ${t.fields.map((f, i) => metricInput(f, i, t, replace ? last : null)).join('')}
  ${limit ? `<label><input name="confirm" type="checkbox" ${last?.confirmed ? 'checked' : ''}>Confirm final total for the day</label>` : ''}
  ${title('How hard was this?', '<small>Optional</small>')}
  <div class="rating" role="group" aria-label="Difficulty">${range(5)
    .map((i) => button('rate:' + (i + 1), 'Difficulty ' + (i + 1), i + 1))
    .join('')}</div><div class="split sub"><span>Easy</span><span>Very hard</span></div>
  <label>Note (optional)<textarea name="note" rows="2">${esc(replace ? (last?.note ?? '') : '')}</textarea></label>
- <button class="primary wide">${replace ? 'Save reading' : 'Save entry'}</button></form>`
+ </form>`
  }</div>`
         )
       }
@@ -1189,83 +1321,225 @@
             .join('')}</div>`
         )
       }
+      const types = {
+        number: 'Number',
+        boolean: 'Yes / no',
+        text: 'Text',
+        choice: 'Choice',
+        date: 'Date',
+        time: 'Time',
+      }
+      const unitFor = (f) => f.unit || f.name
+      const ruleText = (f) => (f.type === 'number' ? f.name + ' · Sum' : f.name + ' · Count entries')
       function builder() {
         const edit = draft.id != null
         return (
-          back('Goals', 'Goals') +
-          `<form class="form" id="build"><h1>${edit ? 'Manage goal' : 'New goal'}</h1>
- <div class="goal-heading">
-   <div><label for="emoji-toggle">Icon</label>
-     <button type="button" class="emoji-toggle" id="emoji-toggle" data-a="picker" aria-controls="emoji-panel" aria-expanded="false" aria-label="Choose goal emoji">${symbol(draft)}${icon('down', 15)}</button>
-   </div>
-   ${input('name', 'Goal name', draft.name, 'required maxlength="42" placeholder="e.g. Read" pattern=".*[^ ].*"')}
- </div>
- <div id="emoji-panel" class="block emoji-panel" hidden>
-   <div class="emoji-grid" role="group" aria-label="Suggested emojis">
-    ${suggestedEmoji.map((emoji, i) => `<button type="button" data-a="emoji:${i}" aria-pressed="${draft.emoji === emoji}">${emoji}</button>`).join('')}
-   </div>
-   ${input('customEmoji', 'Or enter an emoji', '', 'placeholder="Use your emoji keyboard" autocomplete="off" maxlength="64"')}
- </div>
- ${
-   edit
-     ? `<p class="sub" style="margin-top:12px">${scheduleText(draft)} · ${esc(description(draft))}</p>`
-     : select(
-         'schedule',
-         'Repeat',
-         [
-           ['Daily', 'Every day'],
-           ['Weekly', 'Across the week'],
-           ...['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => [d, 'Every ' + d]),
-         ],
-         'Daily',
-       ) +
-       select(
-         'kind',
-         'What counts?',
-         [
-           ['count', 'Number of entries'],
-           ['sum', 'Sum of a metric'],
-         ],
-         'count',
-       ) +
-       `<div class="fields">${input('target', 'Target', 1, 'type="number" min="1" required')}<div id="unit" hidden>${input('unit', 'Metric unit', '', 'placeholder="pages, min…" maxlength="16"')}</div></div>`
- }
- ${title('Extra fields', '<small>Optional</small>')}
- <div id="extras">${draft.fields.map((f, i) => input('extra', 'Field ' + (i + 1), f, 'maxlength="24"')).join('')}</div>
- ${button('field', 'Add field', icon('plus', 17) + 'Add field', 'link')}
- <div class="block box goal-preview">${symbol(draft)}<div><h2>Preview</h2><p class="sub" id="summary"></p></div></div>
- <button class="primary wide">${edit ? 'Save changes' : 'Create goal'}</button>
- ${edit ? button('archive', 'Archive goal', 'Archive goal', 'link wide') : ''}</form>`
+          '<div class="head">' +
+          button('nav:Goals', 'Back to goals', icon('back', 18) + 'Goals', 'link') +
+          '</div>' +
+          `<form class="form" id="build">
+          <h1>${edit ? 'Manage goal' : 'New goal'}</h1>
+          <div class="goal-heading"><div><label for="emoji-toggle">Icon</label>
+          <button type="button" class="emoji-toggle" id="emoji-toggle" data-a="picker" aria-haspopup="dialog" aria-label="Choose goal emoji">${symbol(draft)}${icon('down', 15)}</button></div>
+          ${input('name', 'Goal name', draft.name, 'required maxlength="42" placeholder="e.g. Read" pattern=".*[^ ].*"')}</div>
+          ${
+            edit
+              ? `<p class="sub" style="margin-top:12px">${scheduleText(draft)} · ${esc(description(draft))}</p>`
+              : select(
+                  'schedule',
+                  'Repeat',
+                  [
+                    ['Daily', 'Every day'],
+                    ['Weekly', 'Across the week'],
+                    ...['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => [d, 'Every ' + d]),
+                  ],
+                  'Daily',
+                )
+          }
+          <section class="block box metrics">
+            <h2>What do you want to track?</h2>
+            <p class="sub">${edit ? 'Add details to each entry. The existing target stays the same.' : 'A check-in is enough. Add metrics like pages read or time spent for more detail.'}</p>
+            <div id="metrics"></div>
+            ${button('add-metric', 'Add metric', icon('plus', 17) + 'Add metric', 'link')}
+            ${
+              edit
+                ? ''
+                : `<div class="rule"><label>What counts?<select name="measure"></select></label>
+            <p class="sub" id="rule-hint"></p>
+            <div class="target">${input('target', 'Target', 1, 'type="number" min="1" required')}</div></div>`
+            }
+          </section>
+          <div class="block box goal-preview">${symbol(draft)}<div><h2>Preview</h2><p class="sub" id="summary" aria-live="polite"></p></div></div>
+          ${edit ? button('archive', 'Archive goal', 'Archive goal', 'link wide') : ''}
+        </form>`
         )
+      }
+      function refreshMetrics() {
+        const form = main.querySelector('#build')
+        form.querySelector('#metrics').innerHTML = draft.fields
+          .map((f, i) => {
+            const content = `<span class="copy">${esc(f.name)}<small>${esc([types[f.type], f.unit, draft.measure === i ? 'Counts toward target' : 'Log only'].filter(Boolean).join(' · '))}</small></span>`
+            return `<div class="row">${i < draft.savedCount ? content : button('edit-metric:' + i, 'Edit ' + f.name, content + icon('next', 16), 'body')}</div>`
+          })
+          .join('')
+        if (draft.id == null) {
+          const options = form.elements.measure
+          options.replaceChildren(
+            new Option('Number of check-ins', ''),
+            ...draft.fields.map((f, i) => new Option(ruleText(f), i)),
+            new Option('＋ Add a metric…', 'new'),
+          )
+          options.value = draft.measure ?? ''
+        }
+        preview()
       }
       function preview() {
         const form = main.querySelector('#build'),
-          fd = new FormData(form),
-          sum = fd.get('kind') === 'sum'
-        const custom = form.elements.customEmoji
-        const value = custom.value.trim()
-        const emoji = value || draft.emoji
-        custom.setCustomValidity(validEmoji(emoji) ? '' : 'Enter one emoji or choose one above.')
-        if (custom.validity.valid) {
-          form.querySelectorAll('.symbol').forEach((el) => (el.textContent = emoji))
-          form
-            .querySelectorAll('.emoji-grid button')
-            .forEach((el) => el.setAttribute('aria-pressed', el.textContent === emoji))
-        }
+          fd = new FormData(form)
+        form.querySelectorAll('.symbol').forEach((el) => (el.textContent = draft.emoji))
+        let desc = description(draft)
         if (draft.id == null) {
-          form.querySelector('#unit').hidden = !sum
-          form.elements.unit.required = sum
-          form.elements.target.step = sum ? 'any' : '1'
-          form.elements.target.min = sum ? '0.001' : '1'
-        }
-        const count = Number(fd.get('target')),
+          const f = draft.fields[draft.measure],
+            sum = f?.type === 'number'
+          const target = form.elements.target
+          target.step = sum ? 'any' : '1'
+          target.min = sum ? '0.001' : '1'
+          target.parentElement.firstChild.textContent = sum
+            ? 'Target (' + unitFor(f) + ')'
+            : 'Target check-ins'
+          form.querySelector('#rule-hint').textContent = !f
+            ? 'Each saved entry adds one.'
+            : sum
+              ? 'Each entry adds to the total. Other metrics are for your records.'
+              : 'Each entry needs a value for ' + f.name + '. Any answer counts.'
+          const count = fd.get('target') || '…'
           desc =
-            draft.id != null
-              ? description(draft)
-              : count + ' ' + (sum ? fd.get('unit') || 'units' : count === 1 ? 'entry' : 'entries')
+            count +
+            ' ' +
+            (sum ? unitFor(f) : Number(count) === 1 ? 'check-in' : 'check-ins') +
+            (f && !sum ? ' with ' + f.name : '')
+        }
         form.querySelector('#summary').textContent =
           (fd.get('name') || 'New goal') + ' · ' + desc + ' · ' + (fd.get('schedule') || draft.schedule)
       }
+
+      // Keep the modal over the phone surface even in an embedded desktop preview.
+      function fitDialog() {
+        const vv = window.visualViewport
+        if (root.classList.contains('standalone') && vv && vv.scale === 1) {
+          root.style.top = vv.offsetTop + 'px'
+          root.style.height = vv.height + 'px'
+        }
+        if (!dialog.open) return
+        const r = app.getBoundingClientRect()
+        Object.assign(dialog.style, {
+          left: r.left + 'px',
+          top: r.top + 'px',
+          width: r.width + 'px',
+          height: r.height + 'px',
+          borderRadius: getComputedStyle(app).borderRadius,
+        })
+      }
+      window.addEventListener('resize', fitDialog)
+      window.visualViewport?.addEventListener('resize', fitDialog)
+      window.visualViewport?.addEventListener('scroll', fitDialog)
+      fitDialog()
+      function openSheet(title, body, id) {
+        dialog.innerHTML = `<form class="panel" id="${id}"><div class="handle"></div>
+          <div class="split"><h2 id="panel-title">${title}</h2>${button('dismiss', 'Close', icon('x'))}</div>${body}</form>`
+        dialog.showModal()
+        fitDialog()
+      }
+      dialog.addEventListener('click', (ev) => {
+        if (ev.target === dialog) dialog.close()
+      })
+      function pickEmoji() {
+        openSheet(
+          'Choose an emoji',
+          `<div class="emoji-grid" role="group" aria-label="Suggested emojis">
+          ${suggestedEmoji.map((emoji, i) => `<button type="button" data-a="emoji:${i}" aria-pressed="${draft.emoji === emoji}">${emoji}</button>`).join('')}
+          </div>${input('customEmoji', 'Or enter an emoji', '', 'required placeholder="Use your emoji keyboard" autocomplete="off" maxlength="64"')}
+          <button class="primary wide">Use emoji</button>`,
+          'emoji-panel',
+        )
+      }
+      function chooseEmoji(emoji) {
+        draft.emoji = emoji
+        dialog.close()
+        preview()
+      }
+      let editIndex
+      function metricSheet(index, forTarget = false) {
+        editIndex = index
+        const f = draft.fields[index]
+        openSheet(
+          f ? 'Edit metric' : 'Add metric',
+          `${input('label', 'Metric name', f?.name, 'required maxlength="30" placeholder="e.g. Pages read"')}
+          ${select('type', 'Type', Object.entries(types), f?.type ?? 'number')}
+          ${input('unit', 'Unit (optional)', f?.unit, 'maxlength="16" placeholder="e.g. pages, min, km"')}
+          ${input('choices', 'Choices, separated by commas', f?.choices?.join(', '), 'placeholder="Easy, Moderate, Hard"')}
+          ${draft.id != null ? '' : `<label><input name="counts" type="checkbox" ${forTarget || draft.measure === index ? 'checked' : ''}>Use for progress</label><p class="sub" id="counts-help"></p>`}
+          <button class="primary wide">${f ? 'Save metric' : 'Add metric'}</button>
+          ${f ? button('delete-metric', 'Remove metric', 'Remove metric', 'wide delete') : ''}`,
+          'metric-panel',
+        )
+        updateMetricSheet()
+      }
+      function updateMetricSheet() {
+        const el = dialog.querySelector('form').elements,
+          type = el.type.value
+        el.unit.parentElement.hidden = type !== 'number'
+        el.choices.parentElement.hidden = type !== 'choice'
+        el.choices.required = type === 'choice'
+        el.choices.disabled = type !== 'choice'
+        if (el.counts)
+          dialog.querySelector('#counts-help').textContent = !el.counts.checked
+            ? 'Optional. Log it without changing your target.'
+            : type === 'number'
+              ? 'Each entry adds its value to the total.'
+              : 'Each entry counts once when this metric is filled in.'
+      }
+      dialog.addEventListener('input', (ev) => {
+        ev.target.setCustomValidity('')
+        if (ev.target.form.id === 'metric-panel') updateMetricSheet()
+      })
+      function invalid(control, message) {
+        control.setCustomValidity(message)
+        control.reportValidity()
+      }
+      dialog.addEventListener('submit', (ev) => {
+        ev.preventDefault()
+        const el = ev.target.elements
+        if (ev.target.id === 'emoji-panel') {
+          const value = el.customEmoji.value.trim()
+          if (!validEmoji(value)) return invalid(el.customEmoji, 'Enter a single emoji.')
+          chooseEmoji(value)
+          return
+        }
+        const name = el.label.value.trim(),
+          type = el.type.value
+        if (!name) return invalid(el.label, 'Give the metric a name.')
+        if (draft.fields.some((f, i) => i !== editIndex && f.name.toLowerCase() === name.toLowerCase()))
+          return invalid(el.label, 'Use a different metric name.')
+        const choices =
+          type === 'choice'
+            ? [
+                ...new Set(
+                  el.choices.value
+                    .split(',')
+                    .map((x) => x.trim())
+                    .filter(Boolean),
+                ),
+              ]
+            : []
+        if (type === 'choice' && choices.length < 2)
+          return invalid(el.choices, 'Enter at least two distinct choices.')
+        draft.fields[editIndex] = { name, type, choices, unit: type === 'number' ? el.unit.value.trim() : '' }
+        if (el.counts?.checked) draft.measure = editIndex
+        else if (draft.measure === editIndex) draft.measure = null
+        dialog.close()
+        refreshMetrics()
+      })
       function progress() {
         const t = tasks[metric],
           w = weekly(t),
@@ -1340,7 +1614,25 @@
         main.innerHTML = { Day: home, Goals: goals, Progress: progress, Detail: detail, Build: builder }[
           page
         ]()
-        const section = page === 'Build' ? 'Goals' : page === 'Detail' ? 'Day' : page
+        const focused = page === 'Build' || page === 'Detail'
+        app.classList.toggle('focused', focused)
+        nav.hidden = focused
+        footer.hidden = !focused
+        const form = main.querySelector('form')
+        if (focused) {
+          const label =
+            page === 'Build'
+              ? draft.id == null
+                ? 'Create goal'
+                : 'Save changes'
+              : ['limit', 'reading'].includes(active.kind)
+                ? 'Save reading'
+                : 'Save entry'
+          footer.innerHTML = form
+            ? `<button class="primary" type="submit" form="${form.id}">${label}</button>`
+            : button('nav:Day', 'Done', 'Done', 'primary')
+        } else footer.replaceChildren()
+        const section = page
         nav.style.setProperty('--tab', ['Day', 'Goals', 'Progress'].indexOf(section) * 100 + '%')
         nav.innerHTML = ['Day', 'Goals', 'Progress']
           .map(
@@ -1356,7 +1648,7 @@
         }
         main.scrollTop = track && dayY !== null ? Math.max(0, travel + dayY) : 0
         syncCalendar()
-        if (page === 'Build') preview()
+        if (page === 'Build') refreshMetrics()
       }
       function toast(msg, fn) {
         clearTimeout(timer)
@@ -1449,39 +1741,34 @@
             break
           case 'create':
           case 'edit':
-            draft = a === 'create' ? { name: '', fields: [], emoji: defaultEmoji } : { ...tasks[i] }
+            draft =
+              a === 'create'
+                ? { name: '', fields: [], emoji: defaultEmoji, measure: null, savedCount: 0 }
+                : { ...tasks[i], fields: [...tasks[i].fields], savedCount: tasks[i].fields.length }
             page = 'Build'
             break
           case 'picker':
-          case 'emoji': {
-            const panel = main.querySelector('#emoji-panel')
-            const toggle = main.querySelector('#emoji-toggle')
-            const custom = main.querySelector('[name=customEmoji]')
-            if (a === 'emoji' || !panel.hidden) {
-              if (a === 'emoji') draft.emoji = suggestedEmoji[i]
-              else if (custom.value.trim() && custom.validity.valid) draft.emoji = custom.value.trim()
-              custom.value = ''
-              preview()
-              toggle.focus({ preventScroll: true })
-            }
-            panel.hidden = !panel.hidden
-            toggle.setAttribute('aria-expanded', !panel.hidden)
+            pickEmoji()
             return
-          }
-          case 'field': {
-            const extras = main.querySelector('#extras')
-            extras.insertAdjacentHTML(
-              'beforeend',
-              input(
-                'extra',
-                'Field ' + (extras.children.length + 1),
-                '',
-                'placeholder="e.g. Focus" maxlength="24"',
-              ),
-            )
-            extras.lastElementChild.querySelector('input').focus()
+          case 'dismiss':
+            dialog.close()
             return
-          }
+          case 'emoji':
+            chooseEmoji(suggestedEmoji[i])
+            return
+          case 'add-metric':
+            metricSheet(draft.fields.length)
+            return
+          case 'edit-metric':
+            metricSheet(i)
+            return
+          case 'delete-metric':
+            draft.fields.splice(editIndex, 1)
+            if (draft.measure === editIndex) draft.measure = null
+            else if (draft.measure > editIndex) draft.measure--
+            dialog.close()
+            refreshMetrics()
+            return
           case 'archive': {
             const t = tasks[draft.id]
             t.end = today
@@ -1497,6 +1784,15 @@
         if (page === 'Build') preview()
       })
       main.addEventListener('change', (ev) => {
+        if (ev.target.name === 'measure') {
+          if (ev.target.value === 'new') {
+            ev.target.value = draft.measure ?? ''
+            metricSheet(draft.fields.length, true)
+          } else {
+            draft.measure = ev.target.value === '' ? null : Number(ev.target.value)
+            refreshMetrics()
+          }
+        }
         if (ev.target.name === 'metric') {
           metric = Number(ev.target.value)
           render()
@@ -1509,32 +1805,41 @@
         if (page === 'Detail') {
           const t = active,
             replace = ['limit', 'reading'].includes(t.kind)
+          const fields = t.fields.map((f, i) => {
+            const value = get('extra' + i).trim()
+            if (value === '') return ''
+            if (f.type === 'choice') return f.choices[Number(value)]
+            if (f.type === 'boolean') return value === '0' ? 'Yes' : 'No'
+            if (f.type === 'number') return Number(value)
+            return value
+          })
+          if (t.measure != null && fields[t.measure] === '') {
+            toast('Enter ' + t.fields[t.measure].name)
+            return
+          }
           const e = {
             id: t.id,
             d: day,
-            v: get('value') === null ? 1 : Number(get('value')),
+            v:
+              t.kind === 'sum' && t.measure != null
+                ? fields[t.measure]
+                : get('value') === null
+                  ? 1
+                  : Number(get('value')),
             note: get('note'),
             diff: selected,
             confirmed: !!get('confirm'),
-            fields: t.fields.map((_, i) => get('extra' + i)),
+            fields,
           }
           if (t.kind === 'sets')
             e.sets = data.getAll('reps').map((v, i) => [v, data.getAll('load')[i], data.getAll('rpe')[i]])
           save(e, replace)
           return
         }
-        const fields = data
-          .getAll('extra')
-          .map((v) => v.trim())
-          .filter(Boolean)
-        const emoji = get('customEmoji').trim() || draft.emoji
+        const { emoji, fields, measure } = draft
         const name = get('name').trim()
         if (!name) {
           toast('Name your goal')
-          return
-        }
-        if (get('kind') === 'sum' && !get('unit').trim()) {
-          toast('Enter a metric unit')
           return
         }
         if (draft.id != null) {
@@ -1543,15 +1848,18 @@
           render()
           toast('Goal updated')
         } else {
-          const schedule = get('schedule')
+          const schedule = get('schedule'),
+            source = fields[measure],
+            sum = source?.type === 'number'
           tasks.push({
             name,
             fields,
             schedule,
             id: tasks.length,
             target: Number(get('target')),
-            kind: get('kind'),
-            unit: get('kind') === 'sum' ? get('unit').trim() : '',
+            measure,
+            kind: sum ? 'sum' : 'count',
+            unit: sum ? unitFor(source) : '',
             start: today,
             emoji,
           })
