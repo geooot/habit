@@ -3,13 +3,14 @@ import {
   type Installation,
   applyOperation,
   createSnapshot,
+  newRecoveryKey,
   type Operation,
   type Snapshot,
 } from '@habit/client'
 import { createStorageKey, seal, unseal, type Sealed } from './local-crypto'
 
 type Introduction = 'welcome' | 'hint' | 'done'
-type Profile = { accountId: string; timeZone: string; introduction?: Introduction }
+type Profile = { accountId: string; timeZone: string; introduction?: Introduction; recoveryKey?: string }
 interface Preview extends DBSchema {
   profile: { key: string; value: Profile | Sealed }
   journal: { key: number; value: Operation | Sealed }
@@ -23,7 +24,7 @@ function location(accountId: string, sequence: number) {
 
 async function readState(
   db: IDBPDatabase<Preview>,
-): Promise<{ key: CryptoKey; profile: Profile; initial: Snapshot; operations: Operation[] }> {
+): Promise<{ key: CryptoKey; home: Sealed; profile: Profile; initial: Snapshot; operations: Operation[] }> {
   const tx = db.transaction(['profile', 'journal', 'keys'], 'readonly')
   const [key, home, records, sequence] = await Promise.all([
     tx.objectStore('keys').get('local'),
@@ -42,12 +43,13 @@ async function readState(
         return unseal<Operation>(key, location(profile.accountId, i + 1), record)
       }),
     )
-    return { key, profile, initial: replay(profile, operations), operations }
+    return { key, home, profile, initial: replay(profile, operations), operations }
   }
 
   // A missing key must never cause an encrypted store to be reinitialized.
   if ((home && 'format' in home) || (!home && records.length)) throw new Error('Missing local key or profile')
   const profile: Profile = home ?? {
+    recoveryKey: newRecoveryKey(),
     introduction: 'welcome',
     accountId: crypto.randomUUID(),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -77,7 +79,7 @@ async function readState(
     ...encrypted.map((record, i) => write.objectStore('journal').put(record, i + 1)),
     write.done,
   ])
-  return { key: local, profile, initial, operations }
+  return { key: local, home: encryptedHome, profile, initial, operations }
 }
 
 function replay(profile: Profile, operations: Operation[]) {
@@ -88,30 +90,35 @@ function replay(profile: Profile, operations: Operation[]) {
 
 // Each encrypted operation is both the durable edit and the pending change.
 export async function openPreview(onBlocked: () => void) {
-  const db = await openDB<Preview>('habit-local-preview', 3, {
+  const db = await openDB<Preview>('habit-local-preview', 4, {
     upgrade(database, version) {
       if (version < 1) {
         database.createObjectStore('profile')
         database.createObjectStore('journal')
       }
       if (version < 2) database.createObjectStore('keys')
-      database.createObjectStore('replica')
+      if (version < 3) database.createObjectStore('replica')
     },
     blocked: onBlocked,
     blocking: () => db.close(),
   })
 
-  const { key, profile, initial, operations } = await readState(db)
+  const { key, home, profile, initial, operations } = await readState(db)
+  let stamp = home.iv.join()
   const replica = await db.get('replica', 'active')
   let generation = replica?.generation ?? 0
   const state = replica ? await unseal<Installation>(key, 'replica/' + generation, replica.data) : undefined
   const stale = () => new Error('Habit changed in another window. Reload to catch up.')
+  function checkHome(current: Profile | Sealed | undefined) {
+    if (!current || !('format' in current) || current.iv.join() !== stamp) throw stale()
+  }
   async function write(operation?: Operation, next?: Installation) {
     const expected = generation
     const record = next
       ? await seal(key, 'replica/' + (expected + 1), next)
       : await seal(key, location(initial.accountId, operations.length + 1), operation)
-    const tx = db.transaction(['journal', 'replica'], 'readwrite')
+    const tx = db.transaction(['profile', 'journal', 'replica'], 'readwrite')
+    checkHome(await tx.objectStore('profile').get('home'))
     const meta = tx.objectStore('replica')
     const journal = tx.objectStore('journal')
     const [current, count] = await Promise.all([meta.get('active'), journal.count()])
@@ -130,8 +137,61 @@ export async function openPreview(onBlocked: () => void) {
   // Older profiles predate the introduction. Never invite an existing journal
   // or installation to join another account, even if setup was interrupted.
   const introduction = state || operations.length ? 'done' : (profile.introduction ?? 'done')
+  const recoveryKey = state?.profile.recoveryKey ?? profile.recoveryKey ?? newRecoveryKey()
   async function remember(introduction: Introduction) {
-    await db.put('profile', await seal(key, 'profile', { ...profile, introduction }), 'home')
+    const record = await seal(key, 'profile', { ...profile, introduction, recoveryKey })
+    const tx = db.transaction('profile', 'readwrite')
+    checkHome(await tx.store.get('home'))
+    await Promise.all([tx.store.put(record, 'home'), tx.done])
+    stamp = record.iv.join()
   }
-  return { initial, operations, state, write, introduction, remember }
+  if (!profile.recoveryKey) await remember(introduction)
+
+  // Install the new key and all replacement data in one transaction. An
+  // abort (including quota failure) leaves the entire old installation usable.
+  const tabs = typeof BroadcastChannel === 'function' ? new BroadcastChannel('habit-installation') : undefined
+  if (tabs) tabs.onmessage = () => window.location.reload()
+  async function replace(next?: Installation) {
+    const fresh = await createStorageKey()
+    const account: Profile = next
+      ? {
+          accountId: next.profile.accountId,
+          timeZone: next.profile.timeZone!,
+          introduction: 'done',
+          recoveryKey: next.profile.recoveryKey,
+        }
+      : {
+          accountId: crypto.randomUUID(),
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          introduction: 'welcome',
+          recoveryKey: newRecoveryKey(),
+        }
+    const header = await seal(fresh, 'profile', account)
+    const data = next ? await seal(fresh, 'replica/1', next) : undefined
+    const tx = db.transaction(['profile', 'journal', 'keys', 'replica'], 'readwrite')
+    const profiles = tx.objectStore('profile')
+    const keys = tx.objectStore('keys')
+    const journal = tx.objectStore('journal')
+    const replica = tx.objectStore('replica')
+    const [current, count, latest] = await Promise.all([
+      profiles.get('home'),
+      journal.count(),
+      replica.get('active'),
+    ])
+    checkHome(current)
+    if (count !== operations.length || (latest?.generation ?? 0) !== generation) throw stale()
+    await Promise.all([
+      profiles.clear(),
+      keys.clear(),
+      journal.clear(),
+      replica.clear(),
+      profiles.put(header, 'home'),
+      keys.put(fresh, 'local'),
+      ...(data ? [replica.put({ generation: 1, data }, 'active')] : []),
+      tx.done,
+    ])
+    db.close()
+    tabs?.postMessage('replaced')
+  }
+  return { initial, operations, state, write, introduction, remember, replace, recoveryKey }
 }

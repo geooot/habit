@@ -62,6 +62,12 @@ systemctl status habit-peer.service
 
 The unit runs `habit --dir /var/lib/habit-peer serve` and starts on subsequent boots while `profile.blob` exists. Stop the unit before opening that same profile interactively or restoring a backup. Protect the entire directory, including `local.key`, and keep it outside the Nix store. Never give the storage peer a decrypting profile. Keep at least one trusted decrypting device or a separate recovery backup. The storage peer alone cannot restore readable history.
 
+### Recovery over WebRTC
+
+Update and restart the sync-only `habit-peer` service, then use **Settings → Recovery key → Back up now** on the owner. Save the recovery key and full peer ID outside the homelab. The existing `serve` command listens for read-only recovery requests in a separate signaling room. No additional HTTP port, database or owner credential is needed. The peer must stay online for a [storage restore](../README.md#backup-and-recovery).
+
+Restoring creates a new account. To pair that account with the homelab, use a fresh storage profile. Preserve the old directory and its permissions as a separate backup. Never reuse the old keys as the new account's identity.
+
 ## Updating dependencies
 
 The package uses the workspace lockfile and the Nixpkgs pnpm fetcher. When updating dependencies, set `pnpmDeps.hash` in `nix/package.nix` to an empty string, build once and copy the reported hash into the expression. Run `nix flake check` again. This builds the runtime package, checks the NixOS options and exercises the server and installed assets.

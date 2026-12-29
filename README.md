@@ -17,7 +17,7 @@ pnpm start
 
 Open [Habit on loopback](http://127.0.0.1:8787). This serves the production PWA and signaling together. Load once online before going offline. A physical phone needs a stable HTTPS origin. See the [private Tailscale deployment guide](nix/README.md).
 
-**Use test data while sync is experimental.** Keep the original browser profile and origin. Losing the owner device means losing the ability to approve and revoke devices. The storage peer alone cannot recover your account. Encrypted export, recovery and passkeys are still planned.
+**Save your recovery key outside Habit.** On the owner device, open **Settings → Backup & recovery → Recovery key**. Keep a separate [encrypted backup](#backup-and-recovery). Sync and recovery are experimental. Test a restore with synthetic data before relying on them. Passkeys remain planned.
 
 ## Try a few goals
 
@@ -92,6 +92,18 @@ pnpm habit --dir "$HOME/.local/share/habit-agent" create-goal --title "Morning w
 ```
 
 Use `daily` or `weekly` and a positive whole number of check-ins. The start date defaults to today in the account time zone. Optional flags include `--date YYYY-MM-DD` and `--emoji`. Reuse the same key for retries only. Goals save locally. To deliver them, select **Listen for a connection** in Settings, then use `devices` and `sync --peer DEVICE_ID` with the same CLI profile. Check Day in Habit.
+
+## Backup and recovery
+
+**Reset Habit** deletes this installation's records, unsynced changes, keys and pairings after confirmation. It returns to onboarding. It leaves other devices and saved backups alone. A reset on the owner also removes that installation's ability to approve new devices.
+
+- **File backup** — In Settings choose **Export backup**. Save the recovery key separately and download the encrypted `.habit` file. Any device with readable history can export its own copy. Use the key from that device. Files work offline and include accepted goals, revisions, metrics, check-ins, corrections and undo history, including local work. They exclude pairing credentials.
+- **Storage backup** — Pair a [sync-only peer](#pair-the-cli-or-a-storage-peer) and run the updated CLI with `serve`. On the owner device, open **Recovery key**, save the key and full peer ID, then tap **Back up now**. Keep the Habit server address too. Existing owners need to complete this step once after updating. Subsequent syncs update the encrypted copy. Another device's file key cannot unlock it.
+- **Restore** — Choose **Restore a backup** on first launch, or **Import backup file** or **Import from storage peer** in Settings. Provide the matching key and either the file or the peer ID. Storage recovery needs an online peer reachable through the same signaling server. Check the date and counts before choosing **Replace and restore**. Changes missing from that backup cannot be restored.
+
+Restoring replaces the local installation with a new account owned by this device. It never merges accounts or grants access to the old account. Save the new key and pair other installations again using fresh profiles. Keep the original backups until you verify the restored data. Anyone with a key and the matching backup can read its contents. Losing both your trusted devices and the key makes recovery impossible.
+
+Backups and storage transfers are limited to 32 MiB each. A peer can serve an older copy or withhold records. The last sync time shows when that peer synced and cannot guarantee all devices had delivered their edits.
 
 ## Storage and trust
 

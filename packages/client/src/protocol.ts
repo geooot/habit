@@ -7,6 +7,7 @@ export type Profile = {
   signing: JWK
   receiving?: JWK
   timeZone?: string
+  recoveryKey?: string
   secret?: string
   epoch: number
   history?: { epoch: number; secret: string; accepted: string[] }[]

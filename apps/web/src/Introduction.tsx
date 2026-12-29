@@ -1,3 +1,4 @@
+import { Backups } from './Backups'
 import { HomeScreen } from './HomeScreen'
 import { createSignal, Show } from 'solid-js'
 import { SyncActions, SyncActivity, type SyncController } from './Settings'
@@ -92,6 +93,7 @@ export function Introduction(props: {
           <button class="link" onClick={pair}>
             Sync an existing setup
           </button>
+          <Backups sync={sync} intro />
           <HomeScreen />
         </div>
         <Show when={step() === 'agent'}>

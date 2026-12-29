@@ -1,3 +1,4 @@
+import { Backups } from './Backups'
 import { createSignal, For, Show } from 'solid-js'
 import type { Member } from '@habit/client'
 import type { SyncController } from './sync'
@@ -161,6 +162,7 @@ export function Settings(props: { sync: SyncController }) {
             </Show>
           </div>
           <SyncActivity sync={sync} />
+          <Backups sync={sync} />
           <Show when={sync.unreadable()}>
             <p role="alert" class="sync-message">
               {sync.unreadable()} updates could not be verified and are excluded from progress.

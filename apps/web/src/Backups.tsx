@@ -1,0 +1,355 @@
+import { createSignal, For, onSettled, Show } from 'solid-js'
+import { maxBackupBytes, readBackup, type Restore } from '@habit/client'
+import type { SyncController } from './sync'
+import './backups.css'
+
+const titles = {
+  key: 'Recovery key',
+  export: 'Export backup',
+  file: 'Import backup file',
+  peer: 'Import from storage peer',
+  reset: 'Reset Habit',
+  choose: 'Restore a backup',
+}
+type Action = keyof typeof titles
+
+export function Backups(props: { sync: SyncController; intro?: boolean }) {
+  const [action, setAction] = createSignal<Action>()
+  return (
+    <>
+      <Show
+        when={!props.intro}
+        fallback={
+          <button class="link" onClick={() => setAction('choose')}>
+            Restore a backup
+          </button>
+        }
+      >
+        <h2 class="section">Backup & recovery</h2>
+        <div class="block box backup-list">
+          <For each={['key', 'export', 'file', 'peer', 'reset'] as const}>
+            {(item) => (
+              <button class={item === 'reset' ? 'remove' : ''} onClick={() => setAction(item)}>
+                {titles[item]}
+                <span aria-hidden="true">›</span>
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
+      <Show when={action()}>
+        {(initial) => (
+          <BackupSheet sync={props.sync} initial={initial()} close={() => setAction(undefined)} />
+        )}
+      </Show>
+    </>
+  )
+}
+
+function BackupSheet(props: { sync: SyncController; initial: Action; close: () => void }) {
+  const sync = props.sync
+  const [action, setAction] = createSignal(props.initial)
+  const [key, setKey] = createSignal('')
+  const [peerId, setPeerId] = createSignal('')
+  const [file, setFile] = createSignal<File>()
+  const [backup, setBackup] = createSignal<Restore>()
+  const [url, setUrl] = createSignal('')
+  const [error, setError] = createSignal('')
+  const [sending, setSending] = createSignal('')
+  const [status, setStatus] = createSignal('')
+  const [working, setWorking] = createSignal(false)
+  const [replacing, setReplacing] = createSignal(false)
+  const controller = new AbortController()
+  const profile = () => sync.current()?.profile
+  const owner = () => profile()?.ownerId === profile()?.deviceId
+  const storage = () =>
+    profile()?.members.filter((m) => !m.device.revokedAt && !m.device.capabilities.includes('decrypt')) ?? []
+  let dialog!: HTMLDialogElement
+  let download = ''
+  async function run(task: () => Promise<void>) {
+    setError('')
+    setStatus('')
+    setWorking(true)
+    try {
+      await task()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not complete this action.')
+      setReplacing(false)
+    } finally {
+      setWorking(false)
+    }
+  }
+  onSettled(() => {
+    dialog.showModal()
+    if (props.initial === 'key' || props.initial === 'export')
+      void run(async () => {
+        const secret = await sync.recoveryKey()
+        if (controller.signal.aborted) return
+        setKey(secret)
+        if (props.initial === 'export') {
+          const contents = await sync.download()
+          if (controller.signal.aborted) return
+          download = URL.createObjectURL(new Blob([contents], { type: 'application/octet-stream' }))
+          setUrl(download)
+        }
+      })
+    return () => {
+      controller.abort()
+      if (download) URL.revokeObjectURL(download)
+    }
+  })
+  async function copy(value: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(value)
+      setStatus(label + ' copied')
+    } catch {
+      setStatus('Select the text and copy it manually.')
+    }
+  }
+  function check() {
+    void run(async () => {
+      const source = file()
+      let restored: Restore
+      if (action() === 'file') {
+        if (!source || !source.size || source.size > maxBackupBytes)
+          throw new Error('Choose a Habit backup file up to 32 MiB.')
+        restored = await readBackup(key(), await source.text())
+      } else {
+        restored = await sync.retrieve(peerId().trim(), key(), controller.signal)
+      }
+      setKey('')
+      setBackup(restored)
+    })
+  }
+  function replace() {
+    setReplacing(true)
+    void run(() => sync.replace(backup()))
+  }
+  return (
+    <dialog
+      ref={(el) => {
+        dialog = el
+      }}
+      aria-labelledby="backup-title"
+      onClose={props.close}
+      onCancel={(e) => {
+        if (replacing()) e.preventDefault()
+      }}
+      onClick={(e) => {
+        if (e.target === dialog && !replacing()) dialog.close()
+      }}
+    >
+      <div class="panel backup-panel">
+        <div class="handle" />
+        <div class="split">
+          <h2 id="backup-title">{backup() ? 'Restore this backup?' : titles[action()]}</h2>
+          <button class="link" aria-label="Close" disabled={replacing()} onClick={() => dialog.close()}>
+            ✕
+          </button>
+        </div>
+        <div class="backup-body">
+          <Show when={action() === 'choose'}>
+            <p>Restore your goals and history on this device using your recovery key.</p>
+            <button class="primary" onClick={() => setAction('file')}>
+              {titles.file}
+            </button>
+            <button class="ghost" onClick={() => setAction('peer')}>
+              {titles.peer}
+            </button>
+          </Show>
+          <Show when={action() === 'key' || action() === 'export'}>
+            <p>
+              Save this key in your password manager, separately from your backup. Anyone with both can read
+              your history.
+            </p>
+            <Show when={key()}>
+              <div class="backup-secret">
+                <strong>Recovery key</strong>
+                <code aria-label="Recovery key">{key()}</code>
+                <button class="link" onClick={() => void copy(key(), 'Key')}>
+                  Copy key
+                </button>
+              </div>
+            </Show>
+            <Show when={action() === 'key'}>
+              <Show
+                when={owner()}
+                fallback={
+                  <p>
+                    This key opens your file exports. Only the owner can provide the storage recovery key.
+                  </p>
+                }
+              >
+                <h3>Storage peers</h3>
+                <Show
+                  when={storage().length}
+                  fallback={
+                    <p>
+                      Pair a sync-only device to add online recovery. You can already use this key for file
+                      backups.
+                    </p>
+                  }
+                >
+                  <p>
+                    Save a peer ID with your key. Sync with the peer after enabling recovery. To restore, open
+                    Habit on the same signaling server.
+                  </p>
+                  <For each={storage()}>
+                    {(m) => (
+                      <div class="backup-secret">
+                        <strong>{m.label}</strong>
+                        <code aria-label="Storage peer ID">{m.device.deviceId}</code>
+                        <button class="link" onClick={() => void copy(m.device.deviceId, 'Peer ID')}>
+                          Copy peer ID
+                        </button>
+                        <button
+                          class="ghost"
+                          disabled={!!sync.busy() || working()}
+                          onClick={() => {
+                            setSending(m.device.deviceId)
+                            void sync.sync(m.device.deviceId)
+                          }}
+                        >
+                          Back up now
+                        </button>
+                        <Show when={sending() === m.device.deviceId}>
+                          <p role="status">{sync.busy() || sync.message()}</p>
+                        </Show>
+                      </div>
+                    )}
+                  </For>
+                </Show>
+              </Show>
+            </Show>
+            <Show when={action() === 'export'}>
+              <p>
+                The encrypted file includes your goals, metrics and check-in history. Paired devices and their
+                credentials stay here.
+              </p>
+            </Show>
+          </Show>
+          <Show when={!backup() && (action() === 'file' || action() === 'peer')}>
+            <Show
+              when={action() === 'file'}
+              fallback={
+                <>
+                  <p>
+                    Use the ID and key saved by the owner. The storage peer must be online on this Habit
+                    server.
+                  </p>
+                  <label>
+                    Storage peer ID
+                    <input
+                      autocomplete="off"
+                      autocapitalize="off"
+                      spellcheck={false}
+                      value={peerId()}
+                      disabled={working()}
+                      onInput={(e) => setPeerId(e.currentTarget.value)}
+                    />
+                  </label>
+                </>
+              }
+            >
+              <label>
+                Backup file
+                <input
+                  type="file"
+                  disabled={working()}
+                  onChange={(e) => setFile(e.currentTarget.files?.[0])}
+                />
+              </label>
+            </Show>
+            <label>
+              Recovery key
+              <input
+                type="password"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck={false}
+                value={key()}
+                disabled={working()}
+                onInput={(e) => setKey(e.currentTarget.value)}
+              />
+            </label>
+            <p class="sub">You’ll see what’s in the backup before anything is replaced.</p>
+          </Show>
+          <Show when={backup()}>
+            {(restore) => (
+              <>
+                <div class="backup-secret">
+                  <strong>
+                    {restore().goalCount} {restore().goalCount === 1 ? 'goal' : 'goals'} ·{' '}
+                    {restore().entryCount} {restore().entryCount === 1 ? 'check-in' : 'check-ins'}
+                  </strong>
+                  <p>
+                    {action() === 'peer' ? 'Last synced' : 'Saved'}{' '}
+                    {new Date(restore().savedAt).toLocaleString()}
+                  </p>
+                </div>
+                <p>
+                  This will replace all local data, including unsynced edits and device keys. This device will
+                  own a new account with the restored history.
+                </p>
+                <p>
+                  Other devices keep their own copies. Pair them again and save your new recovery key after
+                  restoring.
+                </p>
+              </>
+            )}
+          </Show>
+          <Show when={action() === 'reset'}>
+            <p>
+              This will permanently delete all goals, check-ins, unsynced edits and keys on this device and
+              return you to setup.
+            </p>
+            <p>
+              Other devices and backups keep their copies. Save your key and a backup first, especially if
+              this is the owner device.
+            </p>
+          </Show>
+          <Show when={working()}>
+            <p role="status">{replacing() ? 'Replacing local data…' : 'Preparing backup…'}</p>
+          </Show>
+          <Show when={status()}>
+            <p role="status">{status()}</p>
+          </Show>
+          <Show when={error()}>
+            <p role="alert" class="remove">
+              {error()}
+            </p>
+          </Show>
+        </div>
+        <Show when={url()}>
+          <a
+            class="primary"
+            href={url()}
+            download={'Habit-' + new Date().toISOString().slice(0, 10) + '.habit'}
+          >
+            Download encrypted backup
+          </a>
+        </Show>
+        <Show when={!backup() && (action() === 'file' || action() === 'peer')}>
+          <button
+            class="primary"
+            disabled={working() || !key().trim() || (action() === 'file' ? !file() : !peerId().trim())}
+            onClick={check}
+          >
+            Check backup
+          </button>
+        </Show>
+        <Show when={backup() || action() === 'reset'}>
+          <button class="primary destructive" disabled={working() || !!sync.busy()} onClick={replace}>
+            {backup() ? 'Replace and restore' : 'Delete local data'}
+          </button>
+          <Show when={sync.busy()}>
+            <p role="status">Wait for sync to finish before replacing data.</p>
+          </Show>
+        </Show>
+        <button class="link" disabled={replacing()} onClick={() => dialog.close()}>
+          {action() === 'key' || action() === 'export' ? 'Done' : 'Cancel'}
+        </button>
+      </div>
+    </dialog>
+  )
+}

@@ -6,6 +6,18 @@ import {
   authenticate,
   createOwner,
   endpoint,
+  enableRecovery,
+  newRecoveryKey,
+  serveBackup,
+  recoverBackup,
+  projectPeer,
+  initialize,
+  createCountGoal,
+  createSnapshot,
+  dayView,
+  logCheck,
+  emptyPeer,
+  recoveryRoom,
   enrollment,
   join,
   member,
@@ -182,4 +194,105 @@ test('a live listener only accepts the paired device expected in its room', asyn
   const listener = authenticate(a, phone, undefined, crypto.randomUUID()).finally(a.close)
   const caller = authenticate(b, reader, phone.deviceId).finally(b.close)
   await Promise.all([assert.rejects(listener, /Unexpected device/), assert.rejects(caller, /Closed/)])
+})
+
+test('recovery from a sync-only peer is read-only, channel-bound and does not disclose keys', async () => {
+  const date = '2027-01-04'
+  const goal = createCountGoal(createSnapshot('house', 'UTC'), {
+    title: 'Private',
+    target: 1,
+    emoji: '🪥',
+    start: date,
+    weekly: false,
+  })
+  const note = 'Long private note'.repeat(1800)
+  const saved = logCheck(goal, dayView(goal, date).daily[0], date, { note })
+  const start = await initialize('house', 'UTC', [goal.lastOperation!, saved.lastOperation!], 'Phone')
+  const key = start.profile.recoveryKey!
+  const [a, b] = channels()
+  const [approved, storage] = await Promise.all([
+    approve(a, start.profile, ok, save),
+    join(b, await enrollment('Storage', 'sync'), ok, save),
+  ])
+  const id = storage.deviceId
+  const replica = { ...start, profile: storage, lastSync: new Date().toISOString() }
+  const original = JSON.stringify(replica)
+  assert.ok(
+    !original.includes(key) &&
+      !original.includes(approved.secret!) &&
+      !original.includes(approved.signing.d!),
+  )
+  assert.equal(storage.recoveryKey, undefined)
+  assert.equal(storage.secret, undefined)
+  assert.throws(() => recoveryRoom('not-an-id'))
+  assert.notEqual(recoveryRoom(id), id)
+  await assert.rejects(serveBackup(start, channels()[0]), /sync-only/)
+  for (const scenario of ['wrong-key', 'other-channel', 'wrong-peer', 'valid']) {
+    const [server, client] = channels()
+    const outbound: string[] = []
+    const serve = serveBackup(replica, {
+      ...server,
+      send(frame) {
+        assert.ok(frame.length <= 12000)
+        outbound.push(frame)
+        server.send(frame)
+      },
+    }).finally(server.close)
+    const restore = recoverBackup(
+      scenario === 'wrong-peer' ? crypto.randomUUID() : id,
+      scenario === 'wrong-key' ? newRecoveryKey() : key,
+      {
+        ...client,
+        binding: scenario === 'other-channel' ? 'other' : client.binding,
+        send(frame) {
+          assert.ok(!frame.includes(key))
+          client.send(frame)
+        },
+      },
+    ).finally(client.close)
+    const [sent, received] = await Promise.allSettled([serve, restore])
+    assert.equal(JSON.stringify(replica), original)
+    if (scenario !== 'valid') {
+      assert.equal(sent.status, 'rejected')
+      assert.equal(received.status, 'rejected')
+      assert.ok(!outbound.join('').includes(storage.directory!))
+      assert.ok(!outbound.join('').includes(replica.peer.update))
+      continue
+    }
+    assert.equal(sent.status, 'fulfilled')
+    assert.ok(received.status === 'fulfilled')
+    const { state } = received.value
+    assert.notEqual(state.profile.accountId, approved.accountId)
+    assert.notEqual(state.profile.signing.d, approved.signing.d)
+    assert.notEqual(state.profile.secret, approved.secret)
+    assert.notEqual(state.profile.recoveryKey, key)
+    assert.equal(state.profile.ownerId, state.profile.deviceId)
+    assert.equal(state.profile.members.length, 1)
+    assert.equal((await projectPeer(state.peer, state.profile)).snapshot.entries[0].values.note, note)
+    assert.ok(!outbound.join('').includes(note))
+  }
+})
+
+test('existing owners can enable recovery without adding another device or sharing the key', async () => {
+  const [a, b] = channels()
+  const [phone, storage] = await Promise.all([
+    approve(a, await owner(), ok, save),
+    join(b, await enrollment('Storage', 'sync'), ok, save),
+  ])
+  const [server, client] = channels()
+  const serving = serveBackup(
+    { profile: storage, peer: emptyPeer(), automatic: true, pending: [], lastSync: new Date().toISOString() },
+    server,
+  )
+  await assert.rejects(recoverBackup(storage.deviceId, newRecoveryKey(), client), /No recovery data/)
+  await serving
+  const key = newRecoveryKey()
+  await assert.rejects(enableRecovery(storage, key), /owner/)
+  const enabled = await enableRecovery(phone, key)
+  assert.equal(enabled.members.length, phone.members.length)
+  assert.deepEqual(await enableRecovery(enabled, key), enabled)
+  const updated = await refresh(storage, enabled.directory!)
+  assert.equal(updated.recoveryKey, undefined)
+  assert.equal(updated.secret, undefined)
+  assert.ok(!updated.directory!.includes(key))
 })

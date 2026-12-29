@@ -5,6 +5,8 @@ import { createSnapshot, createCountGoal, dayView, logCheck, type Operation } fr
 import { admit, createOwner, enrollment, member, refresh, revoke } from '../src/pairing.ts'
 import { messages, openPeer, savePeer } from '../src/delta.ts'
 import { writer } from '../src/journal.ts'
+import { exportBackup, readBackup, verifiedArchive } from '../src/backup.ts'
+import { newRecoveryKey } from '../src/sealed.ts'
 import type { Link, Profile } from '../src/protocol.ts'
 import {
   acceptedHistory,
@@ -498,4 +500,40 @@ test('untimed edits use owner and device ties, with operation ID last for a sing
   ])
   const view = await projectPeer(savePeer(doc, accountId), guest)
   assert.equal(view.snapshot.entries[0].values.note, 'y')
+})
+
+test('file backups preserve accepted corrections, retractions and the home zone without old identities', async () => {
+  const extra = logCheck(goal, task, date).entries[0]
+  const peer = await addLocals(base, guest, [
+    correction('edited'),
+    { id: 'log-extra', change: { kind: 'log', entry: extra } },
+    { id: 'undo-extra', change: { kind: 'retract', previous: extra } },
+  ])
+  const archive = await verifiedArchive({ peer, profile: guest }, new Date().toISOString())
+  const key = newRecoveryKey()
+  const file = await exportBackup(key, archive)
+  assert.ok(!file.includes('edited') && !file.includes(key))
+  await assert.rejects(readBackup(newRecoveryKey(), file), /unlock/)
+  await assert.rejects(readBackup(key, file.slice(0, -12)), /unlock/)
+  await assert.rejects(readBackup(key, await exportBackup(key, { ...archive, operations: [first] })))
+  await assert.rejects(readBackup(key, await exportBackup(key, { ...archive, operations: [start, start] })))
+  const { state } = await readBackup(key, file)
+  const view = await projectPeer(state.peer, state.profile)
+  assert.equal(view.snapshot.timeZone, 'UTC')
+  assert.equal(view.snapshot.entries[0].values.note, 'edited')
+  assert.deepEqual(view.snapshot.retractedIds, [extra.entryId])
+  assert.equal(view.snapshot.entries[0].accountId, state.profile.accountId)
+  assert.equal(view.snapshot.revisions.length, 1)
+  assert.equal(state.profile.members.length, 1)
+  assert.equal(state.lastSync, undefined)
+  assert.deepEqual(state.pending, [])
+  const doc = openPeer(peer, accountId)
+  const sign = await writer(owner)
+  messages(doc).push([
+    await sign({ operation: correction('missing-parent'), before: ['unknown'], parents: ['unknown'] }),
+  ])
+  await assert.rejects(
+    verifiedArchive({ peer: savePeer(doc, accountId), profile: owner }, archive.savedAt),
+    /verified/,
+  )
 })

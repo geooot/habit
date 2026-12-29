@@ -145,6 +145,7 @@ function replay(profile: Profile, events: Authored[]) {
     result: {
       snapshot: { ...snapshot, pendingCount: 0 },
       operations,
+      incomplete: pending.size,
     },
   }
 }

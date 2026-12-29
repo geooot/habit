@@ -57,7 +57,7 @@ Expose the generic builder, emoji sheet, typed metrics linked to “What counts?
 - Create a weekly reading goal with pages, book and optional focus. Cancel a form and verify no entry. Save 35 and 40 pages with only one focus sample. Expect 75% and one focus point. Correct 40 to 65 from a past day and verify the week strip, month and chart agree.
 - Switch next week's target to minutes. Check the old page target and samples survive. Archive the goal and verify past results remain. Pull down to expand the month, swipe up to collapse it and test the button alternative. Check that the Today control stays in the calendar. Verify the goal and entry forms hide tabs and pin their actions above the safe area. Count a week spanning months once.
 - Log repeated sets for separate exercises and verify extra Squat performances cannot complete the Row item. Confirm a daily limit, change the value and verify confirmation clears. Confirm an over-limit result and expect a settled task with zero credit.
-- Export an encrypted offline backup and restore it with user-held recovery material into an empty store. Compare IDs, revisions, entries, unresolved local work and projections. Exclude credentials. Reject an invalid export without altering the current store.
+- Export an encrypted offline backup and restore it with user-held recovery material into a new account after confirmation. Compare record IDs, revisions, entries, unsynced local work and projections. Exclude credentials. Reject an invalid export without altering the current store.
 
 ## M5 · Pair devices and reconcile writes
 
@@ -73,7 +73,7 @@ Connect the [Settings tab](03-ui-ux.md#settings) to the [API and authentication 
 Follow the [NixOS guide](../nix/README.md). Package the foreground server and built PWA as `packages.<system>.default` with `meta.mainProgram`. Exercise the existing module with the real package. Optionally run an always-online device with only `sync`, a private directory of encrypted blobs and backups. Test signaling independently. Keep secrets outside the Nix store and host routing in the homelab configuration.
 
 - Build the package, run `nix flake check` and restart the service. Verify loopback binding on port 8787, persistent state and a stable Caddy HTTPS origin reachable only over Tailscale. An unpaired tailnet client cannot read account data.
-- Install from that origin and enroll a passkey. Confirm a replacement device can sign in but cannot decrypt history until a trusted client approves it. Revoke the lost device. Separately test recovery into a new group from a protected export without access to the old clients.
+- Install from that origin and enroll a passkey. Confirm a replacement device can sign in but cannot decrypt history until a trusted client approves it. Revoke the lost device. Separately test recovery into a new group from an encrypted file and from a storage peer using the saved key without access to the old clients.
 - Upgrade with an offline phone holding pending edits. Rehearse restoring a storage peer backup without rolling back client encryption state. Restore to a clean instance and reconnect the stale phone. Verify accepted history, receipts, revocations and pending edits against the expected snapshot.
 
 ## M7 · Ship CLI, then stdio MCP

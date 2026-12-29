@@ -162,3 +162,13 @@ main.intro {
     gap: 18px;
   }
 }
+
+@media (max-height: 400px) and (min-width: 480px) and (max-width: 699px) {
+  .intro-choices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .intro-choices > .primary,
+  .intro-choices > .install {
+    grid-column: 1 / -1;
+  }
+}

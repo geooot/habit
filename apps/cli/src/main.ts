@@ -21,6 +21,8 @@ import {
   pairingRoom,
   projectPeer,
   requireCapability,
+  recoveryRoom,
+  serveBackup,
   synchronize,
   type Access,
   type Installation,
@@ -30,7 +32,7 @@ import { openStore } from './store.ts'
 const help = `habit [--dir DIRECTORY] COMMAND
   pair --server https://habit.example --access sync|read|log|edit --label NAME
   devices                         List paired device IDs and capabilities
-  serve                           Listen for authenticated peer connections
+  serve                           Serve sync and read-only storage recovery over WebRTC
   sync --peer ID                  Connect to one listening device
   due [--date YYYY-MM-DD]         Read local progress as JSON
   create-goal --title NAME --repeat daily|weekly --target COUNT --key ID [--emoji EMOJI] [--date YYYY-MM-DD]
@@ -128,7 +130,27 @@ async function main() {
       const target = command === 'sync' ? values.peer : undefined
       if (command === 'sync' && !target) throw new Error('Specify --peer with a device ID.')
       if (target) member(state.profile, target)
-      if (!target) console.error('Listening as ' + state.profile.deviceId)
+      // Keep recovery separate from replication. An interrupted download can
+      // neither write a replica nor block a normal sync connection.
+      async function recoveryListener(origin: string, room: string) {
+        while (!stop.signal.aborted) {
+          try {
+            const link = await connect(origin, room, false, stop.signal, 60000)
+            try {
+              await serveBackup(state!, link)
+            } finally {
+              link.close()
+            }
+          } catch {
+            if (!stop.signal.aborted) await delay(500)
+          }
+        }
+      }
+      if (!target) {
+        if (!member(state.profile).device.capabilities.includes('decrypt'))
+          void recoveryListener(server, recoveryRoom(state.profile.deviceId))
+        console.error('Listening as ' + state.profile.deviceId)
+      }
       do {
         try {
           const link = await connect(

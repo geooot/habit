@@ -1,0 +1,85 @@
+.settings-main .backup-list {
+  gap: 0;
+  padding-block: 4px;
+}
+.backup-list button {
+  justify-content: space-between;
+  min-height: 51px;
+  font-weight: 550;
+  text-align: left;
+}
+.backup-list button + button {
+  border-top: 1px solid var(--line);
+}
+.backup-list button span {
+  color: var(--sub);
+  font-size: 22px;
+  font-weight: 400;
+}
+.backup-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+}
+.backup-panel > * {
+  flex: none;
+}
+.backup-panel .split {
+  margin-bottom: 0;
+}
+.backup-panel .backup-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  gap: 14px;
+  padding: 4px 3px 10px;
+  line-height: 1.48;
+  overflow-wrap: anywhere;
+}
+.backup-body label {
+  min-width: 0;
+}
+.backup-body input {
+  min-width: 0;
+  width: 100%;
+  font-size: 16px;
+}
+.backup-body input[type='file'] {
+  padding: 12px;
+}
+.backup-body h3 {
+  font-size: 17px;
+}
+.backup-secret {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.backup-panel .backup-secret code {
+  font-size: 15px;
+  word-break: break-all;
+  padding: 12px 10px;
+}
+.backup-secret button.link {
+  min-height: 36px;
+}
+.backup-panel a.primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  text-decoration: none;
+}
+.backup-panel .destructive {
+  background: #bf2948;
+}
+.backup-panel button:disabled {
+  opacity: 0.55;
+}

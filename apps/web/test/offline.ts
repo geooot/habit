@@ -1,6 +1,6 @@
 import { createCountGoal, createSnapshot, dayView, logCheck } from '@habit/client'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -574,3 +574,119 @@ test('native focus and keyboard dismissal do not scroll or resize a sliding shee
   assert.equal(await page.locator('dialog[open]').evaluate((el) => el.clientHeight), 510)
   assert.equal(await page.locator('#habit').evaluate((el) => el.clientHeight), 844)
 })
+
+test(
+  'offline encrypted export, import, cancellation and reset replace only the local installation',
+  { timeout: 45000 },
+  async (t) => {
+    const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
+      channel: process.env.CHROME ? undefined : 'chrome',
+    })
+    t.after(async () => {
+      await browser.close()
+      server.close()
+    })
+    const context = await browser.newContext({
+      viewport: { width: 375, height: 667 },
+      isMobile: true,
+      hasTouch: true,
+    })
+    const page = await context.newPage()
+    page.setDefaultTimeout(5500)
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+    const sheet = page.getByRole('dialog')
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    await page.goto(server.resolvedUrls!.local[0])
+    await click('Start fresh')
+    await click('Skip and set up manually')
+    await click('Create goal')
+    await page.getByLabel('Goal name').fill('Private habit')
+    await click('Create goal')
+    await click('Add one to Private habit')
+    await page.getByText('1 of 1 · Done').waitFor()
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready
+    })
+    await page.context().setOffline(true)
+    await click('Settings')
+    await click('Recovery key')
+    const secret = await sheet.locator('code').first().innerText()
+    assert.match(secret, /^habit1\./)
+    await click('Done')
+    await click('Export backup')
+    const downloaded = page.waitForEvent('download')
+    await page.getByText('Download encrypted backup').click()
+    const file = await downloaded
+    const buffer = await readFile(await file.path())
+    assert.ok(!buffer.includes('Private habit') && !buffer.includes(secret))
+    await click('Done')
+    await click('Reset Habit')
+    await click('Cancel')
+    await click('Day')
+    await click('Private habit')
+    await click('Undo')
+    await page.getByText('0 of 1', { exact: true }).waitFor()
+    await click('Settings')
+    await click('Import backup file')
+    await sheet
+      .locator('input[type=file]')
+      .setInputFiles({ name: file.suggestedFilename(), mimeType: 'application/octet-stream', buffer })
+    await sheet.getByLabel('Recovery key').fill('habit1.' + 'A'.repeat(43))
+    await click('Check backup')
+    await sheet.getByText(/Could not unlock/).waitFor()
+    assert.equal(await sheet.getByText('Replace and restore').count(), 0)
+    await sheet.getByLabel('Recovery key').fill(secret)
+    await click('Check backup')
+    await sheet.getByText(/1 goal.*1 check-in/).waitFor()
+    await click('Replace and restore')
+    await page.getByText('1 of 1 · Done').waitFor()
+    await click('Settings')
+    await page.getByText(/Owner ·/).waitFor()
+    await click('Recovery key')
+    assert.notEqual(await sheet.locator('code').first().innerText(), secret)
+    await click('Done')
+    // Simulate a tab suspended by the OS, so it misses the reset notification.
+    const stale = await page.context().newPage()
+    stale.setDefaultTimeout(5500)
+    await stale.addInitScript(() => Object.defineProperty(window, 'BroadcastChannel', { value: undefined }))
+    await stale.goto(page.url())
+    await stale.getByRole('button', { name: 'Settings' }).click()
+    await stale.getByRole('button', { name: 'Reset Habit' }).click()
+
+    // Abort after clearing has started. The previous identity and journal
+    // must still open, and the user must be able to retry.
+    await page.evaluate(() => {
+      const original = IDBObjectStore.prototype.clear
+      IDBObjectStore.prototype.clear = function () {
+        IDBObjectStore.prototype.clear = original
+        const request = original.call(this)
+        request.addEventListener('success', () => this.transaction.abort())
+        return request
+      }
+    })
+    await click('Reset Habit')
+    await click('Delete local data')
+    await sheet.getByRole('alert').waitFor()
+    await page.reload()
+    await page.getByText('1 of 1 · Done').waitFor()
+    await click('Settings')
+    await click('Reset Habit')
+    await click('Delete local data')
+    await page.getByText('Welcome to Habit').waitFor()
+    await stale.getByRole('button', { name: 'Delete local data' }).click()
+    await stale.getByText(/changed in another window/).waitFor()
+    await stale.close()
+    await click('Restore a backup')
+    await click('Import backup file')
+    await sheet.getByLabel('Backup file').waitFor()
+    await click('Cancel')
+    await click('Start fresh')
+    await click('Skip and set up manually')
+    await page.getByText('Start with one habit').waitFor()
+    assert.equal(await page.getByText('Private habit').count(), 0)
+    assert.deepEqual(errors, [])
+  },
+)

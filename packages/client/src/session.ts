@@ -1,3 +1,4 @@
+import { newRecoveryKey } from './sealed.ts'
 import type { Operation } from './index.ts'
 import { acceptedHistory, addLocals, emptyPeer, exchange, upgradePeer, type PeerState } from './peer.ts'
 import { approve, authenticate, createOwner, join, revoke, type Enrollment, type Review } from './pairing.ts'
@@ -18,8 +19,9 @@ export async function initialize(
   timeZone: string,
   operations: Operation[],
   label: string,
+  recoveryKey = newRecoveryKey(),
 ): Promise<Installation> {
-  const profile = await createOwner(accountId, timeZone, label)
+  const profile = await createOwner(accountId, timeZone, label, recoveryKey)
   return {
     profile,
     peer: await addLocals(emptyPeer(), profile, operations),

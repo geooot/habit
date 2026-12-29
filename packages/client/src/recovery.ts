@@ -1,0 +1,132 @@
+import type { JWK } from 'jose'
+import { requireCapability } from '@habit/domain'
+import { prepareRestore, verifiedArchive } from './backup.ts'
+import { maxBackupBytes, unlock } from './sealed.ts'
+import { member, sign, verify, type Directory } from './pairing.ts'
+import type { Profile } from './protocol.ts'
+import type { Installation } from './session.ts'
+import type { Channel } from './transport.ts'
+
+type Package = Pick<Profile, 'secret' | 'timeZone' | 'history' | 'epoch' | 'accountId' | 'signing'> & {
+  owner: JWK
+  ownerId: string
+  revision: number
+}
+type Request = { binding: string; id: string; revision: number }
+type Receipt = Request & { savedAt: string; length: number }
+
+export function recoveryRoom(id: string) {
+  if (!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id))
+    throw new Error('Enter the full storage peer ID.')
+  return 'habit-recovery-v1-' + id
+}
+
+// Stop-and-wait keeps the WebRTC queue bounded, including on a slow phone.
+// The final acknowledgement lets the sender close the channel safely.
+const chunk = 12000
+async function send(link: Channel, data: string) {
+  if (data.length > maxBackupBytes) throw new Error('Backup exceeds transfer limit.')
+  for (let i = 0; i < data.length; i += chunk) {
+    link.send(data.slice(i, i + chunk))
+    if ((await link.receive()) !== 'ack') throw new Error('Invalid backup acknowledgement.')
+  }
+  link.send('!')
+  if ((await link.receive()) !== 'ack') throw new Error('Incomplete backup.')
+}
+async function read(link: Channel, limit: number) {
+  let data = ''
+  for (;;) {
+    const part = await link.receive()
+    if (part === '!') {
+      link.send('ack')
+      return data
+    }
+    if (!part || part.length > chunk || data.length + part.length > limit)
+      throw new Error('Invalid backup frame.')
+    data += part
+    link.send('ack')
+  }
+}
+
+function storage(profile: Profile, id: string) {
+  const peer = member(profile, id)
+  requireCapability(peer.device, profile.accountId, 'sync')
+  if (peer.device.capabilities.includes('decrypt')) throw new Error('Expected a sync-only storage peer.')
+  return peer
+}
+
+// This API has no upload path. The caller receives only an opaque key package
+// until it proves possession of its signing key on this specific channel.
+export async function serveBackup(state: Installation, link: Channel) {
+  const { profile, peer, lastSync } = state
+  const id = profile.deviceId
+  storage(profile, id)
+  const directory = await verify<Directory>(
+    member(profile, profile.ownerId).signing,
+    'habit-directory-v1',
+    profile.directory!,
+  )
+  if (!directory.recovery || !lastSync) {
+    await send(link, '')
+    return
+  }
+  const { sealed, signing } = directory.recovery
+  await send(link, sealed)
+  const proof = await verify<Request>(signing, 'habit-recovery-request-v1', await link.receive())
+  if (proof.binding !== link.binding || proof.id !== id || proof.revision !== directory.revision)
+    throw new Error('Wrong recovery session.')
+  const receipt = await sign(profile.signing, 'habit-recovery-response-v1', {
+    binding: link.binding,
+    id,
+    revision: directory.revision,
+    savedAt: lastSync,
+    length: peer.update.length,
+  })
+  await send(link, profile.directory!)
+  link.send(receipt)
+  await send(link, peer.update)
+}
+
+export async function recoverBackup(id: string, key: string, link: Channel) {
+  const sealed = await read(link, 1024 * 1024)
+  if (!sealed) throw new Error('No recovery data available. Sync the owner with this peer first.')
+  const pkg = await unlock<Package>(key, 'habit-recovery-v1', sealed)
+  const { owner, ownerId, accountId, epoch, revision } = pkg
+  link.send(await sign(pkg.signing, 'habit-recovery-request-v1', { binding: link.binding, id, revision }))
+  const signed = await read(link, 1024 * 1024)
+  const directory = await verify<Directory>(owner, 'habit-directory-v1', signed)
+  if (
+    directory.recovery?.sealed !== sealed ||
+    directory.ownerId !== ownerId ||
+    directory.accountId !== accountId ||
+    directory.epoch !== epoch ||
+    directory.revision !== revision
+  )
+    throw new Error('Backup does not match the signed device list.')
+  // Read the journal with the public owner identity. No owner private key is
+  // present in this package, and this temporary profile is never installed.
+  const profile: Profile = {
+    accountId,
+    epoch,
+    deviceId: ownerId,
+    ownerId,
+    signing: owner,
+    members: directory.members,
+    secret: pkg.secret,
+    timeZone: pkg.timeZone,
+    history: pkg.history,
+  }
+  const peer = storage(profile, id)
+  const proof = await verify<Receipt>(peer.signing, 'habit-recovery-response-v1', await link.receive())
+  if (proof.id !== id || proof.binding !== link.binding || proof.revision !== revision)
+    throw new Error('Could not verify this storage peer.')
+  if (!Number.isSafeInteger(proof.length) || proof.length < 0 || proof.length > maxBackupBytes)
+    throw new Error('Invalid backup size.')
+  const update = await read(link, proof.length)
+  if (update.length !== proof.length) throw new Error('Incomplete backup.')
+  const archive = await verifiedArchive(
+    { profile, peer: { version: 1, accountId: update ? accountId : undefined, update } },
+    proof.savedAt,
+  )
+  return prepareRestore(archive)
+}

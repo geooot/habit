@@ -10,6 +10,7 @@ import {
   type JWK,
 } from 'jose'
 import { requireCapability, validateDevice, type Capability, type Device } from '@habit/domain'
+import { protect } from './sealed.ts'
 import type { Member, Profile } from './protocol.ts'
 import type { Channel } from './transport.ts'
 
@@ -26,7 +27,8 @@ const permissions: Record<Access, Capability[]> = {
 }
 type PublicKeys = { deviceId: string; signing: JWK; receiving?: JWK }
 export type Enrollment = { signing: JWK; receiving?: JWK; public: PublicKeys; access: Access; label: string }
-type Directory = {
+export type Directory = {
+  recovery?: { signing: JWK; sealed: string }
   accountId: string
   ownerId: string
   revision: number
@@ -65,12 +67,12 @@ function active(profile: Profile, id: string) {
   requireCapability(m.device, profile.accountId, 'sync')
   return m
 }
-async function sign(key: JWK, typ: string, data: unknown) {
+export async function sign(key: JWK, typ: string, data: unknown) {
   return new CompactSign(bytes(data))
     .setProtectedHeader({ alg: 'ES256', typ })
     .sign(await importJWK(key, 'ES256'))
 }
-async function verify<T>(key: JWK, typ: string, message: string): Promise<T> {
+export async function verify<T>(key: JWK, typ: string, message: string): Promise<T> {
   const { protectedHeader, payload } = await compactVerify(
     message,
     await importJWK(publicKey(key), 'ES256'),
@@ -100,12 +102,45 @@ async function publish(profile: Profile): Promise<Profile> {
       .setProtectedHeader({ alg: 'ECDH-ES', enc: 'A256GCM' })
       .encrypt(await importJWK(m.receiving, 'ECDH-ES'))
   }
+  if (
+    profile.recoveryKey &&
+    profile.members.some((m) => !m.device.revokedAt && !m.device.capabilities.includes('decrypt'))
+  ) {
+    // The storage peer gets only a verifier and a sealed read-only package.
+    // Rotate the proof key with each signed directory, including revocations.
+    const proof = await generateKeyPair('ES256', { extractable: true })
+    directory.recovery = {
+      signing: await exportJWK(proof.publicKey),
+      sealed: await protect(profile.recoveryKey, 'habit-recovery-v1', {
+        signing: await exportJWK(proof.privateKey),
+        owner: member(profile).signing,
+        accountId: profile.accountId,
+        ownerId: profile.ownerId,
+        epoch: profile.epoch,
+        revision,
+        secret: profile.secret,
+        timeZone: profile.timeZone,
+        history: profile.history,
+      }),
+    }
+  }
   const signed = await sign(profile.signing, 'habit-directory-v1', directory)
   if (signed.length > 1024 * 1024) throw new Error('Membership history too large')
   return { ...profile, revision, directory: signed }
 }
 
-export async function createOwner(accountId: string, timeZone: string, label: string): Promise<Profile> {
+export async function enableRecovery(profile: Profile, key: string) {
+  if (profile.deviceId !== profile.ownerId) throw new Error('Only the owner can enable storage recovery.')
+  if (profile.recoveryKey) return profile
+  return publish({ ...profile, recoveryKey: key })
+}
+
+export async function createOwner(
+  accountId: string,
+  timeZone: string,
+  label: string,
+  recoveryKey?: string,
+): Promise<Profile> {
   const keys = await enrollment(label, 'edit')
   const device: Device = {
     accountId,
@@ -115,6 +150,7 @@ export async function createOwner(accountId: string, timeZone: string, label: st
   return publish({
     accountId,
     timeZone,
+    recoveryKey,
     secret: randomSecret(),
     ownerId: device.deviceId,
     deviceId: device.deviceId,

@@ -125,6 +125,27 @@ export function undoEntry(snapshot: Snapshot, entryId: string) {
   return saveChange(snapshot, { kind: 'retract', previous })
 }
 export * from './session.ts'
-export * from './pairing.ts'
+export {
+  admit,
+  approve,
+  authenticate,
+  createOwner,
+  enableRecovery,
+  enrollment,
+  join,
+  member,
+  pairingCode,
+  pairingQR,
+  pairingRoom,
+  readPairingQR,
+  refresh,
+  revoke,
+  type Access,
+  type Enrollment,
+  type Review,
+} from './pairing.ts'
+export { newRecoveryKey, maxBackupBytes } from './sealed.ts'
+export { exportBackup, readBackup, verifiedArchive, type Restore } from './backup.ts'
+export { recoveryRoom, serveBackup, recoverBackup } from './recovery.ts'
 export * from './transport.ts'
 export * from './peer.ts'

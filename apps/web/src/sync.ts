@@ -1,6 +1,12 @@
 import { createSignal } from 'solid-js'
 import {
   addLocal,
+  enableRecovery,
+  exportBackup,
+  verifiedArchive,
+  recoveryRoom,
+  recoverBackup,
+  type Restore,
   connect,
   enroll,
   enrollment,
@@ -195,7 +201,13 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
         const commit = writer()
         const owner =
           state ??
-          (await initialize(snapshot.accountId, snapshot.timeZone, store.operations.slice(), 'This device'))
+          (await initialize(
+            snapshot.accountId,
+            snapshot.timeZone,
+            store.operations.slice(),
+            'This device',
+            store.recoveryKey,
+          ))
         await sponsor(owner, link, confirm, async (next) => {
           if (count !== store.operations.length) throw new Error('Local data changed. Pair again.')
           await commit(next)
@@ -293,7 +305,57 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   window.addEventListener('pageshow', resume)
   document.addEventListener('visibilitychange', resume)
   resume()
+  async function recoveryKey() {
+    return enqueue(async () => {
+      if (state && state.profile.ownerId === state.profile.deviceId && !state.profile.recoveryKey) {
+        const base = state
+        const profile = await enableRecovery(base.profile, store.recoveryKey)
+        await commit({ ...base, profile }, base)
+        schedule()
+      }
+      return store.recoveryKey
+    })
+  }
+  async function download() {
+    const key = await recoveryKey()
+    return enqueue(async () => {
+      const savedAt = new Date().toISOString()
+      const archive = state
+        ? await verifiedArchive(state, savedAt)
+        : {
+            accountId: snapshot.accountId,
+            timeZone: snapshot.timeZone,
+            operations: store.operations.slice(),
+            savedAt,
+          }
+      return exportBackup(key, archive)
+    })
+  }
+  async function retrieve(id: string, key: string, signal: AbortSignal) {
+    const link = await connect(server, recoveryRoom(id), true, signal, 20000)
+    try {
+      return await recoverBackup(id, key, link)
+    } finally {
+      link.close()
+    }
+  }
+  async function replace(restore?: Restore) {
+    if (controller) throw new Error('Wait for sync to finish or cancel it first.')
+    clearTimeout(timer)
+    live.update(undefined)
+    try {
+      await enqueue(() => store.replace(restore?.state))
+      location.reload()
+    } catch (error) {
+      resume()
+      throw error
+    }
+  }
   return {
+    recoveryKey,
+    download,
+    retrieve,
+    replace,
     initial: snapshot,
     introduction: store.introduction,
     remember: store.remember,
