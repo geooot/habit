@@ -2,6 +2,7 @@ import { createSignal, For, Show } from 'solid-js'
 import type { Change, Entry, Values, Member, Snapshot, ReviewItem } from '@habit/client'
 import type { SyncController } from './sync'
 import { allFields, scheduleName, valueLabel } from './goals'
+import { DeviceCode, PairingScanner } from './PairingQR'
 import './settings.css'
 export type { SyncController }
 
@@ -147,6 +148,13 @@ function Conflict(props: { sync: SyncController; item: ReviewItem; snapshot: Sna
 export function Settings(props: { snapshot: Snapshot; sync: SyncController }) {
   const sync = props.sync
   const [input, setInput] = createSignal('')
+  const [scanning, setScanning] = createSignal(false)
+  function review(code: string) {
+    setInput(code)
+    void sync.pair(code).then(() => {
+      if (sync.message() === 'Device paired and synced') setInput('')
+    })
+  }
   const profile = () => sync.current()?.profile
   const owner = () => profile()?.ownerId === profile()?.deviceId
   const others = () =>
@@ -231,13 +239,8 @@ export function Settings(props: { snapshot: Snapshot; sync: SyncController }) {
                 </button>
               </Show>
             </div>
-            <Show when={sync.code()}>
-              <Show when={!sync.approval()}>
-                <p>Enter this code on the owner device.</p>
-              </Show>
-              <Show when={!sync.approval()}>
-                <code>{sync.code()}</code>
-              </Show>
+            <Show when={sync.code() && !sync.approval()}>
+              <DeviceCode code={sync.code()} />
             </Show>
             <Show when={sync.approval()}>
               {(details) => (
@@ -276,11 +279,30 @@ export function Settings(props: { snapshot: Snapshot; sync: SyncController }) {
             class="block box"
             onSubmit={(e) => {
               e.preventDefault()
-              void sync.pair(input()).then(() => {
-                if (sync.message() === 'Device paired and synced') setInput('')
-              })
+              review(input())
             }}
           >
+            <button
+              class="ghost scan-code"
+              type="button"
+              disabled={!!sync.busy()}
+              onClick={() => setScanning(true)}
+            >
+              <svg
+                aria-hidden="true"
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+              >
+                <path d="M3 7V4a1 1 0 0 1 1-1h3m10 0h3a1 1 0 0 1 1 1v3m0 10v3a1 1 0 0 1-1 1h-3M7 21H4a1 1 0 0 1-1-1v-3M7 7h3v3H7zM14 7h3v3h-3zM7 14h3v3H7zM14 14h1v1h2v2m-3 0h.1" />
+              </svg>
+              Scan QR code
+            </button>
             <label>
               Device code
               <input
@@ -293,7 +315,7 @@ export function Settings(props: { snapshot: Snapshot; sync: SyncController }) {
                 onInput={(e) => setInput(e.currentTarget.value)}
               />
             </label>
-            <button class="primary wide" disabled={!!sync.busy() || !input().trim()}>
+            <button class="primary pair-manual" disabled={!!sync.busy() || !input().trim()}>
               Review device
             </button>
             <Show when={!profile() && !sync.localCount()}>
@@ -307,6 +329,15 @@ export function Settings(props: { snapshot: Snapshot; sync: SyncController }) {
               </button>
             </Show>
           </form>
+          <Show when={scanning()}>
+            <PairingScanner
+              close={() => setScanning(false)}
+              found={(code) => {
+                setScanning(false)
+                review(code)
+              }}
+            />
+          </Show>
         </Show>
         <Show when={profile()}>
           {(p) => (

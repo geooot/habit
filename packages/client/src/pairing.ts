@@ -207,8 +207,21 @@ export async function refresh(profile: Profile, signed: string): Promise<Profile
 export function pairingCode() {
   return base64url.encode(crypto.getRandomValues(new Uint8Array(12)))
 }
+const codePattern = /^[a-zA-Z0-9_-]{16}$/
+const qrPrefix = 'habit-pair:v1:'
+
+// The scanner can only populate a code for this installation's own server.
+// A scan never chooses a remote endpoint or authorizes a device.
+export function pairingQR(code: string) {
+  if (!codePattern.test(code)) throw new Error('Invalid device code')
+  return qrPrefix + code
+}
+export function readPairingQR(payload: string) {
+  const code = payload.slice(qrPrefix.length)
+  return payload.startsWith(qrPrefix) && codePattern.test(code) ? code : undefined
+}
 export async function pairingRoom(code: string) {
-  if (!/^[a-zA-Z0-9_-]{16}$/.test(code)) throw new Error('Enter the 16-character device code.')
+  if (!codePattern.test(code)) throw new Error('Enter the 16-character device code.')
   return base64url.encode(
     new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode('habit-pair:' + code))),
   )

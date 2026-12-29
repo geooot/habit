@@ -73,6 +73,32 @@ test('two peers exchange one offer and one answer, then can rejoin the same room
   }
 })
 
+test('a TLS proxy preserving Host supports WSS with the same hostname and port', async (t) => {
+  const { url } = await start(t)
+  const host = 'habit.example:8443'
+  const connect = (origin: string) =>
+    new WebSocket(url.replace('http:', 'ws:') + '/signal/' + room, {
+      origin,
+      headers: { Host: host, 'X-Forwarded-Host': 'other.example', 'X-Forwarded-Proto': 'https' },
+    })
+  for (const foreign of [
+    'https://other.example',
+    'https://habit.example',
+    'https://habit.example:8444',
+    'null',
+  ]) {
+    await assert.rejects(once(connect(foreign), 'open'), /403/)
+  }
+  await pair(() => connect('https://' + host))
+  const { get } = await import('node:http')
+  const request = get(url, { headers: { Host: host } })
+  const [response] = await once(request, 'response')
+  response.resume()
+  const policy = response.headers['content-security-policy']
+  assert.match(policy, /wss:\/\/habit\.example:8443(?: |;)/)
+  assert.doesNotMatch(policy, /other\.example/)
+})
+
 test('only native clients or the configured browser origin can join', async (t) => {
   const origin = 'https://habit.example'
   const { url, connect } = await start(t, { origin })

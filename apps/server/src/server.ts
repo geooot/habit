@@ -49,6 +49,17 @@ function parseSignal(text: string) {
   return { type: value.type, sdp: value.sdp }
 }
 
+// Tailscale Serve terminates TLS and preserves Host, including nonstandard
+// ports. Never take an allowed origin from Origin or X-Forwarded-* itself.
+function browserOrigins(host: string | undefined, pinned: string | undefined) {
+  if (pinned) return [pinned]
+  if (!host || !/^(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::\d{1,5})?$/i.test(host)) return []
+  return ['http:', 'https:'].flatMap((scheme) => {
+    const value = URL.parse(scheme + '//' + host)
+    return value ? [value.origin] : []
+  })
+}
+
 export async function listen({
   host = '127.0.0.1',
   port = 0,
@@ -61,21 +72,25 @@ export async function listen({
   if (origin !== undefined && (!origin.startsWith('https://') || new URL(origin).origin !== origin)) {
     throw new Error('Expected an HTTPS origin without a path')
   }
-  const policy = [
-    "default-src 'self'",
-    "img-src 'self' data:",
-    "style-src 'self' 'unsafe-inline'",
-    "connect-src 'self'" + (origin ? ' ' + origin.replace('https:', 'wss:') : ''),
-    "base-uri 'none'",
-    "frame-ancestors 'none'",
-    "object-src 'none'",
-  ].join('; ')
+  const policy = (host: string | undefined) =>
+    [
+      "default-src 'self'",
+      "img-src 'self' data:",
+      "style-src 'self' 'unsafe-inline'",
+      [
+        "connect-src 'self'",
+        ...browserOrigins(host, origin).map((value) => value.replace(/^http/, 'ws')),
+      ].join(' '),
+      "base-uri 'none'",
+      "frame-ancestors 'none'",
+      "object-src 'none'",
+    ].join('; ')
 
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
-    res.setHeader('Content-Security-Policy', policy)
+    res.setHeader('Content-Security-Policy', policy(req.headers.host))
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, { Allow: 'GET, HEAD' }).end()
       return
@@ -114,7 +129,10 @@ export async function listen({
     if (++attempts > attemptsPerMinute) return reject('429 Too Many Requests')
     const id = /^\/signal\/([A-Za-z0-9_-]{16,128})$/.exec(req.url ?? '')?.[1]
     if (!id) return reject('404 Not Found')
-    if (req.headers.origin !== undefined && req.headers.origin !== (origin ?? 'http://' + req.headers.host))
+    if (
+      req.headers.origin !== undefined &&
+      !browserOrigins(req.headers.host, origin).includes(req.headers.origin)
+    )
       return reject('403 Forbidden')
     const current = rooms.get(id)
     if (current?.peers.length === 2) return reject('409 Conflict')

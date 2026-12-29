@@ -80,3 +80,39 @@
 .settings-main .device-row .link {
   flex-shrink: 0;
 }
+.pairing-qr {
+  display: block;
+  width: min(100%, 222px);
+  margin: 0 auto;
+  image-rendering: pixelated;
+  border-radius: 12px;
+}
+.settings-main .scan-code {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+}
+.settings-main .pair-manual {
+  margin-top: 0;
+}
+.settings-main .scan-code + label {
+  margin-top: 4px;
+}
+.scanner-panel {
+  text-align: center;
+}
+.scanner-panel video {
+  background: #09090d;
+  width: min(100%, 360px, 48dvh);
+  aspect-ratio: 1;
+  border-radius: 20px;
+  object-fit: cover;
+}
+.scanner-panel small {
+  color: var(--sub);
+}
+.scanner-panel p {
+  margin: 14px auto 6px;
+  max-width: 32ch;
+}

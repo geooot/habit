@@ -171,7 +171,7 @@ test(
 )
 
 test(
-  'two browser profiles can join directly, resolve conflicting corrections and sync the decision',
+  'two browsers pair by QR, resolve conflicting corrections and sync the decision',
   { timeout: 60000 },
   async (t) => {
     const server = await listen({ port: 0 })
@@ -204,13 +204,48 @@ test(
     await a.getByText('1 of 1 · Done').waitFor()
     await Promise.all(pages.map((p) => click(p, 'Settings')))
     await click(b, 'Join an existing account')
-    const code = await b.locator('code').textContent()
-    await a.getByLabel('Device code').fill(code!)
-    await click(a, 'Review device')
+    const image = await b.getByAltText('Habit pairing QR code').getAttribute('src')
+    assert.match(image!, /^data:image\//)
+    // Exercise the real decoder on the QR that the other browser rendered.
+    // Only the camera input is simulated. First check the permission fallback.
+    await a.evaluate(async (src) => {
+      const qr = new Image()
+      qr.src = src
+      await qr.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = 640
+      canvas.height = 480
+      const ctx = canvas.getContext('2d')!
+      let attempts = 0
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        value: async () => {
+          if (!attempts++) throw new DOMException('Camera blocked', 'NotAllowedError')
+          const stream = canvas.captureStream(10)
+          const track = stream.getVideoTracks()[0]
+          const draw = () => {
+            document.body.dataset.camera = track.readyState
+            if (track.readyState === 'ended') return
+            ctx.fillStyle = '#ddd'
+            ctx.fillRect(0, 0, 640, 480)
+            ctx.drawImage(qr, 172, 92, 296, 296)
+            setTimeout(draw, 100)
+          }
+          draw()
+          return stream
+        },
+      })
+    }, image!)
+    await click(a, 'Scan QR code')
+    await a.getByText(/Camera access is off/).waitFor()
+    await click(a, 'Enter code manually')
+    await a.getByLabel('Device code').waitFor()
+    await click(a, 'Scan QR code')
     const comparisons = await Promise.all(
       pages.map((p) => p.locator('code[aria-label="Verification"]').textContent()),
     )
     assert.equal(comparisons[0], comparisons[1])
+    await a.waitForFunction(() => document.body.dataset.camera === 'ended')
+    assert.equal(await a.getByRole('dialog').count(), 0)
     await Promise.all(pages.map((p) => click(p, 'Match and approve')))
     await a.getByText('Device paired and synced').waitFor()
     await b.getByText('Joined and synced').waitFor()

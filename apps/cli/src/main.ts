@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { createInterface } from 'node:readline/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { installPolyfill } from 'werift/polyfill/dom'
+import encodeQR from 'qr'
 import {
   addLocal,
   connect,
@@ -15,6 +16,7 @@ import {
   logCheck,
   member,
   pairingCode,
+  pairingQR,
   pairingRoom,
   projectPeer,
   synchronize,
@@ -77,6 +79,8 @@ async function main() {
       const keys = await enrollment(values.label ?? 'Habit CLI', access as Access)
       const code = pairingCode()
       const linkPromise = connect(server, await pairingRoom(code), false, stop.signal, 120000)
+      if (process.stderr.isTTY && process.stderr.columns >= 74)
+        console.error(encodeQR(pairingQR(code), 'term', { border: 4 }))
       console.error('Device code ' + code)
       const link = await linkPromise
       try {

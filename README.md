@@ -37,9 +37,11 @@ Items in a goal have independent progress and share a target and metric definiti
 Use the same origin on all clients, including the same hostname. Each profile has its own keys. Only the owner can approve new installations.
 
 1. In a fresh second browser profile, open Settings and choose **Join an existing account**. A profile with local edits cannot join another account.
-2. On the original browser, enter the device code in Settings and choose **Review device**.
+2. On the owner device, open **Settings → Scan QR code** and point the camera at the joining device. Camera images stay local. You can also type the device code and choose **Review device**.
 3. Check the requested access and compare the verification text on both displays. Approve on both devices only if the full text matches. The first sync starts immediately.
 4. For another direct session, choose **Listen for a connection** on one device and **Sync now** on the other. Review conflicting changes in Settings. When a proposal can safely be reapplied, the decision syncs like any other change.
+
+If pairing reports a signaling error behind a TLS proxy, check that both devices use the same HTTPS address and the proxy passes WebSocket upgrades on `/signal/`. Tailscale Serve preserves the hostname and port. To pin the address explicitly, start Habit with `ORIGIN=https://your-machine.your-tailnet.ts.net:8443 PORT=8788 pnpm start` using the actual public-facing HTTPS origin. Close and reopen existing PWA windows after updating to load the new offline shell. Keep site data intact.
 
 Automatic sync contacts paired sync-only devices on launch, foreground, reconnect and after edits. Keep the PWA open for the exchange. A last-sync time means one peer acknowledged durable storage. Other peers may still need to connect. Revocation takes effect as each device receives the new signed device list. Removing a device with read access rotates the content key. Previously downloaded copies remain readable on that device.
 
@@ -52,7 +54,7 @@ pnpm habit --dir "$HOME/.local/share/habit-storage" pair --server http://127.0.0
 pnpm habit --dir "$HOME/.local/share/habit-storage" serve
 ```
 
-Follow the same comparison and approval steps in Settings and the terminal. Leave `serve` running. In a separate terminal pair a second profile with `log` access, or use `read` for read-only access.
+Wide interactive terminals show a QR code alongside the device code. Follow the same comparison and approval steps in Settings and the terminal. Leave `serve` running. In a separate terminal pair a second profile with `log` access, or use `read` for read-only access.
 
 ```sh
 pnpm habit pair --server http://127.0.0.1:8787 --access log --label Laptop

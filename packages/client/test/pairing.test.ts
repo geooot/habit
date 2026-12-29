@@ -10,12 +10,31 @@ import {
   join,
   member,
   pairingCode,
+  pairingQR,
+  readPairingQR,
   pairingRoom,
   refresh,
   revoke,
   type Channel,
   type Review,
 } from '../src/index.ts'
+
+test('a QR invitation can only supply a valid Habit code', () => {
+  const code = pairingCode()
+  const payload = pairingQR(code)
+  assert.equal(readPairingQR(payload), code)
+  for (const input of [
+    code,
+    'https://foreign.example/' + payload,
+    payload + '?',
+    payload + '\n',
+    payload.slice(1),
+    payload.slice(0, -1),
+  ]) {
+    assert.equal(readPairingQR(input), undefined)
+  }
+  assert.throws(() => pairingQR('wrong'))
+})
 
 function channels(): [Channel, Channel] {
   const pipe = () => {

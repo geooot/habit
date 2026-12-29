@@ -13,6 +13,7 @@
     "@habit/client": "workspace:*",
     "@solidjs/web": "2.0.6",
     "idb": "^8.0.4",
+    "qr": "0.7.2",
     "solid-js": "2.0.6"
   },
   "devDependencies": {
