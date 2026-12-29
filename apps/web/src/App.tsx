@@ -2,7 +2,6 @@ import {
   saveChange,
   saveChanges,
   type Entry,
-  type GoalRevision,
   dayView,
   logCheck,
   localDate,
@@ -20,11 +19,10 @@ import { Goals } from './Goals'
 import { Progress } from './Progress'
 import { Settings, type SyncController } from './Settings'
 import { itemFor, latestGoals, taskLabel, totalLabel } from './goals'
+import { dayPath, paths, readRoute, tabs, type Tab } from './routes'
 import { Icon, TabArt } from './Icon'
 
 type Notice = { message: string; undo?: () => void }
-const tabs = ['Day', 'Goals', 'Progress', 'Settings'] as const
-type Tab = (typeof tabs)[number]
 
 const settledRows = new WeakMap<Task, HTMLDivElement>()
 
@@ -149,13 +147,13 @@ export function App(props: {
   const now = (zone: string) => localDate(new Date().toISOString(), zone)
   const initialDate = now(props.initial.timeZone)
   const [today, setToday] = createSignal(initialDate)
-  const [day, setDay] = createSignal(initialDate)
-  const [tab, setTab] = createSignal<Tab>('Day')
-  const [building, setBuilding] = createSignal(false)
-  const [editing, setEditing] = createSignal<GoalRevision>()
-  // Keep the original form schema and values mounted across incoming sync operations.
-  const [draft, setDraft] = createSignal<Snapshot>()
-  const [detail, setDetail] = createSignal<{ task: Task; date: string; previous?: Entry }>()
+  const [route, setRoute] = createSignal(readRoute(props.initial, initialDate))
+  const [day, setDay] = createSignal(route().date)
+  const tab = () => route().tab
+  const draft = () => route().form?.draft
+  const editing = () => route().form?.editing
+  const detail = () => route().form?.detail
+  const building = () => !!route().form && !detail()
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal('')
   const [notice, setNotice] = createSignal<Notice>()
@@ -215,21 +213,57 @@ export function App(props: {
     }
   })
 
-  function back() {
+  let returnNotice: Notice | undefined
+  let canLeave: (() => boolean) | undefined
+  function applyRoute() {
+    const next = readRoute(snapshot(), today())
+    setRoute(next)
+    if (next.tab === 'Day') setDay(next.date)
     setError('')
-    setDetail(undefined)
-    setBuilding(false)
-    setEditing(undefined)
-    setDraft(undefined)
+    setNotice(returnNotice)
+    returnNotice = undefined
+  }
+  onSettled(() => {
+    function pop() {
+      if (canLeave && !canLeave()) {
+        // Back already moved the history cursor. Restore the URL without remounting the draft.
+        history.pushState({ fromTab: true }, '', route().url)
+        return
+      }
+      applyRoute()
+    }
+    window.addEventListener('popstate', pop)
+    return () => window.removeEventListener('popstate', pop)
+  })
+  function navigate(name: Tab) {
+    if (name === tab()) return
+    history.pushState(null, '', name === 'Day' ? dayPath(day(), today()) : paths[name])
+    applyRoute()
+  }
+  function selectDay(date: string) {
+    history.replaceState(null, '', dayPath(date, today()))
+    applyRoute()
+  }
+  function showForm(params: Record<string, string>) {
+    history.pushState({ fromTab: true }, '', paths[tab()] + '#' + new URLSearchParams(params))
+    applyRoute()
+  }
+  function back() {
+    canLeave = undefined
+    if (history.state?.fromTab) history.back()
+    else {
+      history.replaceState(null, '', route().parent)
+      applyRoute()
+    }
   }
   function build() {
-    setDraft(snapshot())
-    setError('')
-    setNotice(undefined)
-    setBuilding(true)
+    const params: Record<string, string> = { new: 'goal' }
+    if (tab() === 'Day' && day() !== today()) params.date = day()
+    showForm(params)
   }
   async function save(change: () => Snapshot, message: string, created = false) {
     if (saving) return
+    const source = route()
     saving = true
     setBusy(true)
     setError('')
@@ -242,14 +276,20 @@ export function App(props: {
       const next = change()
       const committed = await props.onChange(next)
       setSnapshot(committed)
-      back()
-      if (created) {
-        setTab('Day')
-        setDay(today())
-      }
+      if (source !== route()) return
       const op = next.lastOperation?.change
-      setNotice({ message, undo: op?.kind === 'log' ? () => undo(op.entry) : undefined })
+      const notification = { message, undo: op?.kind === 'log' ? () => undo(op.entry) : undefined }
+      if (!source.form) setNotice(notification)
+      else if (created && source.parent !== '/') {
+        history.replaceState(null, '', '/')
+        applyRoute()
+        setNotice(notification)
+      } else {
+        returnNotice = notification
+        back()
+      }
     } catch (cause) {
+      if (source !== route()) return
       setError(cause instanceof Error ? cause.message : 'Could not save on this device. Please try again.')
     } finally {
       saving = false
@@ -263,22 +303,10 @@ export function App(props: {
     void save(() => saveChange(snapshot(), { kind: 'retract', previous }), 'Check-in undone')
   }
   function open(task: Task) {
-    setDraft(snapshot())
-    setError('')
-    setNotice(undefined)
-    setDetail({ task, date: day() })
+    showForm({ date: day(), goal: task.goalId, item: task.itemId })
   }
   function correct(entry: Entry) {
-    const view = dayView(snapshot(), entry.activityDate)
-    const task = [...view.daily, ...view.weekly].find(
-      (t) => t.itemId === entry.itemId && t.goalId === entry.goalId,
-    )
-    if (task) {
-      setDraft(snapshot())
-      setNotice(undefined)
-      setError('')
-      setDetail({ task, date: entry.activityDate, previous: entry })
-    }
+    showForm({ entry: entry.entryId })
   }
   const listProps = {
     get snapshot() {
@@ -295,6 +323,12 @@ export function App(props: {
   }
   const formProps = {
     back,
+    guard(check: () => boolean) {
+      canLeave = check
+      return () => {
+        if (canLeave === check) canLeave = undefined
+      }
+    },
     get busy() {
       return busy()
     },
@@ -319,10 +353,7 @@ export function App(props: {
                     goals={goals()}
                     today={today()}
                     newGoal={build}
-                    edit={(goal) => {
-                      setEditing(goal)
-                      build()
-                    }}
+                    edit={(goal) => showForm({ edit: goal.goalId })}
                     status={status()}
                   />
                 </Show>
@@ -335,7 +366,7 @@ export function App(props: {
               </>
             }
           >
-            <Calendar day={day()} today={today()} snapshot={snapshot()} select={setDay}>
+            <Calendar day={day()} today={today()} snapshot={snapshot()} select={selectDay}>
               <Show
                 when={!empty()}
                 fallback={
@@ -402,11 +433,7 @@ export function App(props: {
               <button
                 aria-current={tab() === name ? 'page' : undefined}
                 disabled={busy()}
-                onClick={() => {
-                  setTab(name)
-                  setNotice(undefined)
-                  setError('')
-                }}
+                onClick={() => navigate(name)}
               >
                 <svg aria-hidden="true" viewBox="0 0 48 48" width="27" height="27">
                   <use href={name === 'Day' ? '#obj-calendar' : '#obj-' + name.toLowerCase()} />
@@ -435,7 +462,7 @@ export function App(props: {
           </Show>
         </div>
       </Show>
-      <Show when={building()}>
+      <Show when={intro() !== 'welcome' && building()}>
         <GoalForm
           {...formProps}
           date={today()}
@@ -451,7 +478,7 @@ export function App(props: {
           }
         />
       </Show>
-      <Show when={detail()}>
+      <Show when={intro() !== 'welcome' && detail()}>
         {(task) => (
           <EntryForm
             {...formProps}

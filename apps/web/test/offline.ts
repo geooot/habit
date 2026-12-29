@@ -1,6 +1,6 @@
 import { createCountGoal, createSnapshot, dayView, logCheck } from '@habit/client'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, readFile } from 'node:fs/promises'
+import { cp, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -49,8 +49,30 @@ test(
     await first.context().close()
     const page = await open(true)
     await button(page, 'Dismiss tip').waitFor()
+    for (const tab of ['Goals', 'Progress', 'Settings']) {
+      await button(page, tab).click()
+      assert.equal(page.url(), url + tab.toLowerCase())
+      await page.reload()
+      await page.locator('nav [aria-current="page"]').filter({ hasText: tab }).waitFor()
+    }
+    await page.goBack()
+    await page.locator('nav [aria-current="page"]').filter({ hasText: 'Progress' }).waitFor()
+    await page.goForward()
+    await page.locator('nav [aria-current="page"]').filter({ hasText: 'Settings' }).waitFor()
+    await page.goto(url + 'goals#edit=missing')
+    await button(page, 'Create goal').waitFor()
+    assert.equal(page.url(), url + 'goals')
+    await button(page, 'Day').click()
     await button(page, 'Create goal').click()
+    assert.equal(page.url(), url + '#new=goal')
+    await page.goBack()
+    await button(page, 'Dismiss tip').waitFor()
+    await page.goForward()
     await page.getByLabel('Goal name').fill('Brush teeth')
+    page.once('dialog', (dialog) => dialog.dismiss())
+    await page.goBack()
+    await page.waitForURL(url + '#new=goal')
+    assert.equal(await page.getByLabel('Goal name').inputValue(), 'Brush teeth')
     await page.getByLabel('Target').fill('2')
     await button(page, 'Choose icon').click()
     const sheet = page.locator('dialog[open] .panel')
@@ -690,3 +712,43 @@ test(
     assert.deepEqual(errors, [])
   },
 )
+
+test('an update refreshes open windows and keeps the new shell offline', { timeout: 20000 }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'habit-update-'))
+  t.after(() => rm(dir, { force: true, recursive: true }))
+  await cp('dist', dir, { recursive: true })
+  const server = await preview({
+    build: { outDir: dir },
+    preview: { host: '127.0.0.1', port: 0, open: false },
+  })
+  t.after(() => server.close())
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROME,
+    channel: process.env.CHROME ? undefined : 'chrome',
+  })
+  t.after(() => browser.close())
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  const url = server.resolvedUrls!.local[0]
+  let loads = 0
+  page.on('load', () => loads++)
+  await page.goto(url)
+  await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated')
+  assert.equal(loads, 1)
+  const second = await context.newPage()
+  await second.goto(url)
+  const html = join(dir, 'index.html')
+  const worker = join(dir, 'sw.js')
+  await writeFile(html, (await readFile(html, 'utf8')).replace('<title>Habit', '<title>Updated'))
+  await writeFile(worker, (await readFile(worker, 'utf8')).replace('prefix + ', "prefix + 'updated-' + "))
+  await second.evaluate(() => window.dispatchEvent(new Event('online')))
+  for (const tab of [page, second]) {
+    await tab.waitForFunction(() => document.title === 'Updated', undefined, { timeout: 6000 })
+  }
+  await page.waitForLoadState()
+  assert.equal(loads, 2)
+  await context.setOffline(true)
+  await page.reload()
+  assert.equal(await page.title(), 'Updated')
+  await page.getByRole('button', { name: 'Start fresh' }).waitFor()
+})

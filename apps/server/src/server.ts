@@ -96,7 +96,7 @@ export async function listen({
       return
     }
     const path = req.url?.split('?')[0]
-    const file = path === '/' ? '/index.html' : path
+    const file = ['/', '/goals', '/progress', '/settings'].includes(path ?? '') ? '/index.html' : path
     const type = file && contentTypes[extname(file)]
     if (file && type && /^\/(?:[\w-]+\/)*[\w-]+[\w.-]*$/.test(file)) {
       const body = await readFile(join(webRoot, file)).catch(() => undefined)
