@@ -88,6 +88,8 @@ test(
     await click('Save changes')
     await text('Changes scheduled')
     await page.reload()
+    await button(page, 'Edit Read').waitFor()
+    await click('Day')
     await text('100 of 100 pages · Done')
     await click('Show month')
     await page.getByRole('button', { name: /January 11, 2027, Upcoming/ }).click()

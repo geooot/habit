@@ -42,6 +42,9 @@ test('the server exposes the built PWA and keeps the worker revalidatable', asyn
   const { url } = await start(t, { webRoot })
   const page = await fetch(url)
   assert.equal(await page.text(), 'Habit')
+  for (const path of ['/goals', '/progress', '/settings']) {
+    assert.equal(await (await fetch(url + path)).text(), 'Habit')
+  }
   assert.match(page.headers.get('content-type')!, /text\/html/)
   assert.match(page.headers.get('content-security-policy')!, /frame-ancestors 'none'/)
   const worker = await fetch(url + '/sw.js?v=1')

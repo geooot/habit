@@ -19,7 +19,7 @@ self.addEventListener('fetch', (event) => {
   const { request } = event
   const url = new URL(request.url)
   if (request.method !== 'GET' || url.origin !== self.location.origin) return
-  const path = url.pathname === '/' ? '/index.html' : url.pathname
+  const path = ['/', '/goals', '/progress', '/settings'].includes(url.pathname) ? '/index.html' : url.pathname
   if (!assets.has(path)) return
   event.respondWith(
     (async () => {

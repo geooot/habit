@@ -1,8 +1,9 @@
-import { Show, type Element } from 'solid-js'
+import { onSettled, Show, type Element } from 'solid-js'
 import { Icon } from './Icon'
 
 export type CommonProps = {
   back: () => void
+  guard: (canLeave: () => boolean) => () => void
   busy: boolean
   error: string
   date: string
@@ -17,8 +18,10 @@ export function Form(
     save: (form: HTMLFormElement) => void
   },
 ) {
+  const canLeave = () => !props.edited || window.confirm('Discard your changes?')
+  onSettled(() => props.guard(canLeave))
   function cancel() {
-    if (!props.edited || window.confirm('Discard your changes?')) props.back()
+    if (canLeave()) props.back()
   }
   return (
     <form
