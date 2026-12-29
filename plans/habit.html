@@ -1682,9 +1682,10 @@
       // Session-only simulation. No credentials or network requests.
       const sync = { auto: true, pending: 0, last: Date.now() - 120000, busy: false, passkey: false }
       const devices = [
-        { name: 'This iPhone', detail: 'Safari · This device', emoji: '📱' },
-        { name: 'Home desktop', detail: 'CLI · Last active today', emoji: '🖥️' },
-        { name: 'Habit assistant', detail: 'MCP · Last active yesterday', emoji: '🤖' },
+        { name: 'This iPhone', detail: 'Safari · This device', emoji: '📱', capabilities: ['sync', 'decrypt', 'entries', 'goals', 'manage'] },
+        { name: 'Home desktop', detail: 'CLI · Last active today', emoji: '🖥️', capabilities: ['sync', 'decrypt', 'entries'] },
+        { name: 'Habit assistant', detail: 'MCP · Last active yesterday', emoji: '🤖', capabilities: ['sync', 'decrypt', 'entries'] },
+        { name: 'Homelab', detail: 'Encrypted storage · Online', emoji: '🗄️', capabilities: ['sync'] },
       ]
       function syncStatus() {
         const elapsed = Math.floor((Date.now() - sync.last) / 60000)
@@ -1722,14 +1723,22 @@
         return `<div class="row">${action ? button(action, name, content + icon('next', 16), 'body') : content}</div>`
       }
       function settings() {
+        const canRead = (device) => device.capabilities.includes('decrypt')
+        const deviceRows = (list) => list.map((d) => {
+          const index = devices.indexOf(d)
+          return settingRow(d.emoji, d.name, d.detail, index ? 'device:' + index : null)
+        }).join('')
+        const clients = devices.filter(canRead)
+        const syncOnly = devices.filter((device) => !canRead(device))
         return (
           head('Settings', '<span class="demo-label">Sync demo</span>') +
           `<div class="pad settings">
           <section class="block sync-card" aria-live="polite">${syncStatus()}</section>
           <p class="sub hint">Sync and account actions are simulated. Reloading resets the demo.</p>
           ${group(`<label class="row sync-choice"><span class="copy">Automatic sync<small>${sync.auto ? 'Sync after each change' : 'Use Sync now to send changes'}</small></span><input name="autosync" role="switch" type="checkbox" ${sync.auto ? 'checked' : ''}></label>`)}
-          ${title('Paired devices', `<small>${devices.length} paired</small>`)}
-          ${group(devices.map((d, i) => settingRow(d.emoji, d.name, d.detail, i ? 'device:' + i : null)).join('') + `<div class="row">${button('pair', 'Pair a device', icon('plus', 18) + 'Pair a device', 'link pair')}</div>`)}
+          ${title('Paired devices', `<small>${clients.length} paired</small>`)}
+          ${group(deviceRows(clients) + `<div class="row">${button('pair', 'Pair a device', icon('plus', 18) + 'Pair a device', 'link pair')}</div>`)}
+          ${syncOnly.length ? title('Sync only') + group(deviceRows(syncOnly)) + '<p class="sub hint">These devices can store and forward encrypted changes. They can’t read your habits.</p>' : ''}
           ${title('Account & data')}
           ${group(settingRow('🔑', 'Passkey', sync.passkey ? 'Demo passkey added' : 'Sign in on a new device', 'passkey') + settingRow('📦', 'Export data', 'Download unencrypted demo JSON', 'export'))}
         </div>`
@@ -1875,7 +1884,7 @@
             openSheet(
               devices[i].name,
               `<p>${devices[i].detail}</p>
-              <p class="sub">Revoking access stops future sync. Previously downloaded data stays on this device.</p>
+              <p class="sub">${devices[i].capabilities.includes('decrypt') ? 'Previously downloaded data stays on this device.' : 'This device can keep encrypted copies, but has no key to read them.'} Revoking access stops future sync.</p>
               ${button('revoke:' + i, 'Revoke access', 'Revoke access', 'primary wide danger')}`,
               'device-panel',
             )
@@ -1911,7 +1920,7 @@
             )
             return
           case 'approve-pair':
-            devices.push({ name: 'iPad', emoji: '📱', detail: 'Safari · Just paired' })
+            devices.push({ name: 'iPad', emoji: '📱', detail: 'Safari · Just paired', capabilities: ['sync', 'decrypt', 'entries', 'goals'] })
             dialog.close()
             render()
             toast('Demo device paired')

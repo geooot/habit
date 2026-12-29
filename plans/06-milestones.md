@@ -34,7 +34,7 @@ Start with daily entry counts, then add weekday, anchored interval and weekly wi
 
 ## M2 · Decide how to persist and replicate
 
-Continue the [P2P experiment](../prototypes/p2p/README.md) and run the [exit checks](02-sync.md#prototype-exit-checks). The storage peer must remain optional. The signaling service handles connection setup only. Keep the [PowerSync findings](05-sync-prototype.md) for comparison.
+Continue the [P2P experiment](../prototypes/p2p/README.md) and run the [exit checks](02-sync.md#prototype-exit-checks). The optional storage peer is a normal device granted only `sync`. Verify a filesystem-backed replica can be replaced and reopened through the blob interface. The signaling service handles connection setup only. Keep the [PowerSync findings](05-sync-prototype.md) for comparison.
 
 - Prove direct WebRTC pairing, incremental sync, concurrent edits and undo without storage. Repeat with the signaling socket closed during transfer.
 - With storage enabled, exit Node after a durable acknowledgement, restart storage and deliver to a later phone session. Disable storage and verify that undelivered changes remain pending across a CLI restart.
@@ -70,7 +70,7 @@ Connect the [Settings tab](03-ui-ux.md#settings) to the [API and authentication 
 
 ## M6 · Deploy and prove recovery on the homelab
 
-Follow the [NixOS guide](../nix/README.md). Package the foreground server and built PWA as `packages.<system>.default` with `meta.mainProgram`. Exercise the existing module with the real package. Offer a separate opt-in storage peer with private persistent state and backups. Test signaling independently. Keep secrets outside the Nix store and host routing in the homelab configuration.
+Follow the [NixOS guide](../nix/README.md). Package the foreground server and built PWA as `packages.<system>.default` with `meta.mainProgram`. Exercise the existing module with the real package. Optionally run an always-online device with only `sync`, a private directory of encrypted blobs and backups. Test signaling independently. Keep secrets outside the Nix store and host routing in the homelab configuration.
 
 - Build the package, run `nix flake check` and restart the service. Verify loopback binding on port 8787, persistent state and a stable Caddy HTTPS origin reachable only over Tailscale. An unpaired tailnet client cannot read account data.
 - Install from that origin and enroll a passkey. Confirm a replacement device can sign in but cannot decrypt history until a trusted client approves it. Revoke the lost device. Separately test recovery into a new group from a protected export without access to the old clients.

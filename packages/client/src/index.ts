@@ -7,7 +7,18 @@ import {
 } from '@habit/domain'
 
 export { addDays, dayView, goalProgress, isoWeek, localDate, metricHistory } from '@habit/domain'
-export type { Change, DayView, Entry, GoalRevision, Item, Metric, Task } from '@habit/domain'
+export { requireCapability, validateDevice } from '@habit/domain'
+export type {
+  Capability,
+  Device,
+  Change,
+  DayView,
+  Entry,
+  GoalRevision,
+  Item,
+  Metric,
+  Task,
+} from '@habit/domain'
 
 export type Operation = { id: string; change: Change }
 export type Snapshot = Data & { pendingCount: number; lastOperation?: Operation }

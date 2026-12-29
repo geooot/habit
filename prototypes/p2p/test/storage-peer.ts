@@ -1,19 +1,21 @@
 import { once } from 'node:events'
 import { connect } from '../src/channel.ts'
-import { openStorage } from '../src/storage.ts'
+import { openReplica } from '../src/blob.ts'
+import { fileBlob } from '../src/file.ts'
+import { exchange } from '../src/sync.ts'
 import { installRTC } from './node-rtc.ts'
 
-// Start with a separate heap and only a database path and signaling URL.
-// No application identity or group material is passed to this process.
+// Same device records and exchange function as an interactive client.
+// This process receives no application private keys or group material.
 const [request] = await once(process, 'message')
 const uninstall = installRTC()
-const peer = openStorage(request.file)
+const replica = await openReplica(request.local, fileBlob(request.file))
 const pc = new RTCPeerConnection({ iceServers: [] })
 try {
-  await peer.sync(await connect(pc, request.url, false))
+  await exchange(replica, request.remote, await connect(pc, request.url, false))
 } finally {
   pc.close()
-  peer.close()
+  replica.doc.destroy()
   uninstall()
   process.disconnect()
 }

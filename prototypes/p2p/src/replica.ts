@@ -1,4 +1,11 @@
-import { applyOperation, createSnapshot, type Operation, type Snapshot } from '@habit/client'
+import {
+  applyOperation,
+  createSnapshot,
+  requireCapability,
+  type Device,
+  type Operation,
+  type Snapshot,
+} from '@habit/client'
 import {
   base64url,
   calculateJwkThumbprint,
@@ -21,12 +28,16 @@ export function messages(doc: Y.Doc) {
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
-type Identity = Awaited<ReturnType<typeof identity>>
-export type Contact = { signing: JWK; receiving: JWK }
-export async function identity() {
+type ContentIdentity = Awaited<ReturnType<typeof contentIdentity>>
+export type Contact = { device: Device; signing: JWK; receiving: JWK }
+export async function contentIdentity(device: Device) {
+  // Only installations allowed to decrypt need application key pairs.
+  // Sync connections use the same independently pinned device membership.
+  requireCapability(device, device.accountId, 'decrypt')
   const signing = await generateKeyPair('ES256')
   const receiving = await generateKeyPair('ECDH-ES')
   const contact: Contact = {
+    device,
     signing: await exportJWK(signing.publicKey),
     receiving: await exportJWK(receiving.publicKey),
   }
@@ -38,7 +49,7 @@ export function createGroup(accountId: string, timeZone: string): Group {
   return { accountId, timeZone, key: crypto.getRandomValues(new Uint8Array(32)) }
 }
 
-async function sign(device: Identity, body: unknown, type: string) {
+async function sign(device: ContentIdentity, body: unknown, type: string) {
   return new CompactSign(encoder.encode(JSON.stringify(body)))
     .setProtectedHeader({
       alg: 'ES256',
@@ -50,11 +61,15 @@ async function sign(device: Identity, body: unknown, type: string) {
 
 // The fixture pins both contacts independently before rendezvous. Never trust
 // a key announced by signaling. This spike models one admission and one epoch.
-export async function invite(owner: Identity, recipient: Contact, group: Group) {
+export async function invite(owner: ContentIdentity, recipient: Contact, group: Group) {
+  requireCapability(owner.contact.device, group.accountId, 'manage')
+  requireCapability(recipient.device, group.accountId, 'decrypt')
   const signed = await sign(
     owner,
     {
       ...group,
+      deviceId: recipient.device.deviceId,
+      capabilities: [...recipient.device.capabilities].sort(),
       key: base64url.encode(group.key),
       recipient: await calculateJwkThumbprint(recipient.receiving),
       signer: await calculateJwkThumbprint(recipient.signing),
@@ -66,7 +81,10 @@ export async function invite(owner: Identity, recipient: Contact, group: Group) 
     .encrypt(await importJWK(recipient.receiving, 'ECDH-ES'))
 }
 
-export async function accept(device: Identity, owner: Contact, invitation: string): Promise<Group> {
+export async function accept(device: ContentIdentity, owner: Contact, invitation: string): Promise<Group> {
+  const local = device.contact.device
+  requireCapability(local, local.accountId, 'decrypt')
+  requireCapability(owner.device, local.accountId, 'manage')
   const { plaintext } = await compactDecrypt(invitation, device.receiving, {
     keyManagementAlgorithms: ['ECDH-ES'],
     contentEncryptionAlgorithms: ['A256GCM'],
@@ -79,6 +97,9 @@ export async function accept(device: Identity, owner: Contact, invitation: strin
   const body = JSON.parse(decoder.decode(payload))
   if (
     protectedHeader.typ !== 'habit-invite' ||
+    body.accountId !== local.accountId ||
+    body.deviceId !== local.deviceId ||
+    JSON.stringify(body.capabilities) !== JSON.stringify([...local.capabilities].sort()) ||
     body.recipient !== (await calculateJwkThumbprint(device.contact.receiving)) ||
     body.signer !== (await calculateJwkThumbprint(device.contact.signing))
   )
@@ -87,13 +108,19 @@ export async function accept(device: Identity, owner: Contact, invitation: strin
 }
 
 type Event = { operation: Operation; clock: number; accountId: string }
+function authorizeChange(device: Device, accountId: string, operation: Operation) {
+  const kind = operation.change.kind
+  requireCapability(device, accountId, kind === 'revision' || kind === 'metric' ? 'goals' : 'entries')
+}
+
 export async function append(
   doc: Y.Doc,
   group: Group,
-  device: Identity,
+  device: ContentIdentity,
   operation: Operation,
   clock: number,
 ) {
+  authorizeChange(device.contact.device, group.accountId, operation)
   const body: Event = { operation, clock, accountId: group.accountId }
   const signed = await sign(device, body, 'habit-change')
   const envelope = await new CompactEncrypt(encoder.encode(signed))
@@ -102,7 +129,8 @@ export async function append(
   messages(doc).push([envelope])
 }
 
-async function read(envelope: string, group: Group, contacts: Map<string, CryptoKey>) {
+type Author = { device: Device; key: CryptoKey }
+async function read(envelope: string, group: Group, contacts: Map<string, Author>) {
   const { plaintext } = await compactDecrypt(envelope, group.key, {
     keyManagementAlgorithms: ['dir'],
     contentEncryptionAlgorithms: ['A256GCM'],
@@ -112,7 +140,7 @@ async function read(envelope: string, group: Group, contacts: Map<string, Crypto
     (header) => {
       const signer = header.kid && contacts.get(header.kid)
       if (!signer) throw new Error('Unapproved author')
-      return signer
+      return signer.key
     },
     { algorithms: ['ES256'] },
   )
@@ -126,15 +154,17 @@ async function read(envelope: string, group: Group, contacts: Map<string, Crypto
     !event.operation.id
   )
     throw new Error('Invalid event')
+  authorizeChange(contacts.get(protectedHeader.kid!)!.device, group.accountId, event.operation)
   return event
 }
 
-export async function project(doc: Y.Doc, group: Group, members: Contact[]) {
-  const contacts = new Map<string, CryptoKey>()
+export async function project(doc: Y.Doc, group: Group, viewer: Device, members: Contact[]) {
+  requireCapability(viewer, group.accountId, 'decrypt')
+  const contacts = new Map<string, Author>()
   for (const member of members) {
     const key = await importJWK(member.signing, 'ES256')
     if (key instanceof Uint8Array) throw new Error('Public key required')
-    contacts.set(await calculateJwkThumbprint(member.signing), key)
+    contacts.set(await calculateJwkThumbprint(member.signing), { device: member.device, key })
   }
   const events = new Map<string, Event>()
   const conflicts = new Set<string>()

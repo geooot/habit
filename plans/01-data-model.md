@@ -45,8 +45,14 @@ Every synced domain record belongs to one account. Use client-generated UUIDs fo
 | GoalRevision | revisionId | goalId, effectiveFrom, title, emoji, schedule, ordered items, optional preferred time, state (active or archived). Immutable snapshot. |
 | Metric | metricId | Reusable definition with stable value type and canonical unit, label and optional archivedAt. |
 | Entry | entryId | One logged action or observation, detailed below. |
-| Device | deviceId | Account owner, client kind, label, credential reference, pairedAt, optional revokedAt. Server controls access. |
+| Device | deviceId | Account ID, approved capabilities and optional revokedAt. Store client metadata and credential references separately from habit content. |
 | Passkey | credentialId | Account owner, public credential data and lifecycle state. Multiple per account. Server only. |
+
+The [device model](../packages/domain/src/device.ts) describes every installation, including an always-on homelab process. The same device list, approval, sync and revocation rules apply to all of them. Device membership must be verifiable without opening the habit snapshot. The client kind, screen grouping and storage implementation confer no authority.
+
+- `sync` permits exchanging encrypted changes. A device with only this capability never receives keys for habit data. Any device can store ciphertext durably.
+- `decrypt` also permits reading history. Authoring and administration require explicit additional [capabilities](04-api-auth.md#trust-and-transport).
+- Losing `decrypt` requires a group key rotation. A device that only ever had `sync` has no content key to rotate away when revoked. Existing downloaded copies cannot be recalled.
 
 Store the goal icon as a Unicode emoji string. Accept one grapheme cluster, including sequences such as 👩🏽‍💻. Fall back to 🎯 for older records without an icon. Keep the goal ID and metric history stable when the emoji changes.
 

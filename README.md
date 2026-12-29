@@ -27,7 +27,7 @@ This preview encrypts the local profile and change journal in IndexedDB. It upgr
 - `CHROME="$(command -v google-chrome)" pnpm test:peers` runs the [isolated P2P experiment](prototypes/p2p/README.md) with two Chrome clients, a short-lived Node sender and an optional storage peer.
 - `packages/domain` validates revisions and entries, generates calendar windows and computes tasks, scores and metric histories. `packages/client` creates local operations and replays them. `apps/web` contains the mobile UI and disposable storage adapter.
 
-The builder currently exposes daily and weekly check-in counts. The shared model also supports selected weekdays, intervals, typed metrics, repeated rows and aggregate targets. The [sync design](plans/02-sync.md) uses direct WebRTC with an optional encrypted storage peer for asynchronous delivery. Tests use synthetic records. Pairing and sync are not yet connected to the web preview.
+The builder currently exposes daily and weekly check-in counts. The shared model also supports selected weekdays, intervals, typed metrics, repeated rows and aggregate targets. The [sync design](plans/02-sync.md) uses direct WebRTC with an optional sync-only device for asynchronous delivery. It uses the same device API with `sync` and no `decrypt` capability. The homelab prototype stores the encrypted replica as a file. Tests use synthetic records. Pairing and sync are not yet connected to the web preview.
 
 ## Nix
 

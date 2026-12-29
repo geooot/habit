@@ -2,12 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fork } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, stat, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core'
 import { createServer } from 'vite'
 import { rendezvous } from '../src/signal.ts'
+import { ownerDevice, guestDevice, syncDevice } from './devices.ts'
 import { title } from './fixture.ts'
 import type {} from '../src/browser.ts'
 
@@ -20,12 +21,15 @@ test('WebRTC peers with optional blind storage', { timeout: 60000 }, async (t) =
     channel: process.env.CHROME ? undefined : 'chrome',
   })
   t.after(() => browser.close())
-  async function client() {
+  async function client(device = ownerDevice) {
     const page = await browser.newPage()
     page.on('pageerror', (error) => console.error(error.message))
     page.setDefaultTimeout(8000)
     await page.goto(server.resolvedUrls!.local[0])
-    await page.waitForFunction(() => !!window.peer)
+    await page.waitForFunction(() => !!window.setup)
+    await page.evaluate(async (local) => {
+      window.peer = await window.setup(local)
+    }, device)
     return page
   }
   async function room() {
@@ -37,18 +41,20 @@ test('WebRTC peers with optional blind storage', { timeout: 60000 }, async (t) =
     'a verified invitation, concurrent edits, incremental exchange and undo without a storage service',
     async () => {
       const a = await client(),
-        b = await client()
+        b = await client(guestDevice)
       await a.evaluate(() => window.peer.start())
       const owner = await a.evaluate(() => window.peer.contact)
       const guest = await b.evaluate(() => window.peer.contact)
       async function sync(pair = false) {
         const r = await room()
         const sizes = await Promise.all([
-          a.evaluate(({ url, key }) => window.peer.sync(url, true, key), {
+          a.evaluate(({ url, key, remote }) => window.peer.sync(url, true, remote, key), {
+            remote: guestDevice,
             url: r.url,
             key: pair ? guest : undefined,
           }),
-          b.evaluate(({ url, key }) => window.peer.sync(url, false, key), {
+          b.evaluate(({ url, key, remote }) => window.peer.sync(url, false, remote, key), {
+            remote: ownerDevice,
             url: r.url,
             key: pair ? owner : undefined,
           }),
@@ -86,7 +92,7 @@ test('WebRTC peers with optional blind storage', { timeout: 60000 }, async (t) =
     async () => {
       const dir = await mkdtemp(join(tmpdir(), 'habit-peer-'))
       t.after(() => rm(dir, { recursive: true, force: true }))
-      const file = join(dir, 'blind.sqlite')
+      const file = join(dir, 'replica.blob')
       const phone = await client()
       await phone.evaluate(() => window.peer.start())
       const owner = await phone.evaluate(() => window.peer.contact)
@@ -99,28 +105,37 @@ test('WebRTC peers with optional blind storage', { timeout: 60000 }, async (t) =
       const exit = once(child, 'exit')
       const [guest] = await once(child, 'message')
       const done = once(child, 'message')
-      async function storage(url: string) {
+      async function storage(url: string, remote: typeof ownerDevice) {
         const peer = fork(new URL('./storage-peer.ts', import.meta.url))
         t.after(() => {
           if (peer.exitCode === null) peer.kill()
         })
         const stopped = once(peer, 'exit')
-        peer.send({ file, url })
+        peer.send({ file, url, local: syncDevice, remote })
         assert.equal((await stopped)[0], 0)
       }
       child.send({ direct: direct.url, store: upload.url, owner })
-      const write = Promise.all([storage(upload.url), done])
-      await phone.evaluate(({ url, guest }) => window.peer.sync(url, true, guest), { url: direct.url, guest })
+      const write = Promise.all([storage(upload.url, guestDevice), done])
+      await phone.evaluate(({ url, guest, remote }) => window.peer.sync(url, true, remote, guest), {
+        url: direct.url,
+        guest,
+        remote: guestDevice,
+      })
       await phone.evaluate(() => window.peer.close())
       const [, [{ id }]] = await write
       assert.equal((await exit)[0], 0)
       assert.equal((await phone.evaluate(() => window.peer.status())).score, 0)
       const bytes = await readFile(file)
+      assert.deepEqual(await readdir(dir), ['replica.blob'])
+      assert.equal((await stat(file)).mode & 0o777, 0o600)
       for (const text of [title, 'Confidential note 921', id]) assert.equal(bytes.includes(text), false)
       const download = await room()
       await Promise.all([
-        storage(download.url),
-        phone.evaluate((url) => window.peer.sync(url, true), download.url),
+        storage(download.url, ownerDevice),
+        phone.evaluate(({ url, remote }) => window.peer.sync(url, true, remote), {
+          url: download.url,
+          remote: syncDevice,
+        }),
       ])
       assert.deepEqual(await phone.evaluate(() => window.peer.status()), {
         score: 0.5,
