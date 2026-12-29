@@ -399,26 +399,16 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
     await resize(1180, 820)
   }
   assert.deepEqual(errors, [])
-  const agent = await browser.newPage({ permissions: ['clipboard-write', 'clipboard-read'] })
+  // The static preview has no signaling relay. Never offer a prompt with a missing code.
+  const agent = await browser.newPage()
   agent.setDefaultTimeout(4500)
   await agent.goto(url)
+  await agent.context().setOffline(true)
   await agent.getByRole('button', { name: 'Start fresh' }).click()
-  const prompt = await agent.getByLabel('Setup prompt').inputValue()
-  assert.match(prompt, /create the approved goals for me/)
-  assert.match(prompt, /paired with edit permission/)
-  assert.match(
-    prompt,
-    /habit create-goal --title "Morning walk" --repeat weekly --target 3 --key morning-walk/,
-  )
-  assert.match(prompt, /Never ask me to share codes or secrets/)
-  await agent.getByRole('button', { name: 'Copy setup prompt' }).click()
-  await agent.getByText('Prompt copied').waitFor()
-  assert.equal(await agent.evaluate(() => navigator.clipboard.readText()), prompt)
-  await agent.getByRole('button', { name: 'Continue to Habit' }).click()
+  await agent.getByRole('button', { name: 'Get pairing code' }).waitFor()
+  assert.equal(await agent.getByLabel('Setup prompt').count(), 0)
+  await agent.getByRole('button', { name: 'Skip and set up manually' }).click()
   await agent.getByRole('navigation').waitFor()
-  await agent.reload()
-  await agent.getByRole('navigation').waitFor()
-  assert.equal(await agent.locator('.goal-tip').count(), 0)
 })
 
 test('home screen setup is optional, uses each browser prompt once and hides in standalone mode', async (t) => {

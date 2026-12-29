@@ -1,3 +1,4 @@
+import { AgentPanel } from './AgentPanel'
 import { HomeScreen } from './HomeScreen'
 import { createSignal, Show } from 'solid-js'
 import { SyncActions, SyncActivity, type SyncController } from './Settings'
@@ -8,9 +9,6 @@ const benefits = [
   ['calendar', 'Know what’s due', 'Tasks show what’s due today or this week. Check them off as you go.'],
   ['progress', 'See your progress', 'Follow your check-ins over time, even offline.'],
 ]
-const prompt =
-  'Create my first Habit goals for me. Ask about my routine, suggest up to three daily or weekly check-in goals, and wait for my approval. If I give you access to a Habit CLI paired with edit permission, create the approved goals for me. For example, run habit create-goal --title "Morning walk" --repeat weekly --target 3 --key morning-walk. Use a unique key per goal and reuse it on retries. Help me sync and verify the goals in Habit. Without access, guide me through private pairing with --access edit or manual setup. Never ask me to share codes or secrets.'
-
 export function Introduction(props: {
   sync: SyncController
   finish: (hint: boolean) => Promise<void>
@@ -18,14 +16,9 @@ export function Introduction(props: {
 }) {
   const sync = props.sync
   const [step, setStep] = createSignal<'welcome' | 'agent' | 'pair'>('welcome')
-  const [feedback, setFeedback] = createSignal('')
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(prompt)
-      setFeedback('Prompt copied')
-    } catch {
-      setFeedback('Select the prompt above and copy it manually.')
-    }
+  function startFresh() {
+    setStep('agent')
+    sync.agent.start()
   }
   function pair() {
     setStep('pair')
@@ -59,22 +52,7 @@ export function Introduction(props: {
             ))}
           </Show>
           <Show when={step() === 'agent'}>
-            <p>
-              Paste this prompt into an agent you trust. It can suggest goals and create the ones you approve
-              using a paired Habit CLI.
-            </p>
-            <textarea
-              aria-label="Setup prompt"
-              readonly
-              rows={5}
-              value={prompt}
-              onFocus={(e) => e.currentTarget.select()}
-            />
-            <p class="sub">
-              No agent is connected. Only the prompt is copied. To allow goal creation, continue to Habit and
-              pair the CLI in Settings. Edit access also allows reading your history and editing entries.
-            </p>
-            <p role="status">{feedback()}</p>
+            <AgentPanel sync={sync} setup />
           </Show>
           <Show when={step() === 'pair'}>
             <SyncActivity sync={sync} separateActions />
@@ -86,7 +64,7 @@ export function Introduction(props: {
       </div>
       <div class="intro-actions">
         <div class="intro-choices" hidden={step() !== 'welcome'}>
-          <button class="primary" onClick={() => setStep('agent')}>
+          <button class="primary" onClick={startFresh}>
             Start fresh
           </button>
           <button class="link" onClick={pair}>
@@ -95,15 +73,41 @@ export function Introduction(props: {
           <HomeScreen />
         </div>
         <Show when={step() === 'agent'}>
-          <button class="primary" onClick={() => void copy()}>
-            Copy setup prompt
-          </button>
-          <button class="link" onClick={() => void props.finish(!feedback())}>
-            {feedback() ? 'Continue to Habit' : 'Skip and set up manually'}
-          </button>
-          <button class="link" onClick={() => setStep('welcome')}>
-            Back
-          </button>
+          <Show
+            when={sync.agent.phase() === 'active' || sync.localCount() > 0}
+            fallback={
+              <>
+                <button
+                  class="link"
+                  onClick={() => {
+                    sync.agent.stop()
+                    void props.finish(true)
+                  }}
+                >
+                  Skip and set up manually
+                </button>
+                <button
+                  class="link"
+                  onClick={() => {
+                    sync.agent.stop()
+                    setStep('welcome')
+                  }}
+                >
+                  Back
+                </button>
+              </>
+            }
+          >
+            <button
+              class="primary"
+              onClick={() => {
+                if (sync.agent.phase() !== 'active') sync.agent.stop()
+                void props.finish(false)
+              }}
+            >
+              Continue to Habit
+            </button>
+          </Show>
         </Show>
         <Show when={step() === 'pair'}>
           <Show when={!sync.busy()} fallback={<SyncActions sync={sync} />}>

@@ -1,3 +1,4 @@
+import { AgentPanel } from './AgentPanel'
 import { createSignal, For, Show } from 'solid-js'
 import type { Member } from '@habit/client'
 import type { SyncController } from './sync'
@@ -169,6 +170,8 @@ export function Settings(props: { sync: SyncController }) {
         </div>
         <div>
           <Show when={owner()}>
+            <h2 class="section">Agent access</h2>
+            <AgentPanel sync={sync} />
             <h2 class="section">Pair a device</h2>
             <form
               class="block box"
