@@ -167,6 +167,14 @@ export function Settings(props: { snapshot: Snapshot; sync: SyncController }) {
         <div class="split">
           <div>
             <strong>{m.label}</strong>
+            <Show when={canRead && sync.current()?.automatic}>
+              <Show
+                when={sync.connected().includes(m.device.deviceId)}
+                fallback={<small>Not connected</small>}
+              >
+                <small class="live-device">Connected</small>
+              </Show>
+            </Show>
             <small>
               {canRead
                 ? m.device.capabilities.includes('goals')
@@ -226,7 +234,10 @@ export function Settings(props: { snapshot: Snapshot; sync: SyncController }) {
                 onChange={(e) => void sync.automatic(e.currentTarget.checked)}
               />
             </label>
-            <small>Check sync-only devices after edits and when reopening Habit.</small>
+            <small>
+              Keep Habit open on both devices for live updates. Offline edits sync when you reconnect. Storage
+              devices are checked after edits and on return.
+            </small>
           </Show>
         </div>
         <Show when={sync.busy()}>
@@ -348,9 +359,17 @@ export function Settings(props: { snapshot: Snapshot; sync: SyncController }) {
                 <small>
                   {owner() ? 'Owner' : 'Can edit goals and entries'} · {p().deviceId}
                 </small>
-                <button class="link" disabled={!!sync.busy()} onClick={() => void sync.listen()}>
-                  Listen for a connection
-                </button>
+                <Show
+                  when={
+                    group(true).some((m) => !sync.connected().includes(m.device.deviceId)) ||
+                    group(false).length
+                  }
+                >
+                  <small>For manual sync, listen here and tap Sync now on the other device.</small>
+                  <button class="link" disabled={!!sync.busy()} onClick={() => void sync.listen()}>
+                    Listen for a connection
+                  </button>
+                </Show>
                 <For each={group(true)}>{row}</For>
               </div>
               <Show when={group(false).length}>

@@ -19,6 +19,7 @@ import {
   type ReviewItem,
 } from '@habit/client'
 import type { openPreview } from './storage'
+import { livePeers } from './live'
 
 export async function createController(store: Awaited<ReturnType<typeof openPreview>>) {
   const [current, setCurrent] = createSignal(store.state)
@@ -33,7 +34,26 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   let state = store.state
   let snapshot = store.initial
   let callback: ((next: Snapshot) => void) | undefined
-  let writing = false
+  const [connected, setConnected] = createSignal<string[]>([])
+  const live = livePeers({
+    state: () => state!,
+    writer,
+    changed(id, online) {
+      setConnected((ids) =>
+        online ? (ids.includes(id) ? ids : [...ids, id]) : ids.filter((key) => key !== id),
+      )
+    },
+  })
+  // Serialize durable commits only. No network operation can block a local edit.
+  let writes = Promise.resolve()
+  function enqueue<T>(task: () => Promise<T>) {
+    const result = writes.then(task)
+    writes = result.then(
+      () => {},
+      () => {},
+    )
+    return result
+  }
   const [localCount, setLocalCount] = createSignal(snapshot.pendingCount)
   let timer: number | undefined
   async function show(next: Installation) {
@@ -45,16 +65,19 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     callback?.(snapshot)
   }
   if (state) await show(state)
-  async function persist(next: Installation, base: Installation | undefined) {
-    if (writing || state !== base) throw new Error('Data changed while syncing. Please retry.')
-    writing = true
-    try {
-      await store.write(undefined, next)
-      state = next
+  async function commit(next: Installation, base: Installation | undefined, source?: string) {
+    if (state !== base) throw new Error('Data changed while syncing. Please retry.')
+    await store.write(undefined, next)
+    state = next
+    const membership = next.profile.directory !== base?.profile.directory
+    if (membership || next.peer.update !== base?.peer.update) {
       await show(next)
-    } finally {
-      writing = false
-    }
+      if (membership && !controller) live.update(next)
+      live.notify(source)
+    } else setCurrent(next)
+  }
+  function persist(next: Installation, base: Installation | undefined, source?: string) {
+    return enqueue(() => commit(next, base, source))
   }
   function status() {
     const active = current()
@@ -73,32 +96,28 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
       })
     )
   }
-  async function save(next: Snapshot) {
-    if (next === snapshot) return snapshot
-    if (
-      writing ||
-      next.accountId !== snapshot.accountId ||
-      !next.lastOperation ||
-      next.pendingCount !== snapshot.pendingCount + 1
-    )
-      throw new Error('Data changed. Reopen this item and try again.')
-    const original = state
-    const op = next.lastOperation
-    if (!original) {
-      writing = true
-      try {
+  function save(next: Snapshot) {
+    return enqueue(async () => {
+      if (next === snapshot) return snapshot
+      if (
+        next.accountId !== snapshot.accountId ||
+        !next.lastOperation ||
+        next.pendingCount !== snapshot.pendingCount + 1
+      )
+        throw new Error('Data changed. Reopen this item and try again.')
+      const original = state
+      const op = next.lastOperation
+      if (!original) {
         await store.write(op)
         snapshot = next
         setLocalCount(next.pendingCount)
-      } finally {
-        writing = false
+      } else {
+        const peer = await addLocal(original.peer, original.profile, op)
+        await commit({ ...original, peer, pending: [...original.pending, op.id] }, original)
+        schedule()
       }
-    } else {
-      const peer = await addLocal(original.peer, original.profile, op)
-      await persist({ ...original, peer, pending: [...original.pending, op.id] }, original)
-      schedule()
-    }
-    return snapshot
+      return snapshot
+    })
   }
   const confirm: Review = (details) =>
     new Promise((resolve) => {
@@ -125,6 +144,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
       setCode('')
       setBusy('')
       controller = undefined
+      live.update(state)
     }
   }
   const server = location.origin
@@ -142,10 +162,32 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
       link.close()
     }
   }
-  function writer() {
+  function writer(source?: string) {
     let base = state
     return async (next: Installation) => {
-      await persist(next, base)
+      await enqueue(async () => {
+        // An acknowledgement can arrive after another local edit. Only
+        // clear the operations included in the acknowledged exchange.
+        if (
+          state &&
+          base &&
+          state !== base &&
+          next.lastSync &&
+          !next.pending.length &&
+          base.profile === next.profile &&
+          base.peer.update === next.peer.update &&
+          state.profile === base.profile
+        ) {
+          const delivered = new Set(base.pending)
+          next = {
+            ...state,
+            pending: state.pending.filter((id) => !delivered.has(id)),
+            lastSync: next.lastSync,
+          }
+          base = state
+        }
+        await commit(next, base, source)
+      })
       base = next
     }
   }
@@ -204,13 +246,30 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   }
   function sync(id: string, automatic = false) {
     return run('Syncing', async (signal) => {
-      await withChannel(
-        id,
-        true,
-        signal,
-        (link) => synchronize(state!, link, writer(), id),
-        automatic ? 7000 : 18000,
-      )
+      const peer = state!.profile.members.find((m) => m.device.deviceId === id)
+      if (!peer || peer.device.revokedAt) throw new Error('Device is no longer paired.')
+      if (connected().includes(id)) {
+        await live.request(id, signal)
+      } else {
+        const attempt = new AbortController()
+        const abort = AbortSignal.any([signal, attempt.signal])
+        try {
+          // Also support one-shot listeners, including the CLI. A pending
+          // browser connection can become ready while we wait for one.
+          const direct = withChannel(
+            id,
+            true,
+            abort,
+            (link) => synchronize(state!, link, writer(id), id),
+            automatic ? 7000 : 18000,
+          )
+          if (peer.device.capabilities.includes('decrypt'))
+            await Promise.race([live.request(id, abort), direct])
+          else await direct
+        } finally {
+          attempt.abort()
+        }
+      }
       return 'Synced with device'
     })
   }
@@ -228,14 +287,22 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
       }
     }, 750)
   }
-  window.addEventListener('online', schedule)
-  document.addEventListener('visibilitychange', schedule)
-  schedule()
+  function resume() {
+    live.update(state)
+    schedule()
+  }
+  window.addEventListener('online', resume)
+  window.addEventListener('offline', () => live.update(undefined))
+  window.addEventListener('pagehide', () => live.update(undefined))
+  window.addEventListener('pageshow', resume)
+  document.addEventListener('visibilitychange', resume)
+  resume()
   return {
     initial: snapshot,
     save,
     status,
     current,
+    connected,
     busy,
     message,
     approval,

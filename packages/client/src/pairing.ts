@@ -339,7 +339,7 @@ export async function join(
   return profile
 }
 
-export async function authenticate(link: Channel, profile: Profile, target?: string) {
+export async function authenticate(link: Channel, profile: Profile, target?: string, expectedPeer?: string) {
   const self = active(profile, profile.deviceId)
   const proof = await sign(profile.signing, 'habit-channel-v1', {
     binding: link.binding,
@@ -354,7 +354,7 @@ export async function authenticate(link: Channel, profile: Profile, target?: str
     sendText(link, profile.directory!)
   }
   const next = await refresh(profile, await receiveText(link))
-  const sender = await verifyProof(next, target, link, remoteProof)
+  const sender = await verifyProof(next, target ?? expectedPeer, link, remoteProof)
   if (!target) sendText(link, next.directory!)
   if (sender.device.deviceId === self.device.deviceId) throw new Error('Cannot sync with yourself')
   return { profile: next, remote: sender.device }

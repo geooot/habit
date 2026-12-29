@@ -250,6 +250,14 @@ test(
     await Promise.all(pages.map((p) => click(p, 'Match and approve')))
     await a.getByText('Device paired and synced').waitFor()
     await b.getByText('Joined and synced').waitFor()
+    // Disconnect deliberately so both browsers can edit the same original.
+    await Promise.all(pages.map((p) => p.getByText('Connected', { exact: true }).waitFor()))
+    await Promise.all(
+      pages.map(async (p) => {
+        await p.getByRole('switch').click()
+        await p.locator('input[role=switch]:not(:checked):enabled').waitFor()
+      }),
+    )
     await Promise.all(
       pages.map(async (p, i) => {
         await click(p, 'Day')
@@ -260,12 +268,15 @@ test(
         await click(p, 'Settings')
       }),
     )
-    async function exchange() {
-      await click(b, 'Listen for a connection')
-      await click(a, 'Sync now')
+    async function exchange(both = false) {
+      if (both) await Promise.all(pages.map((p) => click(p, 'Sync now')))
+      else {
+        await click(b, 'Listen for a connection')
+        await click(a, 'Sync now')
+      }
       await Promise.all(pages.map((p) => p.getByText('Synced with device').waitFor()))
     }
-    await exchange()
+    await exchange(true)
     await a.getByText('Needs review').waitFor()
     await a.locator('summary').click()
     const proposed = (await a.locator('pre').last().textContent())!.includes('Park') ? 'Park' : 'Beach'
@@ -281,5 +292,75 @@ test(
         await p.getByText(proposed, { exact: true }).waitFor()
       }),
     )
+  },
+)
+
+test(
+  'desktop edits and undo reach a phone live, including after going offline',
+  { timeout: 55000 },
+  async (t) => {
+    const server = await listen({ port: 0 })
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
+      channel: process.env.CHROME ? undefined : 'chrome',
+    })
+    t.after(async () => {
+      await browser.close()
+      await server.close()
+    })
+    const pages = await Promise.all(
+      [server.url, server.url.replace('127.0.0.1', 'localhost')].map(async (address) => {
+        const p = await browser.newPage({
+          viewport: { width: 390, height: 844 },
+          hasTouch: true,
+          isMobile: true,
+        })
+        p.setDefaultTimeout(9500)
+        await p.goto(address)
+        return p
+      }),
+    )
+    const [phone, desktop] = pages
+    const click = (p: Page, name: string) => p.getByRole('button', { name, exact: true }).click()
+    const both = (text: string) => Promise.all(pages.map((p) => p.getByText(text, { exact: true }).waitFor()))
+    const tabs = (name: string) => Promise.all(pages.map((p) => click(p, name)))
+    await click(phone, 'Create goal')
+    await phone.getByLabel('Goal name').fill('Brush teeth')
+    await phone.getByLabel('Target').fill('2')
+    await click(phone, 'Create goal')
+    await phone.getByText('0 of 2', { exact: true }).waitFor()
+    await tabs('Settings')
+    await click(desktop, 'Join an existing account')
+    await phone.getByLabel('Device code').fill((await desktop.locator('code').textContent())!)
+    await click(phone, 'Review device')
+    const checks = await Promise.all(
+      pages.map((p) => p.locator('code[aria-label="Verification"]').textContent()),
+    )
+    assert.equal(checks[0], checks[1])
+    await tabs('Match and approve')
+    await both('Connected')
+    await tabs('Sync now')
+    await both('Synced with device')
+    await tabs('Day')
+    await click(desktop, 'Add one to Brush teeth')
+    await both('1 of 2')
+    await click(desktop, 'Add one to Brush teeth')
+    await both('2 of 2 · Done')
+    await click(desktop, 'Undo')
+    await both('1 of 2')
+    await click(phone, 'Add one to Brush teeth')
+    await both('2 of 2 · Done')
+    await click(phone, 'Undo')
+    await both('1 of 2')
+    await phone.context().setOffline(true)
+    await click(desktop, 'Add one to Brush teeth')
+    await desktop.getByText('2 of 2 · Done').waitFor()
+    await phone.getByText('1 of 2', { exact: true }).waitFor()
+    await phone.context().setOffline(false)
+    await both('2 of 2 · Done')
+    await phone.reload()
+    await both('2 of 2 · Done')
+    await tabs('Settings')
+    await both('Connected')
   },
 )

@@ -116,3 +116,16 @@
   margin: 14px auto 6px;
   max-width: 32ch;
 }
+.settings-main .box .live-device {
+  color: var(--green);
+  font-weight: 600;
+}
+.live-device::before {
+  content: '';
+  display: inline-block;
+  background: currentColor;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+}

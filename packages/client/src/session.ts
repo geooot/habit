@@ -33,14 +33,20 @@ export async function removeDevice(state: Installation, id: string) {
   return { ...state, profile, peer: await upgradePeer(state.peer, profile) }
 }
 
-export async function synchronize(state: Installation, link: Channel, persist: Persist, target?: string) {
-  const { profile, remote } = await authenticate(link, state.profile, target)
+export async function synchronize(
+  state: Installation,
+  link: Channel,
+  persist: Persist,
+  target?: string,
+  expectedPeer?: string,
+) {
+  const { profile, remote } = await authenticate(link, state.profile, target, expectedPeer)
   if (profile !== state.profile) {
     state = { ...state, profile, peer: await upgradePeer(state.peer, profile) }
     await persist(state)
   }
   const peer = await exchange(state.peer, profile, remote, link, async (next) => {
-    await persist({ ...state, peer: next })
+    if (next.update !== state.peer.update) await persist({ ...state, peer: next })
   })
   const synced = { ...state, profile, peer, pending: [], lastSync: new Date().toISOString() }
   await persist(synced)

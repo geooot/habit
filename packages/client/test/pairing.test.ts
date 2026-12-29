@@ -175,3 +175,11 @@ test('device proofs are bound to the live connection and intended destination', 
   )
   await assert.rejects(approve(other, reader, ok, save))
 })
+
+test('a live listener only accepts the paired device expected in its room', async () => {
+  const { phone, reader } = await paired()
+  const [a, b] = channels()
+  const listener = authenticate(a, phone, undefined, crypto.randomUUID()).finally(a.close)
+  const caller = authenticate(b, reader, phone.deviceId).finally(b.close)
+  await Promise.all([assert.rejects(listener, /Unexpected device/), assert.rejects(caller, /Closed/)])
+})

@@ -107,6 +107,9 @@ export async function connect(
     }
   }
   pc.ondatachannel = (e) => attach(e.channel)
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') stop()
+  }
   socket.onerror = () => stop(new Error('Could not reach signaling server.'))
   async function publish() {
     if (pc.iceGatheringState !== 'complete')
@@ -120,6 +123,9 @@ export async function connect(
   }
   let ready = false,
     negotiated = false
+  socket.onclose = () => {
+    if (!negotiated) stop(new Error('Signaling connection closed. Try again.'))
+  }
   async function signalMessage(data: string) {
     if (data === 'ready' && !ready) {
       ready = true
