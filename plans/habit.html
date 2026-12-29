@@ -607,10 +607,20 @@
     #habit .mast .head h2 {
       font-size: 23px;
     }
-    #habit .grip {
-      width: 100%;
-      min-height: 32px;
+    #habit .calendar-tools {
+      display: grid;
+      grid-template-columns: 72px 1fr 72px;
       border-bottom: 1px solid var(--line);
+    }
+    #habit .calendar-tools .link {
+      grid-column: 3;
+    }
+    #habit .grip {
+      grid-column: 2;
+    }
+    #habit .grip:only-child {
+      grid-column: 1 / -1;
+      min-height: 32px;
     }
     #habit .grip svg {
       transform: scaleY(calc(1 - 2 * var(--progress)));
@@ -1156,8 +1166,13 @@
         return `<div class="track" data-index="${selectedRow}" style="--travel:${travel}px">
           <div class="snap"></div><div class="snap week-stop"></div>
           <div class="sheet">
-          <div id="swipe">${heading}<div class="calendar">${cal}${button('toggle', 'Show month', icon('down', 18), 'grip')}</div></div>
-          <div class="pad">${day !== today ? `<div class="split"><b>${fmt(day, { weekday: 'short', month: 'short', day: 'numeric' })}</b>${button('today', 'Go to today', 'Today', 'link')}</div>` : ''}
+          <div id="swipe">${heading}<div class="calendar">${cal}
+            <div class="calendar-tools">
+              ${button('toggle', 'Show month', icon('down', 18), 'grip')}
+              ${day !== today || monthStart(month) !== monthStart(today) ? button('today', 'Go to today', 'Today', 'link') : ''}
+            </div>
+          </div></div>
+          <div class="pad">
  ${showWeek ? group(`<div class="box"> <div class="split"><h2>Week ${week(day)}</h2>${button('collapse', 'Close week', icon('x', 18))}</div>${ws.map((t) => `<p class="split">${esc(t.name)}<b>${pct(state(t, day).score)}</b></p>`).join('')}</div>`) : ''}
  ${title(day > today ? 'Scheduled' : day < today ? 'Unfinished' : 'Remaining', `<small>${ds.filter((t) => !open(t)).length} of ${ds.length} done</small>`)}
  ${group(ds.filter(open).map(row).join('') || '<p class="message">All done for the day</p>')}

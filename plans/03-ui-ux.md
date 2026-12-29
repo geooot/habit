@@ -22,7 +22,8 @@ Keep the selected date visible above the tasks. A small landscape marks the top 
 | Week number | Show each weekly goal and its progress. The outer and inner arcs summarize two goals. For more, show one average and list the breakdown on tap. |
 | Date or calendar handle | Scroll to the week or month snap point. Both views share one continuous vertical scroll area with the task list. |
 | Horizontal swipe across the strip | Move one week, keeping the weekday. Month arrows provide a tap alternative for reaching other dates. |
-| Month date | Collapse to that date. Today returns to the current day. Keep the same Monday-first layout, with the week number at the left. |
+| Month date | Collapse to that date. Keep the same Monday-first layout, with the week number at the left. |
+| Today | Show at the calendar’s lower right when another day is selected or another month is visible. Return to the current day in week view. |
 
 Day opens at the week snap point. Pull down at the top of the list to reveal the month. The sheet stays sticky while earlier and later weeks appear around the selected week. Each additional row takes 48 px of travel. Swipe up to collapse the month, then continue through the tasks in the same motion. Use proximity snapping so the task list can stop freely. Keep clipped dates out of keyboard navigation and switch directly between views with reduced motion enabled.
 
