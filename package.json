@@ -1,0 +1,27 @@
+{
+  "name": "habit",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --filter @habit/web dev",
+    "preview": "pnpm build && pnpm --filter @habit/web preview",
+    "test:offline": "pnpm build && pnpm --filter @habit/web test:offline",
+    "build": "pnpm -r run build",
+    "typecheck": "pnpm -r run typecheck",
+    "lint": "oxlint packages apps",
+    "format": "oxfmt --write packages apps package.json tsconfig.base.json pnpm-workspace.yaml",
+    "format:check": "oxfmt --check packages apps package.json tsconfig.base.json pnpm-workspace.yaml",
+    "test": "pnpm -r run test",
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "oxfmt": "0.85.0",
+    "oxlint": "1.100.0",
+    "typescript": "7.1.2"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@12.9.0"
+}

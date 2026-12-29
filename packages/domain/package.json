@@ -1,0 +1,21 @@
+{
+  "name": "@habit/domain",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
+    "test": "node --conditions=development --test test/*.test.ts"
+  },
+  "dependencies": {
+    "decimal.js": "^10.6.0",
+    "dequal": "2.0.3",
+    "zod": "4.6.7"
+  }
+}

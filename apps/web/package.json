@@ -1,0 +1,23 @@
+{
+  "name": "@habit/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "test:offline": "node --test test/offline.ts",
+    "build": "vite build && node cache.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@habit/client": "workspace:*",
+    "@solidjs/web": "2.0.6",
+    "idb": "^8.0.4",
+    "solid-js": "2.0.6"
+  },
+  "devDependencies": {
+    "@solidjs/vite-plugin": "3.0.1",
+    "playwright-core": "1.66.1",
+    "vite": "8.4.6"
+  }
+}

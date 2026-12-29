@@ -11,7 +11,7 @@
 - [05 · PowerSync findings](05-sync-prototype.md) documents the [isolated sync prototype](../prototypes/sync/), completed local trials and remaining checks.
 - [06 · Implementation milestones](06-milestones.md) defines the build order, dependencies and acceptance criteria.
 
-Start with M0 and M1 for the workspace and shared domain. The local PowerSync trials inform M2. Keep the production backend decision open until the [remaining checks](05-sync-prototype.md#remaining-gates), including an installed iPhone test, are complete.
+The [workspace and shared domain](../README.md) implement M0 and the local M1 rules. The web app exercises the first count-goal flow using a local preview journal. The separate PowerSync trials inform M2. Keep the production backend decision open until the [remaining checks](05-sync-prototype.md#remaining-gates), including an installed iPhone test, are complete.
 
 ## Package boundaries
 

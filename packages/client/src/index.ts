@@ -1,0 +1,97 @@
+import {
+  applyChange,
+  createSnapshot as empty,
+  type Change,
+  type Snapshot as Data,
+  type Task,
+} from '@habit/domain'
+
+export { addDays, dayView, goalProgress, isoWeek, localDate, metricHistory } from '@habit/domain'
+export type { Change, DayView, Entry, GoalRevision, Item, Metric, Task } from '@habit/domain'
+
+export type Operation = { id: string; change: Change }
+export type Snapshot = Data & { pendingCount: number; lastOperation?: Operation }
+
+export function createSnapshot(accountId: string, timeZone: string): Snapshot {
+  return { ...empty(accountId, timeZone), pendingCount: 0 }
+}
+
+export function applyOperation(snapshot: Snapshot, operation: Operation): Snapshot {
+  const next = applyChange(snapshot, operation.change)
+  if (next === snapshot) return snapshot
+  return { ...next, pendingCount: snapshot.pendingCount + 1, lastOperation: operation }
+}
+
+export function saveChange(snapshot: Snapshot, change: Change) {
+  return applyOperation(snapshot, { id: crypto.randomUUID(), change })
+}
+
+export function createCountGoal(
+  snapshot: Snapshot,
+  input: { title: string; emoji: string; target: number; start: string; weekly: boolean },
+) {
+  const title = input.title.trim()
+  return saveChange(snapshot, {
+    kind: 'revision',
+    revision: {
+      title,
+      emoji: input.emoji,
+      goalId: crypto.randomUUID(),
+      revisionId: crypto.randomUUID(),
+      effectiveFrom: input.start,
+      state: 'active',
+      schedule: input.weekly ? { kind: 'week' } : { kind: 'days', weekdays: [1, 2, 3, 4, 5, 6, 7] },
+      items: [
+        {
+          itemId: crypto.randomUUID(),
+          label: title,
+          mode: 'events',
+          fields: [],
+          groups: [],
+          target: {
+            measure: { op: 'entries' },
+            test: { op: 'atLeast', value: input.target },
+            requireConfirmation: false,
+          },
+        },
+      ],
+    },
+  })
+}
+
+export function logCheck(
+  snapshot: Snapshot,
+  task: Task,
+  date: string,
+  metadata: { difficulty?: number; note?: string } = {},
+) {
+  const { goalId, revisionId, itemId, windowStart } = task
+  return saveChange(snapshot, {
+    kind: 'log',
+    entry: {
+      accountId: snapshot.accountId,
+      goalId,
+      revisionId,
+      itemId,
+      windowStart,
+      activityDate: date,
+      recordedAt: new Date().toISOString(),
+      entryId: crypto.randomUUID(),
+      confirmed: false,
+      values: {
+        ...(metadata.difficulty !== undefined ? { difficulty: metadata.difficulty } : {}),
+        ...(metadata.note ? { note: metadata.note } : {}),
+      },
+      rows: {},
+    },
+  })
+}
+
+export function undoEntry(snapshot: Snapshot, entryId: string) {
+  const previous = snapshot.entries.find((e) => e.entryId === entryId)
+  if (!previous) {
+    if (snapshot.retractedIds.includes(entryId)) return snapshot
+    throw new Error('Unknown entry')
+  }
+  return saveChange(snapshot, { kind: 'retract', previous })
+}
