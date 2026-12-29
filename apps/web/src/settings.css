@@ -1,0 +1,82 @@
+.settings-main .box {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.settings-main .box p,
+.settings-main h2 {
+  margin: 0;
+}
+.settings-main .sync-status {
+  background: linear-gradient(145deg, var(--tint), var(--surface));
+}
+.settings-main .box small {
+  display: block;
+  color: var(--sub);
+  font-size: 13px;
+}
+.settings-main .box .link {
+  min-height: 42px;
+  justify-content: center;
+}
+.settings-main .sync-message {
+  padding: 12px 4px;
+  color: var(--purple);
+  font-weight: 600;
+}
+.settings-main .sync-action {
+  border: 1px solid var(--purple);
+  margin-top: 14px;
+}
+.settings-main code {
+  display: block;
+  user-select: all;
+  text-align: center;
+  padding: 14px 4px;
+  font:
+    600 18px ui-monospace,
+    monospace;
+  background: var(--paper);
+  border-radius: 12px;
+}
+.settings-main label.split {
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+.settings-main input[type='checkbox'] {
+  width: 24px;
+  height: 24px;
+  accent-color: var(--purple);
+}
+.settings-main .device-row {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.settings-main .remove {
+  color: light-dark(#a22a3e, #ff94a5);
+}
+.settings-main pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 250px;
+  overflow: auto;
+  font: inherit;
+  font-size: 15px;
+  margin: 5px 0 14px;
+  background: var(--paper);
+  border-radius: 12px;
+  padding: 12px;
+}
+.settings-main summary {
+  font-weight: 600;
+  cursor: pointer;
+  padding: 12px 0;
+}
+.settings-main details p {
+  font-size: 14px;
+  color: var(--sub);
+  padding-bottom: 1em;
+}
+.settings-main .device-row .link {
+  flex-shrink: 0;
+}

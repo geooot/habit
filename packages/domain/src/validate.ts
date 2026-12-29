@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import { z } from './schema.ts'
 import { assertDate, validateSchedule, windowFor } from './calendar.ts'
 import type { Entry, Field, GoalRevision, Item, Metric, Test, Values } from './types.js'
 

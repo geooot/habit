@@ -12,7 +12,14 @@
       ];
     in
     {
-      nixosModules.default = import ./nix/module.nix;
+      packages = forLinux (system: {
+        default = nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix { };
+      });
+
+      nixosModules.default = { pkgs, lib, ... }: {
+        imports = [ ./nix/module.nix ];
+        services.habit.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+      };
 
       devShells = forLinux (
         system:
@@ -45,21 +52,32 @@
                 }
               ];
             }).config.systemd.services;
-          enabled = (evaluate {
+          services = evaluate {
             enable = true;
-            package = pkgs.hello;
             port = 54321;
+            origin = "https://habit.example";
             environmentFile = "/run/secrets/habit";
-          }).habit;
+            storagePeer.enable = true;
+          };
+          enabled = services.habit;
+          peer = services.habit-peer;
         in
         {
+          package = self.packages.${system}.default;
           module =
             assert !(evaluate { } ? habit);
+            assert !(evaluate { } ? habit-peer);
             assert enabled.environment.HOST == "127.0.0.1";
             assert enabled.environment.PORT == "54321";
-            assert enabled.serviceConfig.ExecStart == "${pkgs.hello}/bin/hello";
+            assert enabled.environment.ORIGIN == "https://habit.example";
+            assert enabled.serviceConfig.ExecStart == "${self.packages.${system}.default}/bin/habit-server";
             assert enabled.serviceConfig.EnvironmentFile == "/run/secrets/habit";
             assert enabled.serviceConfig.StateDirectory == "habit";
+            assert peer.serviceConfig.User == "habit-peer";
+            assert peer.serviceConfig.StateDirectory == "habit-peer";
+            assert
+              peer.serviceConfig.ExecStart
+              == "${self.packages.${system}.default}/bin/habit --dir /var/lib/habit-peer serve";
             pkgs.runCommand "habit-module-check" { } "touch $out";
         }
       );

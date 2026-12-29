@@ -23,3 +23,37 @@ export function Icon(props: { name: keyof typeof paths; size?: number }) {
     </svg>
   )
 }
+
+export function TabArt() {
+  return (
+    <svg width="0" height="0" aria-hidden="true" style={{ position: 'absolute' }}>
+      <defs>
+        <linearGradient id="fresh" x2=".3" y2="1">
+          <stop stop-color="#9ff792" />
+          <stop offset=".55" stop-color="#32b58a" />
+          <stop offset="1" stop-color="#086365" />
+        </linearGradient>
+        <linearGradient id="water" x2=".45" y2="1">
+          <stop stop-color="#d5fdff" />
+          <stop offset=".5" stop-color="#52d5fe" />
+          <stop offset="1" stop-color="#3377e6" />
+        </linearGradient>
+        <symbol id="obj-settings" viewBox="0 0 48 48">
+          <g fill="url(#steel)">
+            <path d="M20 2h8l1 6 4 2 5-3 5 6-4 5 1 3 6 2-1 8-6 1-2 4 2 5-7 4-4-5h-7l-4 5-7-4 2-6-3-3-6-1-1-8 6-2 1-4-4-4 5-6 5 3 4-2z" />
+            <circle cx="24" cy="24" r="16" fill="url(#enamel)" />
+            <circle cx="24" cy="24" r="12" fill="#596781" />
+            <circle cx="24" cy="24" r="9" />
+            <circle cx="24" cy="24" r="6" fill="#38394d" />
+          </g>
+        </symbol>
+        <symbol id="obj-progress" viewBox="0 0 48 48">
+          <rect x="3" y="23" width="12" height="20" rx="3" fill="url(#fresh)" />
+          <rect x="18" y="13" width="12" height="30" rx="3" fill="url(#water)" />
+          <rect x="33" y="4" width="12" height="39" rx="3" fill="url(#iris)" />
+          <path d="M6 26h6M21 16h6M36 7h6" stroke="#ffffffa0" stroke-width="2" stroke-linecap="round" />
+        </symbol>
+      </defs>
+    </svg>
+  )
+}

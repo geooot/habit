@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "pnpm --filter @habit/web dev",
+    "start": "pnpm build && node apps/server/dist/main.js",
     "preview": "pnpm build && pnpm --filter @habit/web preview",
     "test:offline": "pnpm build && pnpm --filter @habit/web test:offline",
     "build": "pnpm -r run build",
@@ -13,7 +14,9 @@
     "format:check": "oxfmt --check packages apps prototypes/p2p package.json tsconfig.base.json pnpm-workspace.yaml",
     "test": "pnpm -r run test",
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build",
-    "test:peers": "pnpm --filter @habit/p2p-spike test:peers"
+    "test:peers": "pnpm --filter @habit/p2p-spike test:peers",
+    "test:delivery": "pnpm build && pnpm --filter @habit/cli test:delivery",
+    "habit": "pnpm --filter @habit/cli dev"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

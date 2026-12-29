@@ -1,3 +1,4 @@
+import { createController } from './sync'
 import { render } from '@solidjs/web'
 import { App } from './App'
 import { openPreview } from './storage'
@@ -14,11 +15,12 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 }
 
 try {
-  const { initial, save } = await openPreview(() => {
+  const store = await openPreview(() => {
     root.textContent = 'Close other Habit tabs to finish upgrading local storage.'
   })
   root.textContent = ''
-  render(() => <App initial={initial} onChange={save} />, root)
+  const sync = await createController(store)
+  render(() => <App initial={sync.initial} onChange={sync.save} sync={sync} />, root)
 } catch {
   root.role = 'alert'
   root.textContent = window.isSecureContext

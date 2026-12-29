@@ -11,7 +11,7 @@
 - [05 · PowerSync findings](05-sync-prototype.md) documents the [isolated sync prototype](../prototypes/sync/), completed local trials and remaining checks.
 - [06 · Implementation milestones](06-milestones.md) defines the build order, dependencies and acceptance criteria.
 
-The [workspace and shared domain](../README.md) implement M0 and the local M1 rules. The web app exercises the first count-goal flow using an encrypted local preview journal. The [P2P prototype](../prototypes/p2p/README.md) demonstrates direct and asynchronous delivery. Complete the [remaining checks](02-sync.md#prototype-exit-checks), including an installed iPhone trial, before production use.
+The [workspace](../README.md) now includes the offline PWA, generic goal builder and charts, client-managed pairing, encrypted WebRTC sync, conflict review, a CLI, and Nix packaging for the signaling service and an optional sync-only device. The browser delivery test covers asynchronous transfers and concurrent corrections with synthetic records. The [P2P prototype](../prototypes/p2p/README.md) remains a separate experiment. Installed iPhone and private network trials, recovery, passkeys, the full agent interface and the Lose It! connector remain open. The milestones below describe the intended scope.
 
 ## Package boundaries
 

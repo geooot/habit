@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "test:offline": "node --test test/offline.ts",
+    "test:offline": "node --test --test-concurrency=1 test/offline.ts test/metrics.ts",
     "build": "vite build && node cache.ts",
     "typecheck": "tsc -p tsconfig.json",
     "preview": "vite preview"

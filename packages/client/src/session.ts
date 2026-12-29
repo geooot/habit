@@ -1,0 +1,61 @@
+import type { Operation } from './index.ts'
+import { acceptedHistory, addLocals, emptyPeer, exchange, upgradePeer, type PeerState } from './peer.ts'
+import { approve, authenticate, createOwner, join, revoke, type Enrollment, type Review } from './pairing.ts'
+import type { Profile } from './protocol.ts'
+import type { Channel } from './transport.ts'
+
+export type Installation = {
+  profile: Profile
+  peer: PeerState
+  pending: string[]
+  automatic: boolean
+  lastSync?: string
+}
+export type Persist = (value: Installation) => Promise<void>
+
+export async function initialize(
+  accountId: string,
+  timeZone: string,
+  operations: Operation[],
+  label: string,
+): Promise<Installation> {
+  const profile = await createOwner(accountId, timeZone, label)
+  return {
+    profile,
+    peer: await addLocals(emptyPeer(), profile, operations),
+    pending: operations.map((op) => op.id),
+    automatic: true,
+  }
+}
+
+export async function removeDevice(state: Installation, id: string) {
+  const profile = await revoke(state.profile, id, await acceptedHistory(state.peer, state.profile))
+  return { ...state, profile, peer: await upgradePeer(state.peer, profile) }
+}
+
+export async function synchronize(state: Installation, link: Channel, persist: Persist, target?: string) {
+  const { profile, remote } = await authenticate(link, state.profile, target)
+  if (profile !== state.profile) {
+    state = { ...state, profile, peer: await upgradePeer(state.peer, profile) }
+    await persist(state)
+  }
+  const peer = await exchange(state.peer, profile, remote, link, async (next) => {
+    await persist({ ...state, peer: next })
+  })
+  const synced = { ...state, profile, peer, pending: [], lastSync: new Date().toISOString() }
+  await persist(synced)
+  return synced
+}
+
+export async function sponsor(state: Installation, link: Channel, review: Review, save: Persist) {
+  const profile = await approve(link, state.profile, review, (profile) => save({ ...state, profile }))
+  const remote = profile.members.at(-1)!.device
+  return synchronize({ ...state, profile }, link, save, remote.deviceId)
+}
+export async function enroll(keys: Enrollment, link: Channel, review: Review, save: Persist) {
+  const profile = await join(link, keys, review, (profile) =>
+    save({ profile, peer: emptyPeer(), pending: [], automatic: true }),
+  )
+  const state = { profile, peer: emptyPeer(), pending: [], automatic: true }
+  return synchronize(state, link, save)
+}

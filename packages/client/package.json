@@ -14,6 +14,8 @@
     "test": "node --conditions=development --test test/*.test.ts"
   },
   "dependencies": {
-    "@habit/domain": "workspace:*"
+    "@habit/domain": "workspace:*",
+    "jose": "6.3.1",
+    "yjs": "13.6.33"
   }
 }

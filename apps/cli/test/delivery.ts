@@ -1,0 +1,249 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtemp, rm, readFile, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { chromium, type Page } from 'playwright-core'
+import { listen } from '../../server/src/server.ts'
+import { openStore } from '../src/store.ts'
+
+test(
+  'offline web check-in survives a restart on the sync-only peer and reaches a separate CLI',
+  { timeout: 100000 },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'habit-delivery-'))
+    const server = await listen({ port: 0 })
+    const children = new Set<ReturnType<typeof spawn>>()
+    t.after(async () => {
+      for (const child of children) child.kill('SIGKILL')
+      await server.close()
+      await rm(dir, { recursive: true, force: true })
+    })
+    function command(name: string, ...args: string[]) {
+      const child = spawn(process.execPath, ['dist/main.js', '--dir', join(dir, name), ...args])
+      children.add(child)
+      let out = '',
+        err = ''
+      child.stdout.on('data', (chunk) => (out += chunk))
+      child.stderr.on('data', (chunk) => (err += chunk))
+      const done = once(child, 'close').then(([code]) => {
+        children.delete(child)
+        return code
+      })
+      return {
+        child,
+        done,
+        async wait(pattern: RegExp) {
+          const deadline = Date.now() + 20000
+          while (Date.now() < deadline) {
+            const found = pattern.exec(err + '\n' + out)
+            if (found) return found[1]
+            if (!children.has(child)) break
+            await delay(50)
+          }
+          throw new Error('CLI did not report ' + pattern + ' ' + err + ' ' + out)
+        },
+        async result(expected = 0) {
+          assert.equal(await done, expected, err + ' ' + out)
+          return expected ? err : out
+        },
+      }
+    }
+    const openPhone = () =>
+      chromium.launchPersistentContext(join(dir, 'phone'), {
+        executablePath: process.env.CHROME,
+        channel: process.env.CHROME ? undefined : 'chrome',
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+      })
+    const browser = await openPhone()
+    t.after(() => browser.close())
+    const page = browser.pages()[0]
+    page.setDefaultTimeout(18000)
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    await page.goto(server.url)
+    await button('Create goal').click()
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready
+    })
+    await page.getByLabel('Goal name').fill('Brush teeth')
+    await page.getByLabel('Target').fill('2')
+    await button('Create goal').click()
+    await button('Add one to Brush teeth').waitFor()
+    await button('Settings').click()
+    async function pair(name: string, access: string) {
+      const cli = command(name, 'pair', '--server', server.url, '--access', access, '--label', name)
+      const code = await cli.wait(/Device code (\S+)/)
+      await page.getByLabel('Device code').fill(code)
+      await button('Review device').click()
+      const comparison = await cli.wait(/Compare on both devices: (.+)\nMatch\? Type yes to pair/)
+      assert.equal(await page.locator('code[aria-label="Verification"]').textContent(), comparison)
+      cli.child.stdin.write('yes\n')
+      await button('Match and approve').click()
+      assert.match(await cli.result(), /Paired and synchronized/)
+      await page.getByText('Device paired and synced').waitFor()
+    }
+    try {
+      await pair('Homelab', 'sync')
+      await page.getByRole('switch').click()
+      await page.locator('input[role=switch]:not(:checked):enabled').waitFor()
+      await pair('Laptop', 'log')
+      await button('Day').click()
+      await browser.setOffline(true)
+      await button('Add one to Brush teeth').click()
+      await page.getByText('1 of 2', { exact: true }).waitFor()
+      await page.reload()
+      await page.getByText('1 of 2', { exact: true }).waitFor()
+      await browser.setOffline(false)
+      const storage = command('Homelab', 'serve')
+      const id = await storage.wait(/Listening as (\S+)/)
+      await button('Settings').click()
+      await page.locator('.device-row').filter({ hasText: 'Homelab' }).getByText('Sync now').click()
+      await page.getByText('Synced with device').waitFor()
+      await storage.wait(/Synchronized/)
+      await browser.close()
+      storage.child.kill()
+      await storage.done
+      assert.deepEqual(errors, [])
+      assert.match(await command('Homelab', 'due').result(1), /encrypted records only/)
+      const folder = join(dir, 'Homelab')
+      const store = await openStore(folder)
+      try {
+        const { profile, peer } = store.data!.state
+        assert.equal(profile.secret, undefined)
+        assert.equal(profile.receiving, undefined)
+        assert.ok(!JSON.stringify(peer).includes('Brush teeth'))
+        assert.equal((await stat(join(folder, 'profile.blob'))).mode & 0o777, 0o600)
+        assert.ok(!(await readFile(join(folder, 'profile.blob'))).includes(profile.accountId))
+      } finally {
+        store.close()
+      }
+      const due = async () => JSON.parse(await command('Laptop', 'due').result()).daily[0]
+      assert.equal((await due()).score, 0)
+      const restarted = command('Homelab', 'serve')
+      assert.equal(await restarted.wait(/Listening as (\S+)/), id)
+      await command('Laptop', 'sync', '--peer', id).result()
+      const task = await due()
+      assert.equal(task.score, 0.5)
+      const log = async () =>
+        JSON.parse(await command('Laptop', 'log', '--item', task.itemId, '--key', 'after-dinner').result())
+      assert.equal((await log()).entryId, (await log()).entryId)
+      assert.equal((await due()).score, 1)
+      await command('Laptop', 'sync', '--peer', id).result()
+      const phone = await openPhone()
+      t.after(() => phone.close())
+      const owner = phone.pages()[0]
+      owner.setDefaultTimeout(12000)
+      await owner.goto(server.url)
+      await owner.getByRole('button', { name: 'Settings' }).click()
+      await owner.getByRole('switch').click()
+      await owner.getByText('Synced with device').waitFor()
+      await owner.getByRole('button', { name: 'Day', exact: true }).click()
+      await owner.getByText('2 of 2 · Done').waitFor()
+      await owner.getByRole('button', { name: 'Settings' }).click()
+      owner.once('dialog', (dialog) => dialog.accept())
+      await owner.locator('.device-row').filter({ hasText: 'Laptop' }).getByText('Revoke').click()
+      await owner.getByText(/Device revoked here/).waitFor()
+      await owner.getByText('Synced with device').waitFor()
+      await phone.close()
+      restarted.child.kill()
+      await restarted.done
+      const revoked = await openStore(folder)
+      try {
+        const { profile } = revoked.data!.state
+        assert.equal(profile.epoch, 2)
+        assert.equal(profile.members.filter((m) => m.device.revokedAt).length, 1)
+        assert.equal(profile.secret, undefined)
+      } finally {
+        revoked.close()
+      }
+    } catch (error) {
+      if (!page.isClosed()) console.error(errors, await page.locator('body').innerText())
+      throw error
+    }
+  },
+)
+
+test(
+  'two browser profiles can join directly, resolve conflicting corrections and sync the decision',
+  { timeout: 60000 },
+  async (t) => {
+    const server = await listen({ port: 0 })
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
+      channel: process.env.CHROME ? undefined : 'chrome',
+    })
+    t.after(async () => {
+      await browser.close()
+      await server.close()
+    })
+    const pages = await Promise.all(
+      [0, 1].map(async () => {
+        const page = await browser.newPage({
+          viewport: { width: 375, height: 812 },
+          hasTouch: true,
+          isMobile: true,
+        })
+        page.setDefaultTimeout(8500)
+        await page.goto(server.url)
+        return page
+      }),
+    )
+    const [a, b] = pages
+    const click = (p: Page, name: string) => p.getByRole('button', { name, exact: true }).click()
+    await click(a, 'Create goal')
+    await a.getByLabel('Goal name').fill('Walk')
+    await click(a, 'Create goal')
+    await click(a, 'Add one to Walk')
+    await a.getByText('1 of 1 · Done').waitFor()
+    await Promise.all(pages.map((p) => click(p, 'Settings')))
+    await click(b, 'Join an existing account')
+    const code = await b.locator('code').textContent()
+    await a.getByLabel('Device code').fill(code!)
+    await click(a, 'Review device')
+    const comparisons = await Promise.all(
+      pages.map((p) => p.locator('code[aria-label="Verification"]').textContent()),
+    )
+    assert.equal(comparisons[0], comparisons[1])
+    await Promise.all(pages.map((p) => click(p, 'Match and approve')))
+    await a.getByText('Device paired and synced').waitFor()
+    await b.getByText('Joined and synced').waitFor()
+    await Promise.all(
+      pages.map(async (p, i) => {
+        await click(p, 'Day')
+        await click(p, 'Walk')
+        await click(p, 'Edit')
+        await p.getByLabel(/Notes/).fill(i ? 'Park' : 'Beach')
+        await click(p, 'Save changes')
+        await click(p, 'Settings')
+      }),
+    )
+    async function exchange() {
+      await click(b, 'Listen for a connection')
+      await click(a, 'Sync now')
+      await Promise.all(pages.map((p) => p.getByText('Synced with device').waitFor()))
+    }
+    await exchange()
+    await a.getByText('Needs review').waitFor()
+    await a.locator('summary').click()
+    const proposed = (await a.locator('pre').last().textContent())!.includes('Park') ? 'Park' : 'Beach'
+    a.once('dialog', (d) => d.accept())
+    await click(a, 'Apply proposed')
+    await a.getByText('Applied the proposed change').waitFor()
+    await exchange()
+    await Promise.all(
+      pages.map(async (p) => {
+        assert.equal(await p.getByText('Needs review').count(), 0)
+        await click(p, 'Day')
+        await click(p, 'Walk')
+        await p.getByText(proposed, { exact: true }).waitFor()
+      }),
+    )
+  },
+)

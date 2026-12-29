@@ -1,11 +1,18 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
-import { applyOperation, createSnapshot, type Operation, type Snapshot } from '@habit/client'
+import {
+  type Installation,
+  applyOperation,
+  createSnapshot,
+  type Operation,
+  type Snapshot,
+} from '@habit/client'
 import { createStorageKey, seal, unseal, type Sealed } from './local-crypto'
 
 type Profile = { accountId: string; timeZone: string }
 interface Preview extends DBSchema {
   profile: { key: string; value: Profile | Sealed }
   journal: { key: number; value: Operation | Sealed }
+  replica: { key: string; value: { generation: number; data: Sealed } }
   keys: { key: string; value: CryptoKey }
 }
 
@@ -13,7 +20,9 @@ function location(accountId: string, sequence: number) {
   return 'journal/' + accountId + '/' + sequence
 }
 
-async function readState(db: IDBPDatabase<Preview>): Promise<{ key: CryptoKey; initial: Snapshot }> {
+async function readState(
+  db: IDBPDatabase<Preview>,
+): Promise<{ key: CryptoKey; initial: Snapshot; operations: Operation[] }> {
   const tx = db.transaction(['profile', 'journal', 'keys'], 'readonly')
   const [key, home, records, sequence] = await Promise.all([
     tx.objectStore('keys').get('local'),
@@ -32,7 +41,7 @@ async function readState(db: IDBPDatabase<Preview>): Promise<{ key: CryptoKey; i
         return unseal<Operation>(key, location(profile.accountId, i + 1), record)
       }),
     )
-    return { key, initial: replay(profile, operations) }
+    return { key, initial: replay(profile, operations), operations }
   }
 
   // A missing key must never cause an encrypted store to be reinitialized.
@@ -66,7 +75,7 @@ async function readState(db: IDBPDatabase<Preview>): Promise<{ key: CryptoKey; i
     ...encrypted.map((record, i) => write.objectStore('journal').put(record, i + 1)),
     write.done,
   ])
-  return { key: local, initial }
+  return { key: local, initial, operations }
 }
 
 function replay(profile: Profile, operations: Operation[]) {
@@ -77,40 +86,44 @@ function replay(profile: Profile, operations: Operation[]) {
 
 // Each encrypted operation is both the durable edit and the pending change.
 export async function openPreview(onBlocked: () => void) {
-  const db = await openDB<Preview>('habit-local-preview', 2, {
+  const db = await openDB<Preview>('habit-local-preview', 3, {
     upgrade(database, version) {
       if (version < 1) {
         database.createObjectStore('profile')
         database.createObjectStore('journal')
       }
-      database.createObjectStore('keys')
+      if (version < 2) database.createObjectStore('keys')
+      database.createObjectStore('replica')
     },
     blocked: onBlocked,
     blocking: () => db.close(),
   })
-  const { key, initial } = await readState(db)
-  let committed = initial
-  async function save(next: Snapshot) {
-    if (next === committed) return
-    if (
-      !next.lastOperation ||
-      next.pendingCount !== committed.pendingCount + 1 ||
-      next.accountId !== committed.accountId
-    )
-      throw new Error('This view is out of date. Reload and try again.')
-    // Adding a sequence key instead of overwriting prevents a stale tab
-    // from silently discarding changes made in another window.
-    try {
-      const record = await seal(key, location(next.accountId, next.pendingCount), next.lastOperation)
-      await db.add('journal', record, next.pendingCount)
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'ConstraintError')
-        throw new Error('Habit changed in another window. Reload to catch up.')
-      throw new Error('Could not save on this device. Check available storage and try again.', {
-        cause: error,
-      })
+
+  const { key, initial, operations } = await readState(db)
+  const replica = await db.get('replica', 'active')
+  let generation = replica?.generation ?? 0
+  const state = replica ? await unseal<Installation>(key, 'replica/' + generation, replica.data) : undefined
+  const stale = () => new Error('Habit changed in another window. Reload to catch up.')
+  async function write(operation?: Operation, next?: Installation) {
+    const expected = generation
+    const record = next
+      ? await seal(key, 'replica/' + (expected + 1), next)
+      : await seal(key, location(initial.accountId, operations.length + 1), operation)
+    const tx = db.transaction(['journal', 'replica'], 'readwrite')
+    const meta = tx.objectStore('replica')
+    const journal = tx.objectStore('journal')
+    const [current, count] = await Promise.all([meta.get('active'), journal.count()])
+    if ((current?.generation ?? 0) !== expected || count !== operations.length || (!next && expected)) {
+      await tx.done
+      throw stale()
     }
-    committed = next
+    if (next) {
+      await Promise.all([meta.put({ generation: expected + 1, data: record }, 'active'), tx.done])
+      generation = expected + 1
+    } else if (operation) {
+      await Promise.all([journal.add(record, count + 1), tx.done])
+      operations.push(operation)
+    }
   }
-  return { initial, save }
+  return { initial, operations, state, write }
 }

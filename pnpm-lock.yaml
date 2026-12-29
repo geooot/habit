@@ -179,6 +179,29 @@ importers:
         specifier: 7.1.2
         version: 7.1.2
 
+  apps/cli:
+    dependencies:
+      '@habit/client':
+        specifier: workspace:*
+        version: link:../../packages/client
+      werift:
+        specifier: 0.29.4
+        version: 0.29.4
+    devDependencies:
+      playwright-core:
+        specifier: 1.66.1
+        version: 1.66.1
+
+  apps/server:
+    dependencies:
+      ws:
+        specifier: 8.23.4
+        version: 8.23.4
+    devDependencies:
+      '@types/ws':
+        specifier: 8.18.2
+        version: 8.18.2
+
   apps/web:
     dependencies:
       '@habit/client':
@@ -209,6 +232,12 @@ importers:
       '@habit/domain':
         specifier: workspace:*
         version: link:../domain
+      jose:
+        specifier: 6.3.1
+        version: 6.3.1
+      yjs:
+        specifier: 13.6.33
+        version: 13.6.33
 
   packages/domain:
     dependencies:

@@ -2,35 +2,86 @@
 
 # Habit
 
-A local-first habit tracker for daily routines and flexible weekly goals.
+A local-first habit tracker for daily routines and flexible weekly goals. The installable Solid 2 web app works offline. You can pair browsers and command-line clients over WebRTC. An optional always-on device can store encrypted changes for devices that come online at different times.
 
-[Implementation plan](plans/README.md) · [Data model](plans/01-data-model.md) · [Milestones](plans/06-milestones.md)
+[Data model](plans/01-data-model.md) · [Implementation plan](plans/README.md) · [NixOS guide](nix/README.md)
 
-## Try the local preview
+## Try it locally
 
 Use Node 24 and pnpm 12, available through `nix develop` on Linux.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm preview
+pnpm start
 ```
 
-Open the localhost URL printed by Vite. Create **Brush teeth** with a target of two per day. Tap + once, then open the task to add a second check-in with difficulty and notes. Undo one check-in and reopen the app offline. The day ring should show half progress. A weekly goal uses the separate week indicator. Pull down on the day list to expand the month.
+Open [Habit on loopback](http://127.0.0.1:8787). This serves the production PWA and signaling together. Load once online before going offline. A physical phone needs a stable HTTPS origin. See the [private Tailscale deployment guide](nix/README.md).
 
-This preview encrypts the local profile and change journal in IndexedDB. It upgrades earlier plaintext records on first open. The non-extractable key stays in the same browser profile, so code running on the app origin can use it. Keep using the same browser and origin. Clearing site data removes the records. **There is no backup, account recovery or device sync yet.** Use test data. The offline shell requires localhost or HTTPS and a successful first load of the production build. The older [design prototype](plans/habit.html) has additional simulated screens.
+**Use test data while sync is experimental.** Keep the original browser profile and origin. Losing the owner device means losing the ability to approve and revoke devices. The storage peer alone cannot recover your account. Encrypted export, recovery and passkeys are still planned.
+
+## Try a few goals
+
+| Goal | How to set it up |
+| --- | --- |
+| Brush teeth | Every day, two check-ins. Tap + once for a half ring. Open the task to add difficulty and notes. |
+| Laundry | Every few days, 14 days apart. Set the first due date under Starts on. |
+| Cardio | Every week, add a numeric Minutes metric and select Use for progress. Set the minimum to 120. Watch the week indicator. |
+| Strength | Every week, two check-ins. Under Track items independently add one exercise per line. Add Reps and Load as numeric metrics with Repeat in rows for each set. |
+| Weigh in | Specific weekdays, Wednesday. Add Weight with a unit, select Use for progress and choose Record one reading. In Progress select Readings. |
+| Calorie limit | Every day, numeric Calories, At most. Enter and confirm one total for the day. |
+
+Items in a goal have independent progress and share a target and metric definitions. Each goal supports one repeatable group. A dated edit or archive keeps earlier rules in history. Pull down on the day list to see the month. Progress lets you open and correct individual check-ins.
+
+## Pair another device
+
+Use the same origin on all clients, including the same hostname. Each profile has its own keys. Only the owner can approve new installations.
+
+1. In a fresh second browser profile, open Settings and choose **Join an existing account**. A profile with local edits cannot join another account.
+2. On the original browser, enter the device code in Settings and choose **Review device**.
+3. Check the requested access and compare the verification text on both displays. Approve on both devices only if the full text matches. The first sync starts immediately.
+4. For another direct session, choose **Listen for a connection** on one device and **Sync now** on the other. Review conflicting changes in Settings. When a proposal can safely be reapplied, the decision syncs like any other change.
+
+Automatic sync contacts paired sync-only devices on launch, foreground, reconnect and after edits. Keep the PWA open for the exchange. A last-sync time means one peer acknowledged durable storage. Other peers may still need to connect. Revocation takes effect as each device receives the new signed device list. Removing a device with read access rotates the content key. Previously downloaded copies remain readable on that device.
+
+## Pair the CLI or a storage peer
+
+Run each command from the checkout. Use separate private directories owned by your user. The CLI creates a missing directory with mode 0700. Keep the directory outside the repository.
+
+```sh
+pnpm habit --dir "$HOME/.local/share/habit-storage" pair --server http://127.0.0.1:8787 --access sync --label Homelab
+pnpm habit --dir "$HOME/.local/share/habit-storage" serve
+```
+
+Follow the same comparison and approval steps in Settings and the terminal. Leave `serve` running. In a separate terminal pair a second profile with `log` access, or use `read` for read-only access.
+
+```sh
+pnpm habit pair --server http://127.0.0.1:8787 --access log --label Laptop
+pnpm habit devices
+pnpm habit due
+```
+
+The default profile is `~/.local/share/habit`. Use the sync-only device ID from `devices` and a simple check-in item ID from `due`. A caller key identifies one check-in on this installation. Reuse it for retries and use a fresh key for each new occurrence.
+
+```sh
+pnpm habit sync --peer DEVICE_ID
+pnpm habit log --item ITEM_ID --key morning-brush-2027-01-06 --date 2027-01-06
+pnpm habit sync --peer DEVICE_ID
+```
+
+Use a scheduled date for your own goal. Logging and reading work offline. The CLI currently logs simple check-ins. Use the web app for typed entries, repeated rows and corrections. The MCP and Lose It! clients remain planned.
+
+## Storage and trust
+
+- The signaling process serves static assets and exchanges session descriptions in short-lived rooms. It sees connection metadata and network candidates. WebRTC needs a direct network path. No external STUN or TURN server is configured.
+- The shared client signs changes with device keys, encrypts them with AES-GCM and exchanges Yjs deltas over authenticated WebRTC channels. The owner signs membership and wraps content keys for each authorized reader. A peer with only the sync capability receives ciphertext and membership metadata. It cannot read goals, notes or values.
+- IndexedDB holds encrypted records and a non-extractable local key. Code served by the app origin can use that key. The CLI stores an encrypted file and a local key side by side, so protect the whole directory and host. A sync-only profile has no habit content key even with access to both files.
+- The current implementation replays the full journal. Deltas are limited to 16 MiB per exchange and the signed device list to 1 MiB. There is no automatic history compaction. This implementation has not had an independent security audit.
 
 ## Development
 
-- `pnpm dev` runs the Solid 2 app with Vite hot reload. The service worker is only registered in production builds.
-- `pnpm check` checks formatting, lint, types and unit tests, then builds the workspace. Run `pnpm format` to apply formatting.
-- `CHROME="$(command -v google-chrome)" pnpm test:offline` builds the app and runs a mobile viewport test in a temporary Chrome profile. It stops the server, restarts Chrome offline and crosses local midnight.
-- `CHROME="$(command -v google-chrome)" pnpm test:peers` runs the [isolated P2P experiment](prototypes/p2p/README.md) with two Chrome clients, a short-lived Node sender and an optional storage peer.
-- `packages/domain` validates revisions and entries, generates calendar windows and computes tasks, scores and metric histories. `packages/client` creates local operations and replays them. `apps/web` contains the mobile UI and disposable storage adapter.
-
-The builder currently exposes daily and weekly check-in counts. The shared model also supports selected weekdays, intervals, typed metrics, repeated rows and aggregate targets. The [sync design](plans/02-sync.md) uses direct WebRTC with an optional sync-only device for asynchronous delivery. It uses the same device API with `sync` and no `decrypt` capability. The homelab prototype stores the encrypted replica as a file. Tests use synthetic records. Pairing and sync are not yet connected to the web preview.
-
-## Nix
-
-Run `nix flake check` to check the NixOS module. The flake targets x86_64 and aarch64 Linux.
-
-The [homelab guide](nix/README.md) describes how to import the module. The Habit server still needs to be implemented and packaged before the service can run.
+- `pnpm dev` runs Vite with hot reload. `pnpm preview` serves the built PWA alone. Use `pnpm start` for pairing.
+- `pnpm check` checks formatting, lint, types, unit tests and builds. `pnpm format` applies formatting.
+- `CHROME="$(command -v google-chrome)" pnpm test:offline` tests mobile forms, metrics, calendar navigation, offline restarts and encrypted storage migration.
+- `CHROME="$(command -v google-chrome)" pnpm test:delivery` pairs real browser and CLI processes, restarts a sync-only peer, verifies asynchronous delivery in both directions, revokes a client and resolves a conflict between two browsers.
+- `CHROME="$(command -v google-chrome)" pnpm test:peers` runs the earlier [isolated experiment](prototypes/p2p/README.md).
+- `nix flake check` and `nix build` check the NixOS module and build the runtime package. The flake targets x86_64 and aarch64 Linux.

@@ -6,7 +6,18 @@ import {
   type Task,
 } from '@habit/domain'
 
-export { addDays, dayView, goalProgress, isoWeek, localDate, metricHistory } from '@habit/domain'
+export type * from './protocol.ts'
+export type { Field, Values, Schedule, Weekday, Group, Measure, Test, LocalDate } from '@habit/domain'
+export {
+  revisionAt,
+  windowFor,
+  addDays,
+  dayView,
+  goalProgress,
+  isoWeek,
+  localDate,
+  metricHistory,
+} from '@habit/domain'
 export { requireCapability, validateDevice } from '@habit/domain'
 export type {
   Capability,
@@ -20,7 +31,7 @@ export type {
   Task,
 } from '@habit/domain'
 
-export type Operation = { id: string; change: Change }
+export type Operation = { id: string; change: Change | { kind: 'batch'; changes: Change[] } }
 export type Snapshot = Data & { pendingCount: number; lastOperation?: Operation }
 
 export function createSnapshot(accountId: string, timeZone: string): Snapshot {
@@ -28,11 +39,18 @@ export function createSnapshot(accountId: string, timeZone: string): Snapshot {
 }
 
 export function applyOperation(snapshot: Snapshot, operation: Operation): Snapshot {
-  const next = applyChange(snapshot, operation.change)
+  const next =
+    operation.change.kind === 'batch'
+      ? operation.change.changes.reduce<Data>(applyChange, snapshot)
+      : applyChange(snapshot, operation.change)
   if (next === snapshot) return snapshot
   return { ...next, pendingCount: snapshot.pendingCount + 1, lastOperation: operation }
 }
 
+export function saveChanges(snapshot: Snapshot, changes: Change[]) {
+  if (!changes.length || changes.length > 100) throw new Error('Expected 1 to 100 changes')
+  return applyOperation(snapshot, { id: crypto.randomUUID(), change: { kind: 'batch', changes } })
+}
 export function saveChange(snapshot: Snapshot, change: Change) {
   return applyOperation(snapshot, { id: crypto.randomUUID(), change })
 }
@@ -106,3 +124,7 @@ export function undoEntry(snapshot: Snapshot, entryId: string) {
   }
   return saveChange(snapshot, { kind: 'retract', previous })
 }
+export * from './session.ts'
+export * from './pairing.ts'
+export * from './transport.ts'
+export * from './peer.ts'

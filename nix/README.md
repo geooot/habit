@@ -1,10 +1,19 @@
 # Running Habit on NixOS
 
-The flake provides a development shell and a disabled-by-default NixOS module. You can import the module now. Enabling it requires a Habit server package, which is still [planned](../plans/README.md).
+The default Linux package includes the web app, a WebRTC signaling server and the CLI. Run these from the checkout to build and try the package locally.
+
+```sh
+nix flake check
+nix build
+./result/bin/habit --help
+./result/bin/habit-server
+```
+
+Open `http://127.0.0.1:8787` on the same computer. `nix run .` also starts the server. The default listener is loopback only. For an iPhone, deploy behind a stable HTTPS origin reachable over the tailnet.
 
 ## Import on the homelab
 
-In `/etc/nixos/flake.nix`, add a local input alongside the other private flakes. The checkout must be available on the machine evaluating the configuration.
+In `/etc/nixos/flake.nix`, add a local input alongside the other private flakes. The checkout must be available to the machine evaluating the configuration.
 
 ```nix
 inputs.habit = {
@@ -13,29 +22,46 @@ inputs.habit = {
 };
 ```
 
-Add `inputs.habit.nixosModules.default` to the `nixosConfigurations.dosa` modules list. Keep the machine-specific configuration in `/etc/nixos/homelab`. The host lock file pins the app revision. After committing an update here, run `nix flake update habit` from `/etc/nixos` to pick it up.
+Add `inputs.habit.nixosModules.default` to the host's modules list. Keep host-specific configuration in `/etc/nixos/homelab`. A local Git flake includes files tracked by Git. Commit updates here, then use `nix flake update habit` from the host checkout to advance its lock file.
 
-## Enable once the server is packaged
+## Serve the PWA and signaling
 
-The planned flake package output is `packages.<system>.default`. Once it exists, a host module can use the following configuration.
+Both services are disabled by default. The following host module enables just the web app and signaling. Replace the example origin with the exact URL used in Safari, including any nonstandard port and omitting the trailing slash.
 
 ```nix
-{ inputs, pkgs, ... }:
 {
   services.habit = {
     enable = true;
-    package = inputs.habit.packages.${pkgs.stdenv.hostPlatform.system}.default;
+    origin = "https://habit.example";
     port = 8787;
-    # Optional. Provision the file separately from the Nix store.
-    # environmentFile = "/run/secrets/habit";
   };
 }
 ```
 
-The package must set `meta.mainProgram` and run the HTTP server in the foreground. Serve the built PWA and API on `HOST=127.0.0.1` and `PORT` from systemd. Use the private working directory `/var/lib/habit` for persistent local state. Reserve `HOST` and `PORT` for the module when creating the environment file.
+Keep the TLS certificate, Tailscale access rules and Caddy configuration on the host. Reverse proxy the entire HTTPS origin to `127.0.0.1:8787`, including WebSocket upgrades on `/signal/`. The module opens no firewall ports. Check that the PWA, service worker and WSS connection work over the tailnet and that other networks cannot reach the origin. Do not log room paths, headers or message bodies at the proxy.
 
-Keep Caddy, Tailscale access rules and certificates in the host configuration. Route a stable, tailnet-only HTTPS origin to `127.0.0.1:8787`. The module opens no firewall ports and configures no public virtual hosts. Verify tailnet access and denial from outside it before enrolling a passkey.
+The web process runs as a dynamic user. Its environment uses `HOST`, `PORT` and an optional `ORIGIN`. An optional `services.habit.environmentFile` can supply runtime settings outside the Nix store. Avoid overriding the module's variables there. With no origin configured, browsers must match the local HTTP origin. Native clients may omit the Origin header. Keep access private because this server has no account login. Treat updates to the web app as sensitive since it supplies code to trusted clients.
 
-The planned signaling service only forwards WebRTC session descriptions and ICE candidates. Provide WSS on the private origin. Run the optional storage peer as a regular device granted only `sync`. Give its process a transport identity and a private directory for opaque replica files. Use one writer per blob. No database service is required. Test WebRTC connectivity and TURN fallback separately from the HTTPS proxy. Protect replica files and backups separately. Keep group secrets, device private keys and recovery material on trusted clients, outside the server and Nix store. A storage peer backup alone cannot restore readable history. Treat PWA deployment access as sensitive because the host supplies client code.
+Signaling pairs exactly two sockets and forwards one offer and one answer, including ICE candidates in the session descriptions. It retains no journal or messages on disk. Rooms expire after two minutes waiting or two minutes from matching. At most 64 rooms, 240 WebSocket attempts per minute across the instance and 64 KiB per message are allowed. The peers still need a direct network path for WebRTC. HTTPS connectivity alone does not guarantee this. Test the actual devices and networks before relying on sync.
 
-The module covers the Habit process. The [P2P test harness](../prototypes/p2p/README.md) is for local use only. No production storage or signaling service is packaged yet. Keep the optional Lose It! client independently deployable.
+## Optional always-on storage peer
+
+Add `services.habit.storagePeer.enable = true;` to the host module to create the separate `habit-peer` account, private directory and systemd unit. It can run independently of the web server. The unit waits for an enrolled profile. After applying the host configuration, pair it interactively with a trusted device.
+
+```sh
+sudo -u habit-peer /run/current-system/sw/bin/habit --dir /var/lib/habit-peer \
+  pair --server https://habit.example --access sync --label Homelab
+```
+
+Enter the device code on the trusted device. Compare the displayed verification values on both devices and confirm only if they match. Verify the grant is sync-only. Then start the service.
+
+```sh
+sudo systemctl start habit-peer.service
+systemctl status habit-peer.service
+```
+
+The unit runs `habit --dir /var/lib/habit-peer serve` and starts on subsequent boots while `profile.blob` exists. Stop the unit before opening that same profile interactively or restoring a backup. Protect the entire directory, including `local.key`, and keep it outside the Nix store. Never give the storage peer a decrypting profile. Keep at least one trusted decrypting device or a separate recovery backup. The storage peer alone cannot restore readable history.
+
+## Updating dependencies
+
+The package uses the workspace lockfile and the Nixpkgs pnpm fetcher. When updating dependencies, set `pnpmDeps.hash` in `nix/package.nix` to an empty string, build once and copy the reported hash into the expression. Run `nix flake check` again. This builds the runtime package, checks the NixOS options and exercises the server and installed assets.

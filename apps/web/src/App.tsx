@@ -1,23 +1,32 @@
 import {
-  createCountGoal,
+  saveChange,
+  saveChanges,
+  type Entry,
+  type GoalRevision,
   dayView,
   logCheck,
   localDate,
-  undoEntry,
   isoWeek,
   type Snapshot,
   type Task,
 } from '@habit/client'
 import { createSignal, createMemo, For, Show, onSettled } from 'solid-js'
 import { Calendar } from './Calendar'
-import { EntryForm, GoalForm, type Metadata } from './Forms'
-import { Icon } from './Icon'
+import { EntryForm } from './EntryForm'
+import { GoalForm } from './GoalForm'
+import { Goals } from './Goals'
+import { Progress } from './Progress'
+import { Settings, type SyncController } from './Settings'
+import { itemFor, latestGoals, taskLabel, totalLabel } from './goals'
+import { Icon, TabArt } from './Icon'
 
-type Notice = { message: string; entryId?: string }
-type Tab = 'Day' | 'Goals'
+type Notice = { message: string; entry?: Entry }
+const tabs = ['Day', 'Goals', 'Progress', 'Settings'] as const
+type Tab = (typeof tabs)[number]
 
 function TaskList(props: {
   tasks: Task[]
+  snapshot: Snapshot
   busy: boolean
   preview: boolean
   open: (task: Task) => void
@@ -26,54 +35,66 @@ function TaskList(props: {
   return (
     <div class="block">
       <For each={props.tasks}>
-        {(task) => (
-          <div class={['row', { settled: task.settled }]}>
-            <button
-              class="body"
-              disabled={props.busy}
-              onClick={() => props.open(task)}
-              aria-label={task.title}
-            >
-              <span class="symbol" aria-hidden="true">
-                {task.emoji}
-              </span>
-              <span class="copy">
-                {task.title}
-                <small>
-                  {task.actual ?? 0} of {task.target}
-                  {task.settled ? ' · Done' : ''}
-                </small>
-              </span>
-            </button>
-            <Show
-              when={!task.settled && !props.preview}
-              fallback={
-                <span class="action static" aria-hidden="true">
-                  {task.settled ? (
-                    <span class="circle done">
-                      <Icon name="tick" size={18} />
-                    </span>
-                  ) : (
-                    <Icon name="next" size={18} />
-                  )}
-                </span>
-              }
-            >
+        {(task) => {
+          const needsForm = () => {
+            const item = itemFor(props.snapshot, task)
+            return (
+              item.fields.some((field) => field.required) ||
+              item.groups.length > 0 ||
+              item.mode === 'onePerWindow'
+            )
+          }
+          return (
+            <div class={['row', { settled: task.settled }]}>
               <button
-                class="action"
-                aria-label={'Add one to ' + task.title}
+                class="body"
                 disabled={props.busy}
-                onClick={() => props.log(task)}
+                onClick={() => props.open(task)}
+                aria-label={taskLabel(task)}
               >
-                <span class={['circle', { empty: task.target === 1 }]}>
-                  <Show when={task.target !== 1}>
-                    <Icon name="plus" size={18} />
-                  </Show>
+                <span class="symbol" aria-hidden="true">
+                  {task.emoji}
+                </span>
+                <span class="copy">
+                  {taskLabel(task)}
+                  <small>
+                    {totalLabel(props.snapshot, task)}
+                    {task.settled ? (task.score === 1 ? ' · Done' : ' · Over') : ''}
+                  </small>
                 </span>
               </button>
-            </Show>
-          </div>
-        )}
+              <Show
+                when={!task.settled && !props.preview}
+                fallback={
+                  <span class="action static" aria-hidden="true">
+                    {task.settled ? (
+                      <span class={['circle', task.score === 1 ? 'done' : 'over']}>
+                        <Icon name={task.score === 1 ? 'tick' : 'close'} size={18} />
+                      </span>
+                    ) : (
+                      <Icon name="next" size={18} />
+                    )}
+                  </span>
+                }
+              >
+                <button
+                  class="action"
+                  aria-label={(needsForm() ? 'Log ' : 'Add one to ') + taskLabel(task)}
+                  disabled={props.busy}
+                  onClick={() => (needsForm() ? props.open(task) : props.log(task))}
+                >
+                  <Show when={!needsForm()} fallback={<Icon name="next" size={18} />}>
+                    <span class={['circle', { empty: task.target === 1 }]}>
+                      <Show when={task.target !== 1}>
+                        <Icon name="plus" size={18} />
+                      </Show>
+                    </span>
+                  </Show>
+                </button>
+              </Show>
+            </div>
+          )
+        }}
       </For>
     </div>
   )
@@ -98,15 +119,22 @@ function fitViewport() {
   }
 }
 
-export function App(props: { initial: Snapshot; onChange: (next: Snapshot) => Promise<void> }) {
+export function App(props: {
+  initial: Snapshot
+  sync: SyncController
+  onChange: (next: Snapshot) => Promise<Snapshot>
+}) {
   const [snapshot, setSnapshot] = createSignal(props.initial)
-  const now = () => localDate(new Date().toISOString(), props.initial.timeZone)
-  const initialDate = now()
+  const now = (zone: string) => localDate(new Date().toISOString(), zone)
+  const initialDate = now(props.initial.timeZone)
   const [today, setToday] = createSignal(initialDate)
   const [day, setDay] = createSignal(initialDate)
   const [tab, setTab] = createSignal<Tab>('Day')
   const [building, setBuilding] = createSignal(false)
-  const [detail, setDetail] = createSignal<Task>()
+  const [editing, setEditing] = createSignal<GoalRevision>()
+  // Keep the original form schema and values mounted across incoming sync operations.
+  const [draft, setDraft] = createSignal<Snapshot>()
+  const [detail, setDetail] = createSignal<{ task: Task; date: string; previous?: Entry }>()
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal('')
   const [notice, setNotice] = createSignal<Notice>()
@@ -115,32 +143,36 @@ export function App(props: { initial: Snapshot; onChange: (next: Snapshot) => Pr
   const focused = () => !!detail() || building()
   const preview = () => day() > today()
   const view = createMemo(() => dayView(snapshot(), day()))
-  const goals = createMemo(() => dayView(snapshot(), today()))
+  const goals = createMemo(() => latestGoals(snapshot()))
   const remaining = createMemo(() => view().daily.filter((task) => !task.settled))
   const weekly = createMemo(() => view().weekly.filter((task) => !task.settled))
   const done = createMemo(() => [...view().daily, ...view().weekly].filter((task) => task.settled))
-  const empty = () => !goals().daily.length && !goals().weekly.length
-  const status = () => {
-    const count = snapshot().pendingCount
-    return `This device only · ${count} local ${count === 1 ? 'change' : 'changes'}`
-  }
+  const empty = () => !goals().length
+  const status = () => props.sync.status()
 
-  function refreshDate() {
-    const date = now()
+  function refreshDate(zone = snapshot().timeZone) {
+    const date = now(zone)
     if (date === today()) return
     if (!focused() && day() === today()) setDay(date)
     setToday(date)
   }
+  onSettled(() =>
+    props.sync.subscribe((next) => {
+      setSnapshot(next)
+      refreshDate(next.timeZone)
+    }),
+  )
   onSettled(fitViewport)
   onSettled(() => {
-    const interval = window.setInterval(refreshDate, 15000)
-    document.addEventListener('visibilitychange', refreshDate)
-    window.addEventListener('pageshow', refreshDate)
+    const check = () => refreshDate()
+    const interval = window.setInterval(check, 15000)
+    document.addEventListener('visibilitychange', check)
+    window.addEventListener('pageshow', check)
     return () => {
       clearInterval(interval)
       clearTimeout(timer)
-      document.removeEventListener('visibilitychange', refreshDate)
-      window.removeEventListener('pageshow', refreshDate)
+      document.removeEventListener('visibilitychange', check)
+      window.removeEventListener('pageshow', check)
     }
   })
 
@@ -148,8 +180,11 @@ export function App(props: { initial: Snapshot; onChange: (next: Snapshot) => Pr
     setError('')
     setDetail(undefined)
     setBuilding(false)
+    setEditing(undefined)
+    setDraft(undefined)
   }
   function build() {
+    setDraft(snapshot())
     setError('')
     setNotice(undefined)
     setBuilding(true)
@@ -160,16 +195,21 @@ export function App(props: { initial: Snapshot; onChange: (next: Snapshot) => Pr
     setBusy(true)
     setError('')
     try {
+      if (draft() && draft()!.accountId !== snapshot().accountId)
+        throw new Error('The active account changed. Reopen this form to continue.')
+      const revision = editing()
+      if (revision && !goals().some((goal) => goal.revisionId === revision.revisionId))
+        throw new Error('This goal changed on another device. Reopen it to see the latest version.')
       const next = change()
-      await props.onChange(next)
-      setSnapshot(next)
+      const committed = await props.onChange(next)
+      setSnapshot(committed)
       back()
       if (created) {
         setTab('Day')
         setDay(today())
       }
       const op = next.lastOperation?.change
-      setNotice({ message, entryId: op?.kind === 'log' ? op.entry.entryId : undefined })
+      setNotice({ message, entry: op?.kind === 'log' ? op.entry : undefined })
       clearTimeout(timer)
       timer = window.setTimeout(() => setNotice(undefined), 6000)
     } catch (cause) {
@@ -179,18 +219,34 @@ export function App(props: { initial: Snapshot; onChange: (next: Snapshot) => Pr
       setBusy(false)
     }
   }
-  function log(task: Task, metadata?: Metadata) {
-    if (!preview()) void save(() => logCheck(snapshot(), task, day(), metadata), task.title + ' logged')
+  function log(task: Task) {
+    if (!preview()) void save(() => logCheck(snapshot(), task, day()), task.title + ' logged')
   }
-  function undo(id: string) {
-    void save(() => undoEntry(snapshot(), id), 'Check-in undone')
+  function undo(previous: Entry) {
+    void save(() => saveChange(snapshot(), { kind: 'retract', previous }), 'Check-in undone')
   }
   function open(task: Task) {
+    setDraft(snapshot())
     setError('')
     setNotice(undefined)
-    setDetail(task)
+    setDetail({ task, date: day() })
+  }
+  function correct(entry: Entry) {
+    const view = dayView(snapshot(), entry.activityDate)
+    const task = [...view.daily, ...view.weekly].find(
+      (t) => t.itemId === entry.itemId && t.goalId === entry.goalId,
+    )
+    if (task) {
+      setDraft(snapshot())
+      setNotice(undefined)
+      setError('')
+      setDetail({ task, date: entry.activityDate, previous: entry })
+    }
   }
   const listProps = {
+    get snapshot() {
+      return snapshot()
+    },
     open,
     log,
     get busy() {
@@ -215,49 +271,26 @@ export function App(props: { initial: Snapshot; onChange: (next: Snapshot) => Pr
         <Show
           when={tab() === 'Day'}
           fallback={
-            <main>
-              <div class="head">
-                <h1>Goals</h1>
-                <Show when={!empty()}>
-                  <button class="link" onClick={build}>
-                    <Icon name="plus" size={18} />
-                    Create goal
-                  </button>
-                </Show>
-              </div>
-              <div class="pad">
-                <For each={['daily', 'weekly'] as const}>
-                  {(period) => (
-                    <Show when={goals()[period].length}>
-                      <h2 class="section">{period === 'daily' ? 'Every day' : 'Every week'}</h2>
-                      <div class="block">
-                        <For each={goals()[period]}>
-                          {(task) => (
-                            <div class="row">
-                              <span class="symbol">{task.emoji}</span>
-                              <span class="copy">
-                                {task.title}
-                                <small>
-                                  {task.target} {task.target === 1 ? 'check-in' : 'check-ins'} per{' '}
-                                  {period === 'daily' ? 'day' : 'week'}
-                                </small>
-                              </span>
-                            </div>
-                          )}
-                        </For>
-                      </div>
-                    </Show>
-                  )}
-                </For>
-                <Show when={empty()}>
-                  <p class="message">No goals yet</p>
-                  <button class="primary wide" onClick={build}>
-                    Create goal
-                  </button>
-                </Show>
-                <p class="status">{status()}</p>
-              </div>
-            </main>
+            <>
+              <Show when={tab() === 'Goals'}>
+                <Goals
+                  goals={goals()}
+                  today={today()}
+                  newGoal={build}
+                  edit={(goal) => {
+                    setEditing(goal)
+                    build()
+                  }}
+                  status={status()}
+                />
+              </Show>
+              <Show when={tab() === 'Progress'}>
+                <Progress snapshot={snapshot()} today={today()} edit={correct} />
+              </Show>
+              <Show when={tab() === 'Settings'}>
+                <Settings snapshot={snapshot()} sync={props.sync} />
+              </Show>
+            </>
           }
         >
           <Calendar day={day()} today={today()} snapshot={snapshot()} select={setDay}>
@@ -311,8 +344,9 @@ export function App(props: { initial: Snapshot; onChange: (next: Snapshot) => Pr
             <p class="status">{status()}</p>
           </Calendar>
         </Show>
-        <nav aria-label="Main" style={{ '--tab': tab() === 'Day' ? '0%' : '100%' }}>
-          {(['Day', 'Goals'] as const).map((name) => (
+        <TabArt />
+        <nav aria-label="Main" style={{ '--tab': tabs.indexOf(tab()) * 100 + '%' }}>
+          {tabs.map((name) => (
             <button
               aria-current={tab() === name ? 'page' : undefined}
               disabled={busy()}
@@ -323,7 +357,7 @@ export function App(props: { initial: Snapshot; onChange: (next: Snapshot) => Pr
               }}
             >
               <svg aria-hidden="true" viewBox="0 0 48 48" width="27" height="27">
-                <use href={name === 'Day' ? '#obj-calendar' : '#obj-goals'} />
+                <use href={name === 'Day' ? '#obj-calendar' : '#obj-' + name.toLowerCase()} />
               </svg>
               {name}
             </button>
@@ -339,9 +373,9 @@ export function App(props: { initial: Snapshot; onChange: (next: Snapshot) => Pr
           {(notification) => (
             <div class="notice split" role="status">
               <span>{notification().message}</span>
-              <Show when={notification().entryId}>
-                {(id) => (
-                  <button disabled={busy()} onClick={() => undo(id())}>
+              <Show when={notification().entry}>
+                {(entry) => (
+                  <button disabled={busy()} onClick={() => undo(entry())}>
                     Undo
                   </button>
                 )}
@@ -355,18 +389,34 @@ export function App(props: { initial: Snapshot; onChange: (next: Snapshot) => Pr
           {...formProps}
           date={today()}
           backLabel={tab()}
-          save={(input) => void save(() => createCountGoal(snapshot(), input), 'Goal created', true)}
+          previous={editing()}
+          snapshot={draft()!}
+          save={(changes, archive) =>
+            void save(
+              () => saveChanges(snapshot(), changes),
+              archive ? 'Archive scheduled' : editing() ? 'Changes scheduled' : 'Goal created',
+              !editing(),
+            )
+          }
         />
       </Show>
       <Show when={detail()}>
         {(task) => (
           <EntryForm
             {...formProps}
-            date={day()}
-            task={task()}
-            preview={preview()}
+            date={task().date}
+            task={task().task}
+            previous={task().previous}
+            snapshot={draft()!}
+            backLabel={tab()}
+            preview={task().date > today()}
             undo={undo}
-            save={(metadata) => log(task(), metadata)}
+            save={(change) =>
+              void save(
+                () => saveChange(snapshot(), change),
+                change.kind === 'correct' ? 'Check-in updated' : taskLabel(task().task) + ' logged',
+              )
+            }
           />
         )}
       </Show>

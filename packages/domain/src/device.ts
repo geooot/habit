@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import { z } from './schema.ts'
 
 // Account membership is separate from the encrypted habit snapshot. A peer
 // needs to authorize replication before it has access to any habit content.

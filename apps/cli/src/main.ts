@@ -1,0 +1,195 @@
+#!/usr/bin/env node
+import { parseArgs } from 'node:util'
+import { join } from 'node:path'
+import { homedir } from 'node:os'
+import { createInterface } from 'node:readline/promises'
+import { setTimeout as delay } from 'node:timers/promises'
+import { installPolyfill } from 'werift/polyfill/dom'
+import {
+  addLocal,
+  connect,
+  dayView,
+  enroll,
+  enrollment,
+  localDate,
+  logCheck,
+  member,
+  pairingCode,
+  pairingRoom,
+  projectPeer,
+  synchronize,
+  type Access,
+  type Installation,
+} from '@habit/client'
+import { openStore } from './store.ts'
+
+const help = `habit [--dir DIRECTORY] COMMAND
+  pair --server https://habit.example --access sync|read|log --label NAME
+  devices                         List paired device IDs and capabilities
+  serve                           Listen for authenticated peer connections
+  sync --peer ID                  Connect to one listening device
+  due [--date YYYY-MM-DD]         Read local progress as JSON
+  log --item ID --key ID [--date YYYY-MM-DD]   Log a simple check offline`
+async function main() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      dir: { type: 'string' },
+      server: { type: 'string' },
+      access: { type: 'string' },
+      label: { type: 'string' },
+      peer: { type: 'string' },
+      date: { type: 'string' },
+      key: { type: 'string' },
+      item: { type: 'string' },
+      help: { type: 'boolean' },
+    },
+  })
+  const [command] = positionals
+  if (values.help || !command) {
+    console.log(help)
+    return
+  }
+  const store = await openStore(values.dir ?? join(homedir(), '.local', 'share', 'habit'))
+  const uninstall = installPolyfill({
+    mediaRegister: [],
+    peerConnectionConfig: {
+      iceServers: [],
+      iceUseDefaultStunServer: false,
+      iceAdditionalHostAddresses: ['127.0.0.1'],
+    },
+  })
+  const stop = new AbortController()
+  process.once('SIGINT', () => stop.abort())
+  process.once('SIGTERM', () => stop.abort())
+  try {
+    const server = store.data?.server ?? values.server
+    if (!server) throw new Error('Pair first using --server and --access.')
+    let state = store.data?.state
+    async function persist(next: Installation) {
+      await store.save({ server: server!, state: next })
+      state = next
+    }
+    if (command === 'pair') {
+      if (state) throw new Error('Already paired. Use another profile directory to keep this one.')
+      const access = values.access ?? 'read'
+      if (!['sync', 'read', 'log'].includes(access)) throw new Error('Choose sync, read or log access.')
+      const keys = await enrollment(values.label ?? 'Habit CLI', access as Access)
+      const code = pairingCode()
+      const linkPromise = connect(server, await pairingRoom(code), false, stop.signal, 120000)
+      console.error('Device code ' + code)
+      const link = await linkPromise
+      try {
+        await enroll(
+          keys,
+          link,
+          async (details) => {
+            console.error('Compare on both devices: ' + details.comparison)
+            const prompt = createInterface({ input: process.stdin, output: process.stderr })
+            try {
+              return (
+                (
+                  await prompt.question('Match? Type yes to pair: ', {
+                    signal: AbortSignal.any([stop.signal, AbortSignal.timeout(105000)]),
+                  })
+                ).trim() === 'yes'
+              )
+            } finally {
+              prompt.close()
+            }
+          },
+          persist,
+        )
+        console.log('Paired and synchronized')
+      } finally {
+        link.close()
+      }
+      return
+    }
+    if (!state) throw new Error('No paired profile.')
+    if (command === 'devices') {
+      console.log(JSON.stringify(state.profile.members.map((m) => ({ ...m.device, label: m.label }))))
+      return
+    }
+    if (command === 'serve' || command === 'sync') {
+      const target = command === 'sync' ? values.peer : undefined
+      if (command === 'sync' && !target) throw new Error('Specify --peer with a device ID.')
+      if (target) member(state.profile, target)
+      if (!target) console.error('Listening as ' + state.profile.deviceId)
+      do {
+        try {
+          const link = await connect(
+            server,
+            target ?? state!.profile.deviceId,
+            !!target,
+            stop.signal,
+            target ? 15000 : 60000,
+          )
+          try {
+            await synchronize(state!, link, persist, target)
+            console.log('Synchronized')
+          } finally {
+            link.close()
+          }
+        } catch (error) {
+          if (stop.signal.aborted) break
+          if (target) throw error
+          console.error('Waiting for a peer. Retrying.')
+          await delay(1000)
+        }
+      } while (!target && !stop.signal.aborted)
+      return
+    }
+    if (!state.profile.secret) throw new Error('This device can sync encrypted records only.')
+    const projection = await projectPeer(state.peer, state.profile)
+    const { snapshot } = projection
+    const date = values.date ?? localDate(new Date().toISOString(), snapshot.timeZone)
+    const view = dayView(snapshot, date)
+    if (command === 'due') {
+      console.log(
+        JSON.stringify({
+          date,
+          ...view,
+          pending: state.pending.length,
+          lastSync: state.lastSync,
+          review: projection.review,
+          unreadable: projection.unreadable,
+        }),
+      )
+      return
+    }
+    if (command === 'log') {
+      if (!values.item || !values.key) throw new Error('Supply both --key and --item.')
+      const id = state.profile.deviceId + '/' + values.key
+      const existing = projection.operations.find((o) => o.id === id)
+      if (existing) {
+        if (
+          existing.change.kind !== 'log' ||
+          existing.change.entry.itemId !== values.item ||
+          (values.date && existing.change.entry.activityDate !== date)
+        )
+          throw new Error('Key already used with different input.')
+        console.log(
+          JSON.stringify({ id, entryId: existing.change.entry.entryId, pending: state.pending.includes(id) }),
+        )
+        return
+      }
+      const task = [...view.daily, ...view.weekly].find((task) => task.itemId === values.item)
+      if (!task) throw new Error('Unknown or unscheduled item.')
+      const next = logCheck(snapshot, task, date)
+      const operation = { ...next.lastOperation!, id }
+      const peer = await addLocal(state.peer, state.profile, operation)
+      await persist({ ...state, peer, pending: [...state.pending, id] })
+      console.log(JSON.stringify({ id, entryId: next.entries.at(-1)!.entryId, pending: true }))
+      return
+    }
+    throw new Error(help)
+  } finally {
+    uninstall()
+    store.close()
+  }
+}
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : 'Habit failed')
+  process.exitCode = 1
+})
