@@ -118,7 +118,7 @@ The same list, enrollment and revocation endpoints cover every device. Require `
 
 The local client commits the operation and pending status together. Peers exchange state vectors, missing updates and acknowledgements over an ordered reliable data channel. Each encrypted envelope binds its author, account, version, membership epoch, causal context, operation ID and complete transaction. Keep all domain identifiers inside encryption. No HTTP write endpoint or server counter is required.
 
-A receipt says what a specific peer received or durably stored. A trusted client independently validates each complete transaction after decryption. Apply the whole transaction or preserve it for review. The spike exchanges one change per operation. Multi-change transactions, durable client acknowledgements and bounded snapshot transfer still need testing.
+A receipt says what a specific peer received or durably stored. A trusted client independently validates each complete transaction after decryption. Apply the whole transaction or exclude it from the projection. The spike exchanges one change per operation. Multi-change transactions, durable client acknowledgements and bounded snapshot transfer still need testing.
 
 ### Client transaction examples
 
@@ -176,15 +176,13 @@ Another brush uses a new operation, entry and version. Undo just the first with 
 | `entry.put` | Full entry, including ordered rows. Correct by keeping the entry ID and supplying the prior version. Check the governing revision, active date, task key, required values, types, units, bounds and row IDs. |
 | `entry.retract` | Entry ID and live prior version. Retain a versioned tombstone. Require `entries`. A stale put cannot bring it back. |
 
-Validate against account-owned state including earlier changes in the transaction. Reject foreign references like missing ones. Never execute submitted SQL. Enforce a unique live `(accountId,goalId,windowStart,itemId)` for one-per-window tasks. Distinct events accumulate. Only one-per-window entries can be confirmed. A changed measurement must arrive unconfirmed, then a separate version-checked action may confirm it. Preserve original source identity on manual edits and mark the entry manually touched for import review. Keep notes and repeated rows in the same version as the entry.
+Validate against account-owned state including earlier changes in the transaction. Reject foreign references like missing ones. Never execute submitted SQL. Enforce a unique live `(accountId,goalId,windowStart,itemId)` for one-per-window tasks. Distinct events accumulate. Only one-per-window entries can be confirmed. A changed measurement must arrive unconfirmed, then a separate version-checked action may confirm it. Preserve original source identity on manual edits and protect manually edited entries from importer overwrites. Keep notes and repeated rows in the same version as the entry.
 
 ### Receipts and conflicts
 
-Deduplicate across every delivery path by account and operation ID. Preserve exact protected bytes across retries. A changed payload under the same ID is a review error. If the previous delivery outcome is unknown, exchange missing state and reconcile before attempting to reissue the intent for a new epoch. Keep the semantic identity stable across a verified rewrap.
+Deduplicate across every delivery path by account and operation ID. Preserve exact protected bytes across retries. Quarantine different payloads under the same ID. If the previous delivery outcome is unknown, exchange missing state and reconcile before attempting to reissue the intent for a new epoch. Keep the semantic identity stable across a verified rewrap.
 
-Compute the same dependency order and deterministic tie-break on every client regardless of arrival order. Preserve the first valid result and keep competing changes as local proposals. Every trusted client derives the same rejection and proposal identifier from the originating operation. For example, a stale correction yields `version_conflict` locally. Other local results include `window_occupied`, `revision_changed`, `origin_exists` and `manual_change`. There are no plaintext conflict routes.
-
-Save the proposal, dependent edits and checkpoint atomically. Continue with unrelated work. An owner can dismiss a proposal or submit a replacement with a fresh operation ID, `resolves` reference and expected current version, all encrypted. Check capabilities again during replay. Preserve the original activity date on reassignment. Never count a rejected proposal.
+Apply the [automatic conflict rules](02-sync.md#conflict-rules) on every trusted client. Sign the edit timestamp inside the protected transaction. Use authenticated author and owner identities for ties. Preserve the encrypted history and checkpoint atomically. Validate permissions and record versions during replay. Superseded operations do not affect progress or require a user decision.
 
 ### Error handling
 
@@ -201,7 +199,7 @@ Use separate paired installations and persistent stores by default. Run `habit p
 | `habit due --date 2027-01-04 --json` | `habit_due` | Project local tasks with goal, revision, item, window, progress and field schema. Include freshness. |
 | `habit log --goal g1 --revision r1 --item i1 --date 2027-01-04 --key brush-am --json` | `habit_log` | Validate a new entry locally and save it with its queued operation. |
 | `habit undo --entry e1 --version ev1 --key undo-am --json` | `habit_retract` | Retract only the named entry at the supplied version. |
-| `habit sync --json` | `habit_sync` | Attempt a bounded flush and refresh. Return pending count, last successful sync, conflicts and authorization state. |
+| `habit sync --json` | `habit_sync` | Attempt a bounded flush and refresh. Return pending count, last successful sync, verification failures and authorization state. |
 
 For a weekly workout, `habit_log` takes the following arguments and returns the structured result below while offline.
 
@@ -251,9 +249,9 @@ Only an importer can attach a new origin. A correction must keep the same source
 
 1. Retry lost delivery with the exact operation. On a later scan, skip an unchanged normalized observation. A competing create for the same key produces a local `origin_exists` result with the existing ID and version. Refresh and compare before deciding whether to correct. Never count the duplicate.
 2. For a corrected 1,910 kcal total, resend the full entry with `values:{"kcal":1910}`, same origin and entry ID, `expectedVersion:"fv1"`, new version `fv2`, new operation `op11` and `confirmed:false`. Replace the snapshot. Never add the two totals.
-3. Check for intervening manual edits, confirmation or retraction during client replay even if the connector has already refreshed. Raise `manual_change` for owner review. A different manual entry occupying the task yields `window_occupied`. Never auto-resurrect a deletion or infer deletion from a missing provider page.
-4. Advance the local provider cursor only after every observation through it is durably queued, known unchanged or durably held for review. Keep operation links until acceptance or resolution. A crash before cursor persistence can replay the page safely. No write-back to the provider.
+3. Check for intervening manual edits, confirmation or retraction during client replay even if the connector has already refreshed. Skip an ineligible overwrite with `manual_change`. A different manual entry occupying the task yields `window_occupied`. Never auto-resurrect a deletion or infer deletion from a missing provider page.
+4. Advance the local provider cursor only after every observation through it is durably queued, known unchanged or durably recorded as skipped. Keep operation links until acceptance or resolution. A crash before cursor persistence can replay the page safely. No write-back to the provider.
 
 ## Contract tests before release
 
-Run the [P2P exit checks](02-sync.md#prototype-exit-checks) on browser and Node with two unrelated accounts. Drop signaling after connection setup. Repeat with storage disabled and with storage restarted. Inject failures at every durable boundary. Exercise grant changes, wrong identities, duplicate and stale edits, missing history, revoked members, connector replay and signed conflict resolution. Verify no plaintext or content keys enter signaling, storage, logs or backups.
+Run the [P2P exit checks](02-sync.md#prototype-exit-checks) on browser and Node with two unrelated accounts. Drop signaling after connection setup. Repeat with storage disabled and with storage restarted. Inject failures at every durable boundary. Exercise grant changes, wrong identities, duplicate and stale edits, missing history, revoked members, connector replay and automatic conflict resolution. Verify no plaintext or content keys enter signaling, storage, logs or backups.

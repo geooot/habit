@@ -156,7 +156,6 @@ async function main() {
           ...view,
           pending: state.pending.length,
           lastSync: state.lastSync,
-          review: projection.review,
           unreadable: projection.unreadable,
         }),
       )

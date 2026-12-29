@@ -39,7 +39,9 @@ Connect both clients to the same signaling server. A desktop can use localhost w
 1. In a fresh second browser profile, open Settings and choose **Join an existing account**. A profile with local edits cannot join another account.
 2. On the owner device, open **Settings → Scan QR code** and point the camera at the joining device. Camera images stay local. You can also type the device code and choose **Review device**.
 3. Check the requested access and compare the verification text on both displays. Approve on both devices only if the full text matches. The first sync starts immediately.
-4. Leave **Automatic sync** on in both browsers. When Settings shows **Connected**, edits and undo sync immediately over the open WebRTC channel. You can return to Day on both devices. Review conflicting changes in Settings.
+4. Leave **Automatic sync** on in both browsers. When Settings shows **Connected**, edits and undo sync immediately over the open WebRTC channel. You can return to Day on both devices.
+
+When two devices edit the same record offline, Habit keeps the latest edit automatically. It compares the devices’ edit times in milliseconds. An exact tie goes to the account owner, then the lowest device ID in alphabetical order. Keep device clocks accurate. Separate check-ins still count independently, and a task that allows only one reading per window keeps one value.
 
 If automatic sync is off, tap **Sync now** on both browsers, or choose **Listen for a connection** on one and **Sync now** on the other. The listen option also accepts a one-time connection from the CLI. When both browsers are connected, tapping **Sync now** on either device requests another exchange.
 
@@ -88,6 +90,6 @@ Use a scheduled date for your own goal. Logging and reading work offline. The CL
 - `pnpm dev` runs Vite with hot reload. `pnpm preview` serves the built PWA alone. Use `pnpm start` for pairing.
 - `pnpm check` checks formatting, lint, types, unit tests and builds. `pnpm format` applies formatting.
 - `CHROME="$(command -v google-chrome)" pnpm test:offline` tests mobile forms, metrics, calendar navigation, offline restarts and encrypted storage migration.
-- `CHROME="$(command -v google-chrome)" pnpm test:delivery` pairs real browser and CLI processes, restarts a sync-only peer, verifies asynchronous delivery in both directions, revokes a client and resolves a conflict between two browsers.
+- `CHROME="$(command -v google-chrome)" pnpm test:delivery` pairs real browser and CLI processes, restarts a sync-only peer, verifies asynchronous delivery in both directions, revokes a client and checks that conflicting offline edits converge automatically in two browsers.
 - `CHROME="$(command -v google-chrome)" pnpm test:peers` runs the earlier [isolated experiment](prototypes/p2p/README.md).
 - `nix flake check` and `nix build` check the NixOS module and build the runtime package. The flake targets x86_64 and aarch64 Linux.

@@ -3,14 +3,6 @@ import { applyOperation, type Operation, type Snapshot } from './index.ts'
 import { authorize, changes, type Resolution } from './journal.ts'
 import type { Member } from './protocol.ts'
 
-export type ReviewItem = {
-  id: string
-  operation: Operation
-  version: string
-  canDismiss: boolean
-  canRetry: boolean
-}
-
 export function canonical(value: unknown): string {
   return JSON.stringify(value, (_, v) =>
     v && typeof v === 'object' && !Array.isArray(v)
@@ -86,47 +78,30 @@ function versionOf(snapshot: Snapshot, versions: Map<string, string>, candidates
   return JSON.stringify([candidates.length, ...[...keys].sort().map((k) => [k, versions.get(k)])])
 }
 
-export function reviewItem(
+// Older peers could sign a manual decision. Authenticate it against the
+// exact candidates and versions they saw, even after upgrading the app.
+export function legacyDecision(
   snapshot: Snapshot,
   versions: Map<string, string>,
   candidates: Operation[],
   actor: Member,
-  blocked: boolean,
-) {
+  resolution: Resolution,
+): Operation['change'] {
+  if (
+    resolution.version !== versionOf(snapshot, versions, candidates) ||
+    actor.device.capabilities.includes('import')
+  )
+    throw new Error('Invalid legacy decision')
+  for (const candidate of candidates) authorize(actor, snapshot.accountId, candidate)
   const [operation] = candidates
-  const item: ReviewItem = { id: operation.id, operation, version: '', canDismiss: false, canRetry: false }
-  let retry: Operation['change'] | undefined
-  try {
-    if (blocked) return { item }
-    item.version = versionOf(snapshot, versions, candidates)
-    for (const candidate of candidates) authorize(actor, snapshot.accountId, candidate)
-    if (actor.device.capabilities.includes('import')) return { item }
-    item.canDismiss = true
-    if (candidates.length === 1) {
-      const change =
-        operation.change.kind === 'batch'
-          ? { kind: 'batch' as const, changes: operation.change.changes.map((c) => rebase(snapshot, c)) }
-          : rebase(snapshot, operation.change)
-      const target = { ...operation, change }
-      authorize(actor, snapshot.accountId, target)
-      if (applyOperation(snapshot, target) !== snapshot) {
-        item.canRetry = true
-        retry = change
-      }
-    }
-  } catch {
-    // A failed preview can still be dismissed. A deleted entry, invalid
-    // schedule or duplicate ID needs a separate manual edit to be reassigned.
-  }
-  return { item, retry }
-}
-
-export function decision(review: ReturnType<typeof reviewItem>, resolution: Resolution): Operation['change'] {
-  const { item, retry } = review
-  if (resolution.id !== item.id || resolution.version !== item.version)
-    throw new Error('Review changed since it was opened')
-  if (!item.canDismiss) throw new Error('Review unavailable or insufficient access')
-  if (resolution.action === 'keep') return item.operation.change
-  if (resolution.action === 'retry' && retry) return retry
-  throw new Error('Cannot retry this proposal')
+  if (resolution.action === 'keep') return operation.change
+  if (candidates.length !== 1) throw new Error('Ambiguous operation ID')
+  const change =
+    operation.change.kind === 'batch'
+      ? { kind: 'batch' as const, changes: operation.change.changes.map((c) => rebase(snapshot, c)) }
+      : rebase(snapshot, operation.change)
+  const target = { ...operation, change }
+  authorize(actor, snapshot.accountId, target)
+  if (applyOperation(snapshot, target) === snapshot) throw new Error('No change to retry')
+  return change
 }

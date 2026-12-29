@@ -77,7 +77,7 @@ function checkEntry(snapshot: Snapshot, entry: Entry) {
 }
 
 // Local compare-and-set protects corrections and Undo from stale forms.
-// Server versions and conflict proposals belong to the replication layer.
+// The replication layer orders concurrent edits across devices.
 export function applyChange(snapshot: Snapshot, change: Change): Snapshot {
   switch (change.kind) {
     case 'metric': {

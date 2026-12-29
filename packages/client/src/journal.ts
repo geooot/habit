@@ -17,6 +17,8 @@ const decoder = new TextDecoder('utf-8', { fatal: true })
 export type Resolution = { id: string; version: string; action: 'keep' | 'retry' }
 export type Proposal = {
   operation: Operation
+  // Unix milliseconds at local save. Legacy journals lacked an edit time.
+  editedAt?: number
   resolution?: Resolution
   parents: string[]
   // The last accepted operation touching each affected record, in batch order.
@@ -153,13 +155,14 @@ export async function readJournal(envelopes: string[], profile: Profile, upgrade
         protectedHeader.typ !== 'habit-operation' ||
         event.accountId !== profile.accountId ||
         event.epoch !== epoch ||
+        (event.editedAt !== undefined && (!Number.isSafeInteger(event.editedAt) || event.editedAt < 0)) ||
         !Array.isArray(event.parents) ||
         !event.parents.every((p: unknown) => typeof p === 'string') ||
         !Array.isArray(event.before) ||
         !event.before.every((p: unknown) => p === null || typeof p === 'string')
       )
         throw new Error('Invalid operation envelope')
-      const { operation, parents, before, resolution } = event
+      const { operation, parents, before, resolution, editedAt } = event
       if (
         resolution !== undefined &&
         (typeof resolution?.id !== 'string' ||
@@ -175,7 +178,7 @@ export async function readJournal(envelopes: string[], profile: Profile, upgrade
       }
       const device: Device = old && !stale ? { ...contact.device, revokedAt: undefined } : contact.device
       authorize({ ...contact, device }, profile.accountId, operation)
-      const proposal = { operation, author, parents, before, resolution }
+      const proposal = { operation, author, parents, before, resolution, editedAt }
       if (stale) outstanding.push(proposal)
       else {
         verified.push(proposal)

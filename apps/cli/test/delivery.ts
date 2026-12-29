@@ -171,7 +171,7 @@ test(
 )
 
 test(
-  'browsers using different hostnames pair by QR, resolve conflicting corrections and sync the decision',
+  'browsers using different hostnames pair by QR, automatically converge on the latest correction',
   { timeout: 60000 },
   async (t) => {
     const server = await listen({ port: 0 })
@@ -258,16 +258,15 @@ test(
         await p.locator('input[role=switch]:not(:checked):enabled').waitFor()
       }),
     )
-    await Promise.all(
-      pages.map(async (p, i) => {
-        await click(p, 'Day')
-        await click(p, 'Walk')
-        await click(p, 'Edit')
-        await p.getByLabel(/Notes/).fill(i ? 'Park' : 'Beach')
-        await click(p, 'Save changes')
-        await click(p, 'Settings')
-      }),
-    )
+    // Save on the guest last. Its correction should win even against the owner.
+    for (const [i, p] of pages.entries()) {
+      await click(p, 'Day')
+      await click(p, 'Walk')
+      await click(p, 'Edit')
+      await p.getByLabel(/Notes/).fill(i ? 'Park' : 'Beach')
+      await click(p, 'Save changes')
+      await click(p, 'Settings')
+    }
     async function exchange(both = false) {
       if (both) await Promise.all(pages.map((p) => click(p, 'Sync now')))
       else {
@@ -277,19 +276,14 @@ test(
       await Promise.all(pages.map((p) => p.getByText('Synced with device').waitFor()))
     }
     await exchange(true)
-    await a.getByText('Needs review').waitFor()
-    await a.locator('summary').click()
-    const proposed = (await a.locator('pre').last().textContent())!.includes('Park') ? 'Park' : 'Beach'
-    a.once('dialog', (d) => d.accept())
-    await click(a, 'Apply proposed')
-    await a.getByText('Applied the proposed change').waitFor()
     await exchange()
     await Promise.all(
       pages.map(async (p) => {
         assert.equal(await p.getByText('Needs review').count(), 0)
+        await p.reload()
         await click(p, 'Day')
         await click(p, 'Walk')
-        await p.getByText(proposed, { exact: true }).waitFor()
+        await p.getByText('Park', { exact: true }).waitFor()
       }),
     )
   },

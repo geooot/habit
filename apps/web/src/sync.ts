@@ -15,8 +15,6 @@ import {
   type Review,
   type Snapshot,
   type Channel,
-  resolveReview,
-  type ReviewItem,
 } from '@habit/client'
 import type { openPreview } from './storage'
 import { livePeers } from './live'
@@ -27,7 +25,6 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   const [message, setMessage] = createSignal('')
   const [code, setCode] = createSignal('')
   const [approval, setApproval] = createSignal<Parameters<Review>[0]>()
-  const [review, setReview] = createSignal<ReviewItem[]>([])
   const [unreadable, setUnreadable] = createSignal(0)
   let decision: ((choice: boolean) => void) | undefined
   let controller: AbortController | undefined
@@ -59,7 +56,6 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   async function show(next: Installation) {
     const view = await projectPeer(next.peer, next.profile)
     snapshot = view.snapshot
-    setReview(view.reviews)
     setUnreadable(view.unreadable)
     setCurrent(next)
     callback?.(snapshot)
@@ -83,7 +79,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     const active = current()
     if (!active)
       return 'This device only · ' + localCount() + ' local ' + (localCount() === 1 ? 'change' : 'changes')
-    if (review().length || unreadable()) return 'Changes need review in Settings'
+    if (unreadable()) return 'Some updates could not be verified'
     if (active.pending.length) return active.pending.length + ' pending · Saved on this device'
     if (!active.lastSync) return 'Saved on this device'
     return (
@@ -307,7 +303,6 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     message,
     approval,
     code,
-    review,
     unreadable,
     localCount,
     subscribe(fn: (value: Snapshot) => void) {
@@ -326,16 +321,6 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     cancel() {
       controller?.abort()
       decision?.(false)
-    },
-    resolve(item: ReviewItem, action: 'keep' | 'retry') {
-      return run('Resolving change', async () => {
-        const base = state!
-        const id = crypto.randomUUID()
-        const peer = await resolveReview(base.peer, base.profile, item, action, id)
-        await persist({ ...base, peer, pending: [...base.pending, id] }, base)
-        schedule()
-        return action === 'keep' ? 'Kept the current version' : 'Applied the proposed change'
-      })
     },
     revoke(id: string) {
       return run('Revoking', async () => {

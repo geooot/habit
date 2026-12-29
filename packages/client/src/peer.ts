@@ -11,12 +11,11 @@ import {
   writer,
   type Authored,
   type Proposal,
-  type Resolution,
 } from './journal.ts'
-import { canonical, record, decision, reviewItem, type ReviewItem } from './review.ts'
+import { canonical, record, legacyDecision } from './records.ts'
+import { replayOrder } from './order.ts'
 
 export { emptyPeer, type PeerState } from './delta.ts'
-export type { ReviewItem } from './review.ts'
 
 function replay(profile: Profile, events: Authored[]) {
   const { timeZone } = content(profile)
@@ -51,20 +50,6 @@ function replay(profile: Profile, events: Authored[]) {
   for (const list of proposals.values()) list.sort((a, b) => (canonical(a) < canonical(b) ? -1 : 1))
   const collisions = new Set(proposals.keys())
   const pending = new Set(byId.keys())
-  function inspect(id: string, author: string) {
-    const candidates = proposals.get(id)
-    if (!candidates) throw new Error('Review already resolved')
-    const actor = member(profile, author)
-    // Historical authors were authorized at the verified epoch cutoff.
-    return reviewItem(
-      snapshot,
-      versions,
-      candidates,
-      { ...actor, device: { ...actor.device, revokedAt: undefined } },
-      pending.has(id) && !collisions.has(id),
-    )
-  }
-
   // Compare record versions even when an edit happens to restore an earlier
   // value. A batch either advances all affected versions or none of them.
   function before(operation: Operation) {
@@ -73,7 +58,21 @@ function replay(profile: Profile, events: Authored[]) {
   function accept({ author, operation, before: expected, resolution }: Authored) {
     if (canonical(before(operation)) !== canonical(expected)) throw new Error('Stale version')
     if (resolution) {
-      const expectedChange = decision(inspect(resolution.id, author), resolution)
+      const candidates = proposals.get(resolution.id)
+      if (!candidates || (pending.has(resolution.id) && !collisions.has(resolution.id)))
+        throw new Error('Missing legacy proposal')
+      const actor = member(profile, author)
+      // Historical authors were authorized at the verified epoch cutoff.
+      const expectedChange = legacyDecision(
+        snapshot,
+        versions,
+        candidates,
+        {
+          ...actor,
+          device: { ...actor.device, revokedAt: undefined },
+        },
+        resolution,
+      )
       if (canonical(expectedChange) !== canonical(operation.change)) throw new Error('Wrong review payload')
       if (resolution.action === 'keep') {
         proposals.delete(resolution.id)
@@ -102,25 +101,9 @@ function replay(profile: Profile, events: Authored[]) {
     operations.push(operation)
   }
 
-  // Walk the dependency graph. Only concurrently eligible proposals compete
-  // on ID. A missing dependency or cycle stays reviewable until the next merge.
-  const children = new Map<string, string[]>()
-  const remaining = new Map<string, number>()
-  const ready: string[] = []
-  for (const [id, event] of byId) {
-    if (proposals.has(id)) continue
-    if (!event.parents.length) ready.push(id)
-    remaining.set(id, event.parents.length)
-    for (const parent of event.parents) {
-      const list = children.get(parent) ?? []
-      list.push(id)
-      children.set(parent, list)
-    }
-  }
-  ready.sort().reverse()
-  while (ready.length) {
-    const id = ready.pop()!
-    const event = byId.get(id)!
+  const eventsToApply = [...byId.values()].filter((event) => !collisions.has(event.operation.id))
+  for (const event of replayOrder(eventsToApply, profile.ownerId)) {
+    const id = event.operation.id
     pending.delete(id)
     try {
       accept(event)
@@ -130,32 +113,26 @@ function replay(profile: Profile, events: Authored[]) {
     }
     for (const parent of event.parents) heads.delete(parent)
     heads.add(id)
-    const dependents = children.get(id)
-    if (dependents) {
-      for (const child of dependents) {
-        const left = remaining.get(child)! - 1
-        remaining.set(child, left)
-        if (!left) ready.push(child)
-      }
-      ready.sort().reverse()
-    }
-  }
-  for (const id of pending) {
-    if (!collisions.has(id)) proposals.set(id, [byId.get(id)!.operation])
   }
 
-  function append(operation: Operation, resolution?: Resolution): Proposal | undefined {
+  function append(operation: Operation): Proposal | undefined {
     const previous = byId.get(operation.id)
     if (previous) {
       if (
-        canonical(resolution) !== canonical(previous.resolution) ||
+        previous.resolution ||
+        pending.has(operation.id) ||
         proposals.has(operation.id) ||
         canonical(operation) !== canonical(previous.operation)
       )
         throw new Error('Operation ID already in use')
       return
     }
-    const proposal = { operation, resolution, parents: [...heads].sort(), before: before(operation) }
+    const proposal = {
+      operation,
+      editedAt: Date.now(),
+      parents: [...heads].sort(),
+      before: before(operation),
+    }
     const authored = { ...proposal, author: profile.deviceId }
     accept(authored)
     heads.clear()
@@ -163,26 +140,11 @@ function replay(profile: Profile, events: Authored[]) {
     byId.set(operation.id, authored)
     return proposal
   }
-  const review = [...proposals.keys()].sort()
   return {
     append,
-    resolve(resolution: Resolution, id: string) {
-      const previous = byId.get(id)
-      if (
-        previous &&
-        canonical(previous.resolution) === canonical(resolution) &&
-        previous.author === profile.deviceId
-      )
-        return
-      const change = decision(inspect(resolution.id, profile.deviceId), resolution)
-      return append({ id, change }, resolution)
-    },
     result: {
       snapshot: { ...snapshot, pendingCount: 0 },
       operations,
-      review,
-      proposals: review.flatMap((id) => proposals.get(id)!),
-      reviews: review.map((id) => inspect(id, profile.deviceId).item),
     },
   }
 }
@@ -191,23 +153,6 @@ export async function projectPeer(state: PeerState, profile: Profile) {
   const doc = openPeer(state, profile.accountId)
   const { verified, unreadable } = await readJournal(messages(doc).toArray(), profile)
   return { ...replay(profile, verified).result, unreadable }
-}
-
-export async function resolveReview(
-  state: PeerState,
-  profile: Profile,
-  item: ReviewItem,
-  action: Resolution['action'],
-  id: string,
-): Promise<PeerState> {
-  const doc = openPeer(await upgradePeer(state, profile), profile.accountId)
-  const { verified } = await readJournal(messages(doc).toArray(), profile)
-  const proposal = replay(profile, verified).resolve({ id: item.id, version: item.version, action }, id)
-  if (proposal) {
-    const sign = await writer(profile)
-    messages(doc).push([await sign(proposal)])
-  }
-  return savePeer(doc, profile.accountId)
 }
 
 export async function acceptedHistory(state: PeerState, profile: Profile): Promise<string[]> {
@@ -234,8 +179,8 @@ export async function upgradePeer(state: PeerState, profile: Profile): Promise<P
     const parents = [...edges].filter((id) => !excluded.has(id)).sort()
     const key = canonical({ ...event, parents })
     if (seen.has(key)) continue
-    const { operation, before, resolution } = event
-    messages(doc).push([await sign({ operation, parents, before, resolution })])
+    const { operation, before, resolution, editedAt } = event
+    messages(doc).push([await sign({ operation, parents, before, resolution, editedAt })])
     seen.add(key)
   }
   return savePeer(doc, profile.accountId)

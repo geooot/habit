@@ -1,7 +1,6 @@
 import { createSignal, For, Show } from 'solid-js'
-import type { Change, Entry, Values, Member, Snapshot, ReviewItem } from '@habit/client'
+import type { Member } from '@habit/client'
 import type { SyncController } from './sync'
-import { allFields, scheduleName, valueLabel } from './goals'
 import { DeviceCode, PairingScanner } from './PairingQR'
 import './settings.css'
 export type { SyncController }
@@ -13,139 +12,7 @@ const access = {
   edit: 'Can read your full history, edit goals and log entries.',
 }
 
-function describe(change: Change, snapshot: Snapshot) {
-  if (change.kind === 'metric') return 'Metric · ' + change.metric.label
-  if (change.kind === 'revision') return change.revision.title + ' · ' + change.revision.effectiveFrom
-  const entry = change.kind === 'retract' ? change.previous : change.entry
-  const item = snapshot.revisions
-    .find((r) => r.revisionId === entry.revisionId)
-    ?.items.find((i) => i.itemId === entry.itemId)
-  const action = { retract: 'Remove', correct: 'Edit', log: 'Log' }[change.kind]
-  return action + ' ' + (item?.label ?? 'entry') + ' · ' + entry.activityDate
-}
-function reading(entry: Entry, snapshot: Snapshot) {
-  const item = snapshot.revisions
-    .find((r) => r.revisionId === entry.revisionId)
-    ?.items.find((i) => i.itemId === entry.itemId)
-  const fields = item ? allFields(item) : []
-  const values = (row: Values) =>
-    Object.entries(row)
-      .map(([key, value]) => {
-        const field = fields.find((f) => f.fieldId === key)
-        const metric = field && snapshot.metrics.find((m) => m.metricId === field.metricId)
-        const label =
-          field?.label ?? (key === 'note' ? 'Note' : key === 'difficulty' ? 'Difficulty' : 'Value')
-        return label + ' · ' + (metric ? valueLabel(value, metric) : String(value))
-      })
-      .join(', ')
-  return [
-    entry.activityDate,
-    values(entry.values),
-    ...Object.values(entry.rows).flatMap((rows) =>
-      rows.map((row, i) => 'Row ' + (i + 1) + ' · ' + values(row.values)),
-    ),
-    entry.confirmed ? 'Confirmed' : '',
-  ]
-    .filter(Boolean)
-    .join('\n')
-}
-function comparison(change: Change, snapshot: Snapshot, original: boolean) {
-  if (change.kind === 'metric') {
-    const metric = original
-      ? snapshot.metrics.find((m) => m.metricId === change.metric.metricId)
-      : change.metric
-    return metric ? [metric.label, metric.valueType, metric.unit].filter(Boolean).join(' · ') : 'No metric'
-  }
-  if (change.kind === 'revision') {
-    const goal = original
-      ? snapshot.revisions.findLast((r) => r.goalId === change.revision.goalId)
-      : change.revision
-    return goal
-      ? [
-          goal.title,
-          goal.effectiveFrom,
-          goal.state,
-          scheduleName(goal.schedule),
-          ...goal.items.map((item) => {
-            const test = item.target.test
-            return (
-              item.label +
-              ' · ' +
-              (test.op === 'between'
-                ? test.low + '–' + test.high
-                : test.op === 'atMost'
-                  ? '≤ ' + test.value
-                  : test.op === 'atLeast'
-                    ? '≥ ' + test.value
-                    : 'Record a value')
-            )
-          }),
-        ].join('\n')
-      : 'No goal'
-  }
-  if (!original) return change.kind === 'retract' ? 'Remove this entry' : reading(change.entry, snapshot)
-  const entry = change.kind === 'retract' ? change.previous : change.entry
-  const item = snapshot.revisions
-    .find((r) => r.revisionId === entry.revisionId)
-    ?.items.find((i) => i.itemId === entry.itemId)
-  const current = snapshot.entries.find(
-    (e) =>
-      e.entryId === entry.entryId ||
-      (item?.mode === 'onePerWindow' && e.itemId === entry.itemId && e.windowStart === entry.windowStart),
-  )
-  return current ? reading(current, snapshot) : 'No entry'
-}
-function Conflict(props: { sync: SyncController; item: ReviewItem; snapshot: Snapshot }) {
-  const change = () => props.item.operation.change
-  function summary() {
-    const proposal = change()
-    return describe(proposal.kind === 'batch' ? proposal.changes.at(-1)! : proposal, props.snapshot)
-  }
-  function details(original: boolean) {
-    const proposal = change()
-    return (proposal.kind === 'batch' ? proposal.changes : [proposal])
-      .map((c) => comparison(c, props.snapshot, original))
-      .join('\n')
-  }
-  return (
-    <details>
-      <summary>{summary()}</summary>
-      <p>Another change affected this record. Your choice will sync to paired devices.</p>
-      <strong>Current</strong>
-      <pre>{details(true)}</pre>
-      <strong>Proposed</strong>
-      <pre>{details(false)}</pre>
-      <Show
-        when={props.item.canDismiss}
-        fallback={<small>Sync the remaining devices or review on the owner device.</small>}
-      >
-        <div class="split">
-          <button
-            class="link"
-            disabled={!!props.sync.busy()}
-            onClick={() => void props.sync.resolve(props.item, 'keep')}
-          >
-            Keep current
-          </button>
-          <Show when={props.item.canRetry}>
-            <button
-              class="link"
-              disabled={!!props.sync.busy()}
-              onClick={() => {
-                if (confirm('Apply this change to the current record?'))
-                  void props.sync.resolve(props.item, 'retry')
-              }}
-            >
-              Apply proposed
-            </button>
-          </Show>
-        </div>
-      </Show>
-    </details>
-  )
-}
-
-export function Settings(props: { snapshot: Snapshot; sync: SyncController }) {
+export function Settings(props: { sync: SyncController }) {
   const sync = props.sync
   const [input, setInput] = createSignal('')
   const [scanning, setScanning] = createSignal(false)
@@ -273,16 +140,10 @@ export function Settings(props: { snapshot: Snapshot; sync: SyncController }) {
             {sync.message()}
           </p>
         </Show>
-        <Show when={sync.review().length || sync.unreadable()}>
-          <h2 class="section">Needs review</h2>
-          <div class="block box">
-            <Show when={sync.unreadable()}>
-              <p>{sync.unreadable()} updates could not be verified and are excluded from progress.</p>
-            </Show>
-            <For each={sync.review()}>
-              {(item) => <Conflict item={item} snapshot={props.snapshot} sync={sync} />}
-            </For>
-          </div>
+        <Show when={sync.unreadable()}>
+          <p role="alert" class="sync-message">
+            {sync.unreadable()} updates could not be verified and are excluded from progress.
+          </p>
         </Show>
         <Show when={owner()}>
           <h2 class="section">Pair a device</h2>

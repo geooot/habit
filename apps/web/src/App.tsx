@@ -288,7 +288,7 @@ export function App(props: {
                 <Progress snapshot={snapshot()} today={today()} edit={correct} />
               </Show>
               <Show when={tab() === 'Settings'}>
-                <Settings snapshot={snapshot()} sync={props.sync} />
+                <Settings sync={props.sync} />
               </Show>
             </>
           }

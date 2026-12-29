@@ -13,7 +13,6 @@ import {
   emptyPeer,
   exchange,
   projectPeer,
-  resolveReview,
   upgradePeer,
   type PeerState,
 } from '../src/peer.ts'
@@ -117,28 +116,27 @@ test('storage relays only ciphertext across restart, then incremental sync and r
   await assert.rejects(projectPeer(cache, relay), /decrypt/)
   await assert.rejects(addLocal(cache, relay, extra), /decrypt/)
   const downloaded = await sync(relay, JSON.parse(JSON.stringify(cache)), guest, base)
-  const { snapshot, operations, review, unreadable } = await projectPeer(downloaded, guest)
+  const { snapshot, operations, unreadable } = await projectPeer(downloaded, guest)
   assert.deepEqual(operations, [start, first, extra])
   assert.equal(dayView(snapshot, date).dailyScore, 1)
   assert.equal(snapshot.entries[1].values.note, note)
-  assert.deepEqual(review, [])
   assert.equal(unreadable, 0)
   assert.deepEqual(await sync(guest, downloaded, owner, local), local)
   assert.deepEqual(await addLocal(local, owner, extra), local)
   await assert.rejects(addLocal(local, owner, { ...first, id: extra.id }), /already in use/)
 })
 
-test('concurrent corrections converge on the earlier eligible ID with both proposals retained', async () => {
+test('latest correction wins on both peers despite owner status and operation ID', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 })
   const a = await addLocal(base, owner, correction('b'))
-  const b = await addLocal(base, guest, correction('a'))
+  t.mock.timers.tick(1)
+  const b = await addLocal(base, guest, correction('z'))
   const left = await sync(owner, a, guest, b)
   const right = await sync(guest, b, owner, a)
   const view = await projectPeer(left, owner)
   assert.deepEqual(view, await projectPeer(right, guest))
-  assert.deepEqual(view.review, ['b'])
-  assert.deepEqual(view.proposals, [correction('b')])
-  assert.deepEqual(view.operations, [start, first, correction('a')])
-  assert.equal(view.snapshot.entries[0].values.note, 'a')
+  assert.deepEqual(view.operations, [start, first, correction('z')])
+  assert.equal(view.snapshot.entries[0].values.note, 'z')
   const retracted: Operation = { id: '0', change: { kind: 'retract', previous: view.snapshot.entries[0] } }
   const resolved = await projectPeer(await addLocal(left, guest, retracted), owner)
   assert.deepEqual(resolved.snapshot.entries, [])
@@ -150,11 +148,9 @@ test('changed content under one ID is quarantined but exact retries on separate 
   const retry = await addLocal(base, guest, correction('dup'))
   const once = await projectPeer(await sync(owner, a, guest, retry), guest)
   assert.equal(once.operations.length, 3)
-  assert.deepEqual(once.review, [])
   const b = await addLocal(base, guest, { ...correction('other'), id: 'dup' })
   const result = await projectPeer(await sync(owner, a, guest, b), guest)
-  assert.deepEqual(result.review, ['dup'])
-  assert.equal(result.proposals.length, 2)
+  assert.deepEqual(result.operations, [start, first])
   assert.deepEqual(result.snapshot.entries, [original])
 })
 
@@ -232,11 +228,10 @@ test('missing dependencies defer replay, and unrelated rejected or unreadable ev
   })
   messages(doc).push([await wrongKey({ operation: other, parents: [], before: [null] })])
   const before = await projectPeer(savePeer(doc, accountId), owner)
-  assert.deepEqual(before.review, ['bad-version', missing.id].sort())
+  assert.deepEqual(before.operations, [start, first])
   assert.equal(before.unreadable, 1)
   messages(doc).push([await seal({ operation: other, parents: [first.id], before: [null] })])
   const after = await projectPeer(savePeer(doc, accountId), owner)
-  assert.deepEqual(after.review, ['bad-version'])
   assert.deepEqual(after.operations, [start, first, other, missing])
 })
 
@@ -265,7 +260,8 @@ test('account, batch permissions, signing identity and journal framing are enfor
   }
 })
 
-test('concurrent changes to different dates still compare the same goal timeline version', async () => {
+test('owner wins concurrent changes to the same goal timeline at the same time', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 })
   function revise(id: string, effectiveFrom: string): Operation {
     return {
       id,
@@ -276,19 +272,22 @@ test('concurrent changes to different dates still compare the same goal timeline
   const b = await addLocal(base, guest, revise('a', '2027-01-06'))
   const state = await sync(owner, a, guest, b)
   const result = await projectPeer(state, guest)
-  assert.deepEqual(result.review, ['b'])
   assert.equal(result.snapshot.revisions.length, 2)
-  assert.equal(result.snapshot.revisions[1].revisionId, 'a')
+  assert.equal(result.snapshot.revisions[1].revisionId, 'b')
 })
 
-test('a stale edit of a restored value is rejected even if its previous entry matches again', async () => {
+test('the latest edit on a branch wins even when it restores the original value', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 })
   const edit = correction('a')
   const changed = { ...original, values: { note: 'a' } }
   const reset: Operation = { id: 'b', change: { kind: 'correct', previous: changed, entry: original } }
-  const a = await addLocals(base, owner, [edit, reset])
-  const b = await addLocal(base, guest, correction('c'))
+  const startEdit = await addLocal(base, guest, edit)
+  t.mock.timers.tick(1)
+  const b = await addLocal(base, owner, correction('0'))
+  t.mock.timers.tick(1)
+  const a = await addLocal(startEdit, guest, reset)
   const result = await projectPeer(await sync(owner, a, guest, b), guest)
-  assert.deepEqual(result.review, ['c'])
+  assert.deepEqual(result.operations, [start, first, edit, reset])
   assert.deepEqual(result.snapshot.entries, [original])
 })
 
@@ -337,7 +336,8 @@ test('source-bound imports respect manual changes and leave a source tombstone a
   )
 })
 
-test('one-per-window races retain both proposals and only one reading', async () => {
+test('one-per-window races with distinct entry IDs keep only the latest reading', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 })
   const revision = goal.revisions[0]
   const singleton = {
     ...revision,
@@ -360,98 +360,142 @@ test('one-per-window races retain both proposals and only one reading', async ()
     id: 'b',
     change: { kind: 'log', entry: { ...original, values: { note: 'alternate' } } },
   })
+  t.mock.timers.tick(1)
   const b = await addLocal(initial, guest, {
-    id: 'a',
+    id: 'z',
     change: { kind: 'log', entry: { ...original, entryId: 'winning' } },
   })
   const merged = await sync(owner, a, guest, b)
   const result = await projectPeer(merged, owner)
-  assert.deepEqual(result.review, ['b'])
   assert.equal(result.snapshot.entries.length, 1)
   assert.equal(result.snapshot.entries[0].entryId, 'winning')
-  const retry = await resolveReview(merged, guest, result.reviews[0], 'retry', 'resolve')
-  const resolved = await projectPeer(retry, owner)
-  assert.deepEqual(resolved.review, [])
-  assert.equal(resolved.snapshot.entries.length, 1)
-  assert.equal(resolved.snapshot.entries[0].entryId, 'winning')
-  assert.equal(resolved.snapshot.entries[0].values.note, 'alternate')
+  assert.deepEqual(result, await projectPeer(merged, guest))
 })
 
-async function corrections() {
-  const state = await sync(
-    owner,
-    await addLocal(base, owner, correction('b')),
-    guest,
-    await addLocal(base, guest, correction('a')),
-  )
-  const item = (await projectPeer(state, phone)).reviews[0]
-  return { state, item }
-}
-
-test('keep and retry decisions survive restart, verification, and delivery to other clients', async () => {
-  const { state, item } = await corrections()
-  assert.ok(item.canRetry && item.canDismiss)
-  assert.equal(item.id, 'b')
-  for (const action of ['keep', 'retry'] as const) {
-    const next = await resolveReview(state, phone, item, action, 'decision')
-    const received = await sync(owner, state, phone, JSON.parse(JSON.stringify(next)))
-    const view = await projectPeer(received, owner)
-    assert.deepEqual(view.reviews, [])
-    assert.equal(view.snapshot.entries[0].values.note, action === 'retry' ? 'b' : 'a')
-    assert.equal(view.operations.at(-1)?.id, action === 'retry' ? 'decision' : 'a')
-    assert.deepEqual(await resolveReview(next, phone, item, action, 'decision'), next)
-    const rotated = await revoke(owner, phone.deviceId, await acceptedHistory(received, owner))
-    assert.deepEqual(await projectPeer(received, rotated), view)
-  }
+test('tied edits prefer the owner and then the lower device ID, independent of delivery order', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 10 })
+  const [low, high] = [phone, guest].sort((a, b) => (a.deviceId < b.deviceId ? -1 : 1))
+  const a = await addLocal(base, low, correction('y-low'))
+  const b = await addLocal(base, high, correction('a-high'))
+  const c = await addLocal(base, owner, correction('z-owner'))
+  const pair = await sync(low, a, high, b)
+  assert.equal((await projectPeer(pair, owner)).snapshot.entries[0].values.note, 'y-low')
+  const one = await sync(low, pair, owner, c)
+  const two = await sync(high, await sync(high, b, owner, c), low, a)
+  const view = await projectPeer(one, high)
+  assert.deepEqual(view, await projectPeer(two, low))
+  assert.equal(view.snapshot.entries[0].values.note, 'z-owner')
 })
 
-test('a stale review cannot dismiss or replace a newer entry, including a change arriving after a decision', async () => {
-  const { state, item } = await corrections()
-  const previous = (await projectPeer(state, owner)).snapshot.entries[0]
-  const edit: Operation = {
-    id: 'd',
-    change: { kind: 'correct', previous, entry: { ...previous, values: { note: 'fresh' } } },
-  }
-  const changed = await addLocal(state, owner, edit)
-  for (const action of ['keep', 'retry'] as const) {
-    await assert.rejects(resolveReview(changed, phone, item, action, 'e'), /changed/)
-    const offline = await resolveReview(state, phone, item, action, 'e')
-    const merged = await sync(owner, changed, phone, offline)
-    const view = await projectPeer(merged, owner)
-    assert.equal(view.snapshot.entries[0].values.note, 'fresh')
-    assert.deepEqual(view.review, ['b'])
-    const updated = await resolveReview(merged, owner, view.reviews[0], 'retry', 'new')
-    assert.equal((await projectPeer(updated, owner)).snapshot.entries[0].values.note, 'b')
-  }
+test('unrelated offline writes neither delay nor promote a competing edit', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 10 })
+  const old = await addLocal(base, owner, correction('a-old'))
+  const other = logCheck(goal, task, date).lastOperation!
+  const extra = logCheck(goal, task, date).lastOperation!
+  const before = await addLocal(base, guest, { ...other, id: 'z-extra' })
+  t.mock.timers.tick(1)
+  const recent = await addLocal(before, guest, correction('b-new'))
+  t.mock.timers.tick(1)
+  const later = await addLocal(old, owner, extra)
+  const state = await sync(owner, later, guest, recent)
+  const view = await projectPeer(state, owner)
+  assert.equal(view.snapshot.entries.length, 3)
+  assert.equal(view.snapshot.entries[0].values.note, 'b-new')
+  const current = view.snapshot.entries[0]
+  const next = await addLocal(state, owner, {
+    id: 'new-edit',
+    change: { kind: 'correct', previous: current, entry: { ...current, values: { note: 'after merge' } } },
+  })
+  assert.equal((await projectPeer(next, guest)).snapshot.entries[0].values.note, 'after merge')
 })
 
-test('a read-only device cannot resolve conflicts even with forged local UI flags', async () => {
-  const { state, item } = await corrections()
-  const reader: Profile = {
-    ...phone,
-    members: phone.members.map((m) =>
-      m.device.deviceId === phone.deviceId
-        ? { ...m, device: { ...m.device, capabilities: ['sync', 'decrypt'] } }
-        : m,
-    ),
-  }
-  const review = (await projectPeer(state, reader)).reviews[0]
-  assert.equal(review.canDismiss, false)
-  assert.equal(review.canRetry, false)
-  for (const action of ['keep', 'retry'] as const) {
-    await assert.rejects(resolveReview(state, reader, item, action, 'x'), /access/)
+test('a concurrent retraction and correction use the edit time, preserved across key rotation', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 10 })
+  const remove: Operation = { id: 'remove', change: { kind: 'retract', previous: original } }
+  const earlier = await addLocal(base, phone, remove)
+  t.mock.timers.tick(1)
+  const edit = await addLocal(base, owner, correction('edit'))
+  t.mock.timers.tick(1)
+  const later = await addLocal(base, phone, remove)
+  const rotated = await revoke(owner, guest.deviceId, await acceptedHistory(edit, owner))
+  const survivor = await refresh(phone, rotated.directory!)
+  for (const state of [earlier, later]) {
+    const merged = await sync(rotated, edit, survivor, await upgradePeer(state, survivor))
+    const view = await projectPeer(merged, rotated)
+    assert.deepEqual(view.snapshot.retractedIds, state === earlier ? [] : [original.entryId])
+    assert.equal(view.snapshot.entries[0]?.values.note, state === earlier ? 'edit' : undefined)
   }
 })
 
-test('duplicate IDs may be dismissed together but cannot be retried ambiguously', async () => {
-  const a = await addLocal(base, owner, correction('id'))
-  const b = await addLocal(base, guest, { ...correction('changed'), id: 'id' })
-  const state = await sync(owner, a, guest, b)
-  const item = (await projectPeer(state, owner)).reviews[0]
-  assert.ok(item.canDismiss && !item.canRetry)
-  await assert.rejects(resolveReview(state, owner, item, 'retry', 'decision'), /Cannot retry/)
-  const next = await resolveReview(state, guest, item, 'keep', 'decision')
-  const result = await projectPeer(next, owner)
-  assert.deepEqual(result.review, [])
-  assert.deepEqual(result.snapshot.entries, [original])
+test('existing journals retain a signed manual retry after upgrade', async () => {
+  const doc = openPeer(base, accountId)
+  const sign = await writer(owner)
+  const other = await writer(guest)
+  const previous = { ...original, values: { note: 'a' } }
+  const version = JSON.stringify([
+    1,
+    ['entry:' + original.entryId, 'a'],
+    ['goal:' + original.goalId, start.id],
+  ])
+  messages(doc).push([
+    await other({ operation: correction('a'), parents: [first.id], before: [first.id] }),
+    await sign({ operation: correction('b'), parents: [first.id], before: [first.id] }),
+    await sign({
+      operation: {
+        id: 'retry',
+        change: { kind: 'correct', previous, entry: { ...original, values: { note: 'b' } } },
+      },
+      resolution: { action: 'retry', id: 'b', version },
+      parents: ['a', 'b'],
+      before: ['a'],
+    }),
+  ])
+  const view = await projectPeer(savePeer(doc, accountId), guest)
+  assert.equal(view.operations.at(-1)?.id, 'retry')
+  assert.equal(view.snapshot.entries[0].values.note, 'b')
+})
+
+test('a losing batch contributes no partial changes, and an invalid timestamp cannot win', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 10 })
+  const batch: Operation = {
+    id: 'batch',
+    change: {
+      kind: 'batch',
+      changes: [
+        { kind: 'log', entry: { ...original, entryId: 'another' } },
+        { kind: 'retract', previous: original },
+      ],
+    },
+  }
+  const earlier = await addLocal(base, owner, batch)
+  t.mock.timers.tick(1)
+  const latest = await addLocal(base, guest, correction('last'))
+  const doc = openPeer(await sync(owner, earlier, guest, latest), accountId)
+  const sign = await writer(owner)
+  messages(doc).push([
+    await sign({
+      operation: correction('bad-time'),
+      editedAt: Number.MAX_SAFE_INTEGER + 1,
+      parents: [first.id],
+      before: [first.id],
+    }),
+  ])
+  const view = await projectPeer(savePeer(doc, accountId), guest)
+  assert.equal(view.unreadable, 1)
+  assert.deepEqual(view.operations, [start, first, correction('last')])
+  assert.equal(view.snapshot.entries.length, 1)
+})
+
+test('untimed edits use owner and device ties, with operation ID last for a single device', async () => {
+  const doc = openPeer(base, accountId)
+  const sign = await writer(owner)
+  const other = await writer(guest)
+  const expected = { parents: [first.id], before: [first.id] }
+  messages(doc).push([
+    await other({ ...expected, operation: correction('a') }),
+    await sign({ ...expected, operation: correction('z') }),
+    await sign({ ...expected, operation: correction('y') }),
+  ])
+  const view = await projectPeer(savePeer(doc, accountId), guest)
+  assert.equal(view.snapshot.entries[0].values.note, 'y')
 })

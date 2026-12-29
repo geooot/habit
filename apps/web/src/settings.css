@@ -55,28 +55,6 @@
 .settings-main .remove {
   color: light-dark(#a22a3e, #ff94a5);
 }
-.settings-main pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 250px;
-  overflow: auto;
-  font: inherit;
-  font-size: 15px;
-  margin: 5px 0 14px;
-  background: var(--paper);
-  border-radius: 12px;
-  padding: 12px;
-}
-.settings-main summary {
-  font-weight: 600;
-  cursor: pointer;
-  padding: 12px 0;
-}
-.settings-main details p {
-  font-size: 14px;
-  color: var(--sub);
-  padding-bottom: 1em;
-}
 .settings-main .device-row .link {
   flex-shrink: 0;
 }
