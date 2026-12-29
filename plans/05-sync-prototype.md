@@ -1,6 +1,6 @@
 # 05 · PowerSync feasibility spike
 
-**Keep PowerSync as a candidate.** The [exit checks](02-sync.md#prototype-exit-checks) still require a physical iPhone and a deployment exercise. The [isolated spike](../prototypes/sync/) uses synthetic records and preassigned test devices. No app packages, NixOS settings or external service credentials are needed.
+**Historical plaintext experiment.** This trial predates the encrypted relay decision. The server-side checks below document the old experiment. Use synthetic fixtures only. PowerSync remains a transport candidate. The [exit checks](02-sync.md#prototype-exit-checks) still require a physical iPhone and a deployment exercise. The [isolated spike](../prototypes/sync/) uses synthetic records and preassigned test devices. No app packages, NixOS settings or external service credentials are needed.
 
 ## Repeat locally
 
@@ -54,6 +54,8 @@ Reconnect the browser and tap Sync, then repeat the CLI sync. Compare IDs and va
 Two integration details mattered. Calling getNextCrudTransaction immediately after constructing a Node database hit an uninitialized worker pool. Await waitForReady first. A listening service could still return “No sync config available” before replication activated. The launcher waits for stream activation. The browser test also waits for controllerchange before loading new code. The service worker activates on install, which needs coordination with open tabs before any production use.
 
 ## Remaining gates
+
+**Encrypted relay, unverified.** Repeat the relevant trials with opaque encrypted operations and trusted client validation. Add the [key agreement, encrypted storage and recovery checks](02-sync.md#prototype-exit-checks). The prior plaintext results cannot qualify any backend for production.
 
 1. **Physical iPhone, unverified.** Arrange a test-only trusted HTTPS origin proxying both the shell/API and PowerSync. Replace the loopback URLs in the client and token response for that fixture. Do not expose these fixed test identities. Add to Home Screen, load once, enable airplane mode, force-quit, relaunch, save a metric and reading, suspend between writes, force-quit again and check IDs, values and queue count. Repeat across a service worker and schema update. Reconnect in each order with Node, verify both clients and exercise storage pressure. Chrome automation cannot establish WebKit durability, eviction or background behavior.
 2. **Identity and operations, unverified.** Test anonymous registration, real pairing and revocation, credential storage, existing long-lived streams and device recovery. The local setup uses in-memory revocation and publicly known fixture names. Test the actual HTTPS/Tailscale path, production packaging, resource use, failure recovery and backup policy in a separate environment. No deployment or system configuration change was attempted.

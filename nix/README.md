@@ -36,4 +36,6 @@ The package must set `meta.mainProgram` and run the HTTP server in the foregroun
 
 Keep Caddy, Tailscale access rules and certificates in the host configuration. Route a stable, tailnet-only HTTPS origin to `127.0.0.1:8787`. The module opens no firewall ports and configures no public virtual hosts. Verify tailnet access and denial from outside it before enrolling a passkey.
 
+The homelab relay stores opaque encrypted messages and operational metadata. Protect database volumes and backups separately. Keep group secrets, device private keys and recovery material on trusted clients, outside the server and Nix store. A relay backup alone cannot restore readable history. Treat PWA deployment access as sensitive because the host supplies client code.
+
 The module covers the Habit process. Provision storage, backups and the sync service separately once the [sync prototype](../plans/02-sync.md) determines the backend. Keep the optional Lose It! client independently deployable.

@@ -64,11 +64,11 @@ Choose a metric and scope before drawing a chart. Show its unit, period, current
 
 Keep sync and account management in the fourth tab. Surface a pending count or a problem on Day only when it needs attention.
 
-- **Sync** shows the server, last acknowledged sync and pending changes. Automatic sync is per device. Turning it off keeps changes locally queued. Sync now sends a batch without changing that preference. Show connection failures and link unresolved edits to review.
-- **Paired devices** identifies this device and lists other browsers, CLI clients, agents and connectors with last activity. Pair a device uses a short-lived code from the other client and a separate approval sheet. Require confirmation to revoke access and explain that downloaded copies remain.
-- **Account & data** offers passkey recovery and a local export of goals and entries. Exclude device tokens and credentials.
+- **Sync** distinguishes saved locally, stored on the relay, verified on this device and needs review. Show pending count, last verified update and connection errors. Automatic sync is per device. Sync now sends a batch without changing that preference.
+- **Paired devices** lists clients and capabilities. Pair using a short-lived code followed by independent QR or comparison verification and explicit approval. Disclose that paired clients can read all history. Show when key rotation is pending after revocation and explain that downloaded copies remain.
+- **Account & data** offers passkey sign-in and encrypted offline export. Explain that a new device needs approval from a trusted client or a separately protected export for recovery. Show the last export date and warn before removing the last trusted device. Exclude private keys and credentials.
 
-The [prototype](habit.html) models sync, pairing, revocation and passkeys in memory. It uses a fixed sample code and never requests real credentials. Export data downloads the current sample goals and entries, including edits, as JSON. See the [sync plan](02-sync.md) for the server-backed flow.
+The [prototype](habit.html) models sync, pairing, revocation and passkeys in memory. It uses a fixed sample code and never requests real credentials. Export data downloads the current sample goals and entries, including edits, as JSON. Those demo controls predate encrypted sync. Follow the [sync plan](02-sync.md) for real enrollment and recovery.
 
 ## Installation and offline states
 

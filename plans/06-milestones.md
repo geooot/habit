@@ -34,7 +34,7 @@ Start with daily entry counts, then add weekday, anchored interval and weekly wi
 
 ## M2 · Decide how to persist and replicate
 
-Extend the [existing PowerSync prototype](05-sync-prototype.md) and run the remaining device and deployment checks. Keep the disposable Vite shell and short-lived Node command on the same client operations. Use test identities, synthetic records and a minimal validating service. Check Solid 2 and the chosen shadcn components on the target iPhone before expanding the UI. Start with self-hosted PowerSync and Postgres.
+Extend the [existing PowerSync prototype](05-sync-prototype.md) and run the remaining device and deployment checks. Keep the disposable Vite shell and short-lived Node command on the same client operations. Use test identities, synthetic records and a relay that only accepts opaque encrypted messages. Evaluate a maintained group key agreement library for browser and Node, including authenticated admission, history transfer, member removal and offline queues. Check Solid 2 and the chosen shadcn components on the target iPhone before expanding the UI. Compare the operational cost of PowerSync and Postgres with a lightweight relay. Keep the storage engine replaceable.
 
 Run **all** [prototype exit checks](02-sync.md#prototype-exit-checks). Record the device and software versions, reproduction steps, observed results, stale-token interval, services to operate and restore procedure for each candidate.
 
@@ -44,11 +44,11 @@ Run **all** [prototype exit checks](02-sync.md#prototype-exit-checks). Record th
 
 | Evidence | Decision |
 | --- | --- |
-| All checks pass and the homelab can operate and restore the services | Adopt PowerSync web and Node SQLite adapters, SDK queue and checkpoints, authenticated streams and Postgres receipts. Avoid a second outbox. |
-| A required check still fails or operating the stack is impractical | Run the identical suite with PouchDB and CouchDB. Adopt that stack only if it passes, including server validation, account isolation, competing revisions and operational checks. |
+| All checks pass and the homelab can operate and restore the services | PowerSync qualifies only if it can relay ordered ciphertext with safe local key state, account isolation and durable receipts. Avoid a second outbox. |
+| A required check still fails or operating the stack is impractical | Run the identical suite with PouchDB and CouchDB. Adopt that stack only if it passes, including encrypted replay, client validation, account isolation, competing revisions and operational checks. |
 | Neither candidate qualifies | Keep the selection open. Document the unmet guarantees and evaluate custom replication against the same suite before proceeding. |
 
-Until selection, defer production database layout, migrations, queue ownership, replication credentials and backend provisioning. Continue domain tests, fixture-driven screens and client contract tests. Every choice must commit the edit and pending change atomically and distinguish local save from server acceptance.
+Until selection, defer production database layout, migrations, queue ownership, replication credentials and backend provisioning. Continue domain tests, fixture-driven screens and client contract tests. Every choice must commit the edit and pending change atomically and distinguish local save, relay storage and verified client application.
 
 ## M3 · Install and use the day view offline
 
@@ -65,24 +65,24 @@ Expose the generic builder, emoji sheet, typed metrics linked to “What counts?
 - Create a weekly reading goal with pages, book and optional focus. Cancel a form and verify no entry. Save 35 and 40 pages with only one focus sample. Expect 75% and one focus point. Correct 40 to 65 from a past day and verify the week strip, month and chart agree.
 - Switch next week's target to minutes. Check the old page target and samples survive. Archive the goal and verify past results remain. Pull down to expand the month, swipe up to collapse it and test the button alternative. Check that the Today control stays in the calendar. Verify the goal and entry forms hide tabs and pin their actions above the safe area. Count a week spanning months once.
 - Log repeated sets for separate exercises and verify extra Squat performances cannot complete the Row item. Confirm a daily limit, change the value and verify confirmation clears. Confirm an over-limit result and expect a settled task with zero credit.
-- Export offline and restore into an empty store. Compare IDs, revisions, entries, unresolved local work and projections. Exclude credentials. Reject an invalid export without altering the current store.
+- Export an encrypted offline backup and restore it with user-held recovery material into an empty store. Compare IDs, revisions, entries, unresolved local work and projections. Exclude credentials. Reject an invalid export without altering the current store.
 
 ## M5 · Pair devices and reconcile writes
 
-Connect the [Settings tab](03-ui-ux.md#settings) to the [API and authentication contract](04-api-auth.md). Implement anonymous registration, trusted-device approval, optional passkey enrollment and revocation in `apps/server` and the shared client. Validate ownership and versions on the server. Persist accepted transactions with their receipts. Expose pending, accepted and review states on the phone.
+Connect the [Settings tab](03-ui-ux.md#settings) to the [API and authentication contract](04-api-auth.md). Implement anonymous registration, trusted-device approval, optional passkey enrollment and revocation in `apps/server` and the shared client. The relay authenticates devices and persists opaque envelopes with receipts. Verify membership, grants, ownership, versions and domain rules on clients. Show pending, stored, verified and review states on the phone.
 
-- Register a populated offline store. Pair a second installation by one-use approval. Reject expired, replayed and wrong-device codes. Joining a different account preserves the original unsynced store separately.
+- Register a populated offline store. Pair a second installation by one-use approval, independent identity verification, client key agreement and encrypted history transfer. Reject expired, replayed and wrong-device codes. Joining a different account preserves the original unsynced store separately.
 - Log a brush on each disconnected client. With automatic sync on, trigger sync by foregrounding or reconnecting. With it off, verify the pending count and use Sync now without changing the preference. In either order expect 2/2, then 1/2 after one undo. Retry a lost response and reject changed content under the same operation ID.
 - Race two weight corrections. Show one chart point and both proposals, resolve against the current version and verify agreement after restart. Preserve a log displaced by a schedule edit for reassignment.
-- Repeat M2 isolation tests. Revocation blocks writes and renewal immediately. Verify downloads stop within the documented token lifetime and pending writes survive authorization failure. Explain that existing offline copies remain.
+- Repeat M2 isolation tests. Revocation blocks writes and renewal immediately. Verify downloads stop within the documented token lifetime and pending writes survive authorization failure. Prove key rotation excludes the revoked device from new data. Explain that existing offline copies remain.
 
 ## M6 · Deploy and prove recovery on the homelab
 
 Follow the [NixOS guide](../nix/README.md). Package the foreground server and built PWA as `packages.<system>.default` with `meta.mainProgram`. Exercise the existing module with the real package. Provision the selected storage, replication services and backups separately. Keep secrets outside the Nix store and host routing in the homelab configuration.
 
 - Build the package, run `nix flake check` and restart the service. Verify loopback binding on port 8787, persistent state and a stable Caddy HTTPS origin reachable only over Tailscale. An unpaired tailnet client cannot read account data.
-- Install from that origin, enroll a passkey and recover on a replacement device. Revoke the lost device. Document recovery options and when loss of all devices, passkeys and backups is permanent.
-- Upgrade with an offline phone holding pending edits. Rehearse rollback with a compatible backup. Restore to a clean instance and reconnect the stale phone. Verify accepted history, receipts, revocations and pending edits against the expected snapshot.
+- Install from that origin and enroll a passkey. Confirm a replacement device can sign in but cannot decrypt history until a trusted client approves it. Revoke the lost device. Separately test recovery into a new group from a protected export without access to the old clients.
+- Upgrade with an offline phone holding pending edits. Rehearse restoring a relay backup without rolling back client encryption state. Restore to a clean instance and reconnect the stale phone. Verify accepted history, receipts, revocations and pending edits against the expected snapshot.
 
 ## M7 · Ship CLI, then stdio MCP
 

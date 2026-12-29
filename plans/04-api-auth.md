@@ -1,8 +1,6 @@
 # 04 · Habit API and authentication
 
-**Proposed v1 contract.** A fresh install can log a week of activity without contacting a server. When it connects, it can create a private anonymous account for those records or pair with an existing account. Each installation has its own revocable credential. Losing the last credential can mean losing access.
-
-Use the [data model](01-data-model.md) for record shapes, validation and scoring, and the [sync plan](02-sync.md) for storage and delivery. This plan defines the boundary between those systems. Examples abbreviate UUIDs, secrets and WebAuthn binary values. Dates and field values are literal.
+**Proposed encrypted relay contract.** A fresh installation can log a week offline. A trusted client handles [domain operations](01-data-model.md) and [key agreement](02-sync.md#keys-and-pairing). The service handles authentication, limited routing metadata, durable ciphertext delivery and receipts. The examples abbreviate opaque IDs and protocol bytes. Plaintext habit examples below are client-side fixtures only.
 
 ## Trust and transport
 
@@ -20,83 +18,72 @@ A device creates a random UUID and a 32-byte cryptographically random secret bef
 
 All devices get `read`. An owner gets `read,entries,goals,manage`. Only an owner can grant owner access, with explicit confirmation. Offer CLI and MCP `read,entries` by default, or just `read`. An importer gets exactly `read,import` with a source binding. Check grants independently of the self-reported client kind. Reject combinations outside these profiles, except that an interactive CLI can also request `goals` with `read,entries`. Treat owner access as full control, including the ability to add another owner.
 
-**Read access covers the whole account**, including notes and health history. Show that fact before approval. Field mappings limit what the importer intends to write and do not restrict downloads. Decline pairing if that disclosure is unacceptable. The API, replication service and database operators can see plaintext. Protect backups accordingly. Revocation cannot recall exports or wipe an offline copy.
+**Read access covers the whole account**, including notes and health records. Show that scope when approving an importer or agent. A trusted client enforces the grants above using the verified membership history. The relay enforces device revocation, account isolation, management routes and coarse read versus upload access. It cannot tell whether a decrypted payload is a permitted entry, goal or import. Other clients must reject operations outside the sender's verified grant, even if the relay stored them. A read-only device still needs access to the protocol messages required to maintain membership.
+
+Only expose opaque routing IDs, public key material and grant classes to the relay. Keep user-supplied labels and importer source bindings in protected client data. An approved client can retain a copy of everything it has read.
 
 Keep secrets outside replicated tables, domain exports, shell arguments, tool results and logs. Use OS credential storage on Node, or a private owner-only file outside the project. Isolate browser credentials in origin-private storage. A script running in that origin can act as the device. Use a restrictive CSP and avoid third-party scripts. Log request ID, action, outcome and internal device reference only. Redact headers, codes, request bodies and provider data at the proxy too.
 
 ## First launch and recovery
 
-1. Create a local store keyed by deployment and local account ID, with a device ID and fixed home zone. Save edits and queued changes together. No HTTP, passkey or server-issued ID is needed. Show local saves as pending until accepted.
-2. For a new account, persist the exact bootstrap request and retry it before uploading anything. This endpoint is anonymous and rate limited. Only the configured deployment may receive the installation secret.
+1. Generate device-local protection, a random account ID and a local profile. Save encrypted pending edits offline. Set the home zone here. It never appears in bootstrap or session responses.
+2. For a new sync account, create a group locally. Persist the exact bootstrap request before sending it to the configured deployment. Rate-limit anonymous registration.
 
-```http
-POST /accounts
-Content-Type: application/json
+`POST /accounts` creates the account, initial public identity and first owner atomically.
 
-{"accountId":"a1","calendar":{"timeZone":"America/Los_Angeles","units":{}},"device":{"deviceId":"d1","secret":"S1","kind":"web","label":"Phone"}}
+```json
+{"accountId":"a1","device":{"deviceId":"d1","secret":"S1","kind":"web","publicIdentity":"PUBLIC1"}}
 ```
 
 ```json
-{"accountId":"a1","deviceId":"d1","grants":["read","entries","goals","manage"],"timeZone":"America/Los_Angeles"}
+{"accountId":"a1","deviceId":"d1","grants":["read","entries","goals","manage"],"epoch":1}
 ```
 
-Create account, calendar and first owner atomically (`201`). An identical replay with proof of the same active secret returns `200` and the original binding. A claimed ID with different enrollment data returns `409 binding_unavailable`. Never attach to an existing account by ID, reset its calendar or resurrect a revoked credential. On an ambiguous timeout retain IDs and secret. On a collision retain the dataset for explicit recovery. Once bound, authenticate with the bearer and drain the original queue.
+Return `201` on creation. An identical retry with proof of the same active device secret returns the binding. A collision returns `409 binding_unavailable`. Never attach by ID alone or resurrect revoked credentials. The relay receives a transport credential over TLS. Device private keys remain local. Only protocol-protected key material passes through the relay. Upload the calendar and original records through encrypted sync.
 
-3. To join instead, use a fresh device identity and store for the returned account. Keep the old store and queue intact. Never retarget queued operations or merge by matching labels. A user-directed import must validate references and allocate IDs in the destination.
-4. `GET /session` with a bearer returns `200` with the same binding shape and, for importers, `sourceId`. Verify the binding against the store before connecting sync. A revoked client needs fresh enrollment through pairing or passkey recovery. Resume retained work only after confirming the same account and rechecking grants. A different account gets a separate store.
+3. To join another account use a fresh identity and separate store. Preserve the old store and queue. Never retarget operations. A user-directed import must validate references and allocate new IDs.
+4. `GET /session` authenticates the bearer and returns the binding. Check it against the local profile and verified group identity. A relay session alone cannot grant membership. A signed-in device awaiting key agreement shows “Waiting for a trusted device” and cannot upload data.
 
-Another owner or a previously enrolled passkey can restore access. Warn before removing the last recovery route. With neither, a user can import a local data export into a new account. An export conveys no authority over the original account. After a server restore, invalidate pre-restore sessions and pending grants, reconcile revocations against trusted records and require reauthorization before resuming sync. Do not rely on a stale backup to decide which devices remain trusted.
+Another owner can enroll a replacement. A passkey restores only the login. Warn before removing the last trusted device. Offer an encrypted offline export with separate user-held recovery material. Recovery into a fresh group confers no authority over the original account. A relay restore must invalidate pending enrollments, reconcile revocations and compare trusted client checkpoints before accepting more writes. Never restore stale encryption state to a live device.
 
 ## Pair a device
 
 Use the polling model of [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628.html#section-3.5) with Habit JSON routes and a preselected device secret. This is a private protocol. A human completes setup for an unattended process.
 
-**Start on the new installation.** Anonymous `POST /pairings` returns `201`.
+**Start on the new installation.** Create fresh local key material through the selected group library. Anonymous `POST /pairings` accepts the following request and returns `201`.
 
 ```json
-{"deviceId":"d2","secret":"S2","kind":"cli","label":"Laptop","grants":["read","entries"]}
+{"deviceId":"d2","secret":"S2","kind":"cli","grants":["read","entries"],"joinPackage":"PUBLIC2"}
 ```
 
 ```json
 {"pairingId":"p1","userCode":"J7KD-M4QN","deviceCode":"C2","verificationUri":"https://habit.example/pair","expiresIn":600,"interval":5}
 ```
 
-Generate a unique live eight-character random base32 user code and an independent 32-byte random device code. Store verifiers, immutable request details and a server deadline. Display only the user code and configured verification address in the interactive setup channel. Never put codes in URLs. Keep the device code on the requester. The ten-minute deadline includes approval and redemption.
+Use an eight-character random base32 user code and an independent 32-byte random device code. Store verifiers and immutable request details. Only display the user code and verification address interactively. Never put codes in URLs, logs or MCP tools. The ten-minute deadline covers approval and redemption.
 
-**Review on an owner device.** Authenticated `POST /pairings/lookup` with `{"userCode":"J7KD-M4QN"}` returns `200` and the following preview.
+**Review on an owner device.** Authenticated `POST /pairings/lookup` takes the user code and returns the exact pending request without secrets. The code locates the request. It cannot authenticate a public key against substitution by the relay. Complete the [independent device verification](02-sync.md#keys-and-pairing) before authorizing a join. Show the account, requested privileges and full read scope. Confirm importer binding inside the verified exchange.
 
-```json
-{"pairingId":"p1","deviceId":"d2","label":"Laptop","kind":"cli","grants":["read","entries"],"expiresAt":"2027-01-04T16:10:00Z"}
-```
+**Decide and redeem.** `POST /pairings/p1/decision` binds the approved request, public join package and grants to the authenticated owner. First decision wins. Changing the request requires a new pairing. The requester polls `POST /pairings/redeem` with the pairing ID, device code, device ID and device secret. Check both private proofs. Return `202` while pending, `429` for early polls with backoff, `404` for mismatches, `403` for denial and `410` for expiry. A successful redemption consumes the code once and reserves the verified device for admission. Recover a lost response via session lookup.
 
-Compare the code on the intended device, its untrusted label, requested access and the approving account. Never auto-approve a link. Submit `POST /pairings/p1/decision` with `{"userCode":"J7KD-M4QN","decision":"approve"}` or `"deny"`. Return `204`. Check the exact pending request and code together. First decision wins. Approval binds the account and approver from authentication, with exactly the reviewed grants. A changed request needs a new code. Reject a decision for a pairing ID other than the one previewed by this owner device. Unknown, expired and already decided lookups return the same `404 pairing_unavailable`.
-
-**Redeem on the requester.** Anonymous `POST /pairings/redeem` requires both private proofs.
-
-```json
-{"pairingId":"p1","deviceCode":"C2","deviceId":"d2","secret":"S2"}
-```
-
-- While pending return `202 {"status":"pending","interval":5}`. Poll no faster than the returned seconds. Early polls get `429 slow_down` with `Retry-After`, increasing the interval by five seconds. Back off on timeouts.
-- Verify both proofs before revealing state. Return `404 pairing_unavailable` for a mismatch, `403 pairing_denied` for denial or a revoked approver and `410 pairing_expired` at the deadline. Stop polling on terminal errors.
-- On approval, recheck the approver's authority, consume the request and activate the device atomically. Return `201 {"accountId":"a1","deviceId":"d2","grants":["read","entries"],"timeZone":"America/Los_Angeles"}`. Concurrent or repeated redemption cannot issue another credential. On `409 already_consumed` or lost success, check `GET /session` using the persisted secret before restarting.
+**Admit the member.** Recheck the approving owner, reservation and current epoch. The owner uses the chosen protocol to add the verified member. Atomically record the membership transition and encrypted welcome at the expected epoch. Reject a competing transition and let the owner refresh and re-evaluate. Require authenticated membership policy changes originating from an authorized owner. No relay-only grant can authorize a group change. The requester verifies the welcome and sponsor, installs the authenticated history snapshot and catches up before reporting sync complete. Persist protocol state and delivery acknowledgements durably. Never leave an expired or denied pairing with access to group secrets.
 
 Limit bootstrap and pairing starts to five per minute per source address, lookup and decision failures to five per ten minutes per owner and address, and invalid redemptions per address and request. Apply a deployment-wide cap too. Use server time and return `429` with seconds to wait. Expire abandoned reservations. Never let an unauthenticated failure revoke a working device.
 
 ### Revoke a device
 
-`GET /devices` requires `manage` and returns `200 {"devices":[{"deviceId":"d2","label":"Laptop","kind":"cli","grants":["read","entries"],"pairedAt":"2027-01-04T16:03:00Z","revokedAt":null}]}` (one example row). Include source bindings when applicable. `DELETE /devices/d2` by an owner returns `204` even if already revoked in this account. Foreign and unknown IDs return `404`. Permit self-revocation after a recovery warning. Invalidate pending approvals by that device and reject future API access immediately. Do not delete its entries. A lost device with a usable passkey may regain access, so review passkeys separately.
+An owner lists opaque device IDs, public identities, pairing dates, grants and revocations through `GET /devices`. Resolve labels from encrypted records. `DELETE /devices/d2` is idempotent for this account. Return `404` for unknown or foreign IDs. Block the removed credential and its unredeemed approvals immediately. Freeze application uploads until the owner-authenticated removal and key rotation are committed. A disconnected owner must catch up before completing removal. Display “Rotation pending” until remaining clients can verify the transition. A stale stream can expose old ciphertext during its token lifetime. No subsequent data may be protected with the old group state. Keep historical records and warn that prior copies cannot be erased. Review passkeys separately.
 
 ## Optional passkeys
 
-Use a maintained [WebAuthn](https://www.w3.org/TR/webauthn-3/) verifier at the stable HTTPS origin. Passkeys recover owner access through the web client. CLI, MCP and import processes can continue using device codes. A passkey never signs an ordinary entry or unlocks the offline store.
+Use a maintained [WebAuthn](https://www.w3.org/TR/webauthn-3/) verifier at the stable HTTPS origin. Passkeys authenticate a web session. A new device still needs verified group admission to read or administer the dataset. CLI, MCP and import processes can continue using device codes. A passkey never signs an ordinary entry or unlocks the offline store.
 
 | POST route | Request | Success |
 | --- | --- | --- |
-| `/passkeys/register/options` | Owner bearer and `{"label":"Personal key"}` | `200` with ceremony ID and creation options |
-| `/passkeys/register/finish` | Same owner device and creation result | `201 {"credentialId":"k1","label":"Personal key"}` |
-| `/passkeys/login/options` | Anonymous `{"deviceId":"d3","secret":"S3","kind":"web","label":"New phone"}` | `200` with ceremony ID and request options |
-| `/passkeys/login/finish` | Assertion and proof of the pending device secret | `201` with the owner binding for `d3` |
+| `/passkeys/register/options` | Owner bearer and `{}` | `200` with ceremony ID and creation options |
+| `/passkeys/register/finish` | Same owner device and creation result | `201 {"credentialId":"k1"}` |
+| `/passkeys/login/options` | Anonymous `{"deviceId":"d3","secret":"S3","kind":"web"}` | `200` with ceremony ID and request options |
+| `/passkeys/login/finish` | Assertion and proof of the pending device secret | `201` with a pending relay session for `d3` |
 
 Example login options followed by the finish body. Encode binary fields as unpadded base64url.
 
@@ -110,33 +97,33 @@ Example login options followed by the finish body. Encode binary fields as unpad
 
 Registration uses the same outer `ceremonyId` and `credential` fields with a creation response containing `clientDataJSON` and `attestationObject`. Request discoverable credentials, required user verification, an opaque stable account user handle and no identifying attestation. Exclude existing credentials. Login omits the allow list. Resolve the account from the stored credential and matching handle.
 
-Bind a fresh random challenge to purpose, pending device or owner session, origin and RP ID for two minutes. Consume once atomically. Verify ceremony type, challenge, exact origin, RP ID hash, presence, verification and attestation or assertion as appropriate. Reject cross-origin ceremonies, duplicate registration and revoked credentials. Store only public credential material and lifecycle metadata server-side. Rate limit options and finishes. Return generic `401 ceremony_failed` on failed proof, expiry or replay. After a lost login response check the new session. `GET /passkeys` lists credential IDs, labels and creation dates for owners. Owner `DELETE /passkeys/k1` returns `204` and prevents future logins without revoking existing devices.
+Bind a fresh random challenge to purpose, pending device or owner session, origin and RP ID for two minutes. Consume once atomically. Verify ceremony type, challenge, exact origin, RP ID hash, presence, verification and attestation or assertion as appropriate. Reject cross-origin ceremonies, duplicate registration and revoked credentials. Store only public credential material and lifecycle metadata server-side. Rate limit options and finishes. Return generic `401 ceremony_failed` on failed proof, expiry or replay. After a lost login response check the new session. `GET /passkeys` lists credential IDs and creation dates for owners. Owner `DELETE /passkeys/k1` returns `204` and prevents future logins without revoking existing devices.
 
 ## Downloads and authorization
 
-With a device bearer, `POST /sync/token` takes `{}` and returns `200`.
+Allow an active device to download its account's ordered encrypted envelopes and authorized membership messages only. Derive account scope from authentication at every boundary. Restrict an unadmitted device to its own enrollment exchange. Never replicate bearer verifiers, passkey records or other devices' welcome material in the application stream.
 
-```json
-{"endpoint":"https://sync.habit.example","token":"signed-download-token","expiresAt":"2027-01-04T16:08:00Z"}
-```
-
-Issue a signed token for at most 300 seconds. Pin the replication endpoint, issuer, audience, verification keys and allowed algorithm. These example claims cover 16:03 to 16:08 UTC on January 4, 2027.
-
-```json
-{"iss":"https://habit.example","aud":"habit-sync","sub":"a1","device_id":"d2","iat":1799078580,"exp":1799078880}
-```
-
-Use the authenticated subject as account ID on **every** [sync stream](https://docs.powersync.com/sync/streams/parameters), including nested records and tombstones. Never accept a caller's account filter as proof. No device, passkey, ceremony, receipt or secret tables in streams. Give replication only the required read access. The API rejects download tokens as device credentials. Never send a device bearer to the sync host.
-
-Refresh through Habit before expiry. Require the service to stop delivery at expiry even on an open stream. Budget at most five minutes of residual read access after revocation, including clock tolerance. Measure connected and reconnecting sessions. If the prototype cannot enforce that bound, require a disconnect mechanism or change the design before adoption. A failed renewal pauses replication and leaves local data intact.
-
-Read goals, due tasks and history through the shared local client. The replication adapter owns checkpoints and upload delivery. There is no separate Habit pull cursor or REST endpoint for derived scores.
+If a separate replication service is selected, issue a scoped download token via `POST /sync/token`. Pin its endpoint, audience, issuer, verification keys and allowed algorithm. Limit the lifetime to 300 seconds including clock tolerance. Test that an open stream also stops. Reject download tokens as API credentials. Never send device bearers to a replication host. The adapter owns delivery checkpoints. A client additionally tracks the highest contiguous verified application sequence.
 
 ## One atomic write contract
 
-`POST /writes` with a device bearer carries one ordered transaction from the client SDK. Use an account-scoped `operationId` for the whole transaction and client-generated `version` IDs for each resulting record. A create requires `expectedVersion:null`. A replacement compares the current version under lock. Keep versions opaque and never reuse them. Offline operation B can name the version produced by pending A. Do not combine unrelated user actions into one transaction.
+`POST /writes` carries an authenticated encrypted transaction. An illustrative transport envelope follows. Use the chosen protocol's encoding and authenticated metadata binding for the final wire format.
 
-### Create a goal and record an event
+```json
+{"protocol":1,"deviceId":"d2","epoch":4,"operationId":"op2","message":"BASE64URL_PROTECTED_MESSAGE"}
+```
+
+Bind deployment, account, sender, epoch, operation ID and protocol version to the protected message. Check the sender against the authenticated installation. Reject unknown envelope fields, unsupported versions, excessive size, unauthorized senders and out-of-date epochs. Limit application envelopes to 1 MiB. After authorization, check for an existing receipt before rejecting a stale epoch. Atomically append the immutable bytes and assign the next account sequence.
+
+```json
+{"operationId":"op2","status":"stored","sequence":42}
+```
+
+A receipt records durable storage only. A client verifies the protected message and sender's historical grants, decrypts, and validates the ordered changes against its domain state. The entire transaction applies or none of it does. Limit the decoded transaction to 100 changes. All versions, expected versions, activity dates, provider keys, error paths and domain records below are **inside the ciphertext**.
+
+### Client transaction examples
+
+Use a random operation ID per transaction and never reuse record versions. A create requires `expectedVersion:null`. A correction names the current version, including one produced offline by an earlier pending operation. Do not combine unrelated actions.
 
 With `goals`, create the stable goal and its first immutable revision together. The resulting version belongs to the goal timeline.
 
@@ -159,7 +146,7 @@ With `goals`, create the stable goal and its first immutable revision together. 
 }
 ```
 
-With `entries`, log once. The wire entry omits `accountId`. The server fills it from the bearer and rejects an owner override anywhere in a write.
+With `entries`, log once. Clients derive the account from the verified group and reject an owner override.
 
 ```json
 {
@@ -174,12 +161,6 @@ With `entries`, log once. The wire entry omits `accountId`. The server fills it 
     }
   }]
 }
-```
-
-Return `200` only after durable commit. Results follow request order.
-
-```json
-{"operationId":"op2","status":"accepted","results":[{"id":"e1","version":"ev1"}]}
 ```
 
 Another brush uses a new operation, entry and version. Undo just the first with the following transaction.
@@ -200,40 +181,19 @@ Validate against account-owned state including earlier changes in the transactio
 
 ### Receipts and conflicts
 
-Authenticate and check grants before looking up receipts. Serialize claims on `(accountId,operationId)`. Compare the entire canonical JSON request, including order of changes, ignoring object key order and whitespace. Store a digest and final result with the accepted transaction. Keep receipts and tombstones for the life of the account while offline retries are unbounded. Same payload returns the original status and body even after later edits. Different payload returns `409 operation_reused`. Never regenerate timestamps or versions during transport retries.
+Deduplicate on `(accountId,operationId)`. Return the original receipt for an identical authenticated envelope. A changed sender or different protected bytes yield `409 operation_reused`. Retain receipts while offline retries are unbounded. Retry the exact persisted bytes after timeouts. After a verified epoch change, first establish that a pending old envelope was never committed and cannot be accepted under the old epoch. Only then protect the intent again using the new group state. Never rewind the library's state.
 
-For a well-formed authorized transaction that fails domain checks, roll back **all** changes and persist its rejected result and attempted payload for review before returning a terminal response. Within the account, allow review only by the originating device or an owner. Only owners can dismiss a conflict involving a manual change. Avoid retaining untrusted authentication bodies. A competing weight correction returns the following `409` response.
+Replay by contiguous sequence, never by arrival time. Preserve the first valid result and keep competing changes as local proposals. Every trusted client derives the same rejection and proposal identifier from the originating operation. For example, a stale correction yields `version_conflict` locally. Other local results include `window_occupied`, `revision_changed`, `origin_exists` and `manual_change`. There are no plaintext conflict routes.
 
-```json
-{
-  "error":{"code":"version_conflict","requestId":"q7","changeIndex":0,"path":"/changes/0/expectedVersion"},
-  "operationId":"op7","conflictId":"cf1",
-  "current":{"id":"weight1","version":"wv3","retracted":false}
-}
-```
-
-- `409 version_conflict` covers concurrent changes to entries, rows, metrics or goal timelines and edit versus retract. `409 window_occupied` identifies the live entry already in a singleton window. `409 revision_changed` flags a previously valid log displaced by a schedule edit. Never silently move a log to today or credit both proposals.
-- Save the attempted transaction and reason durably on the client **before** completing a permanently rejected queue item. Restore accepted state through replication. Mark dependent edits for review if their base never committed. Continue unrelated uploads. Exclude rejected proposals from scores. On a failed local review save, keep the queue item.
-- `GET /conflicts/cf1` returns `200` with `{conflictId, attempted, current, status}` where `attempted` is the original transaction and `current` is the latest record with version or tombstone. Owners can list open IDs via `GET /conflicts`. To keep the accepted state, `POST /conflicts/cf1/dismiss` with `{}` returns `204`. To apply a reviewed change, send a new transaction with top-level `resolves:"cf1"`, a fresh operation ID and the current version. Check review rights, matching affected records and normal grants again. Close the conflict atomically on success. A second race remains reviewable. To accept an imported correction after a manual change, an owner submits the reviewed entry as a manual edit. For reassignment preserve the activity date and choose a valid task explicitly.
+Save the proposal, dependent edits and checkpoint atomically. Continue with unrelated work. An owner can dismiss a proposal or submit a replacement with a fresh operation ID, `resolves` reference and expected current version, all encrypted. Check grants again during replay. Preserve the original activity date on reassignment. Never count a rejected proposal.
 
 ### Error handling
 
-Use a stable machine code and request ID. Optional fields identify the first offending change and JSON Pointer. Never echo secrets, unrelated account IDs or raw exceptions. A missing required field returns `422` with the field path.
-
-```json
-{"error":{"code":"required_field","requestId":"q8","changeIndex":0,"path":"/changes/0/entry/values/kcal"},"operationId":"op8"}
-```
-
-| HTTP and example code | Client action |
-| --- | --- |
-| `400 invalid_request`, `413 too_large`, `415 unsupported_media_type` | Reject malformed input before mutation. Cap a transaction at 100 changes and 1 MiB. Retain failed work locally for correction. |
-| `401 invalid_device`, `403 insufficient_grant` | Stop protected uploads, keep the queue and request reauthorization. Never bootstrap a replacement automatically. |
-| `404 not_found` | Unknown and inaccessible resources are indistinguishable. For embedded references use `422 invalid_reference` without disclosing ownership. |
-| `409` conflict or reused operation | Review as above. Treat key reuse with changed input as a client error. |
-| `422 unsupported_schema`, `422 required_field` | Keep the attempted edit. Upgrade or correct before submitting a new operation. |
-| `429 rate_limited`, `503 unavailable`, other 5xx, timeout or lost response | Honor `Retry-After`, otherwise use bounded exponential backoff with jitter. Retry the identical transaction. Never acknowledge an uncertain commit. |
-
-Pairing and ceremony errors use the route-specific behavior above. The client may keep saving offline during an outage. Report local durability, server acceptance and download freshness separately.
+- Malformed envelopes and size errors return `400` or `413`. Preserve the intent for local review.
+- Invalid credentials or coarse permissions return `401` or `403`. Pause delivery and retain local work.
+- A membership change returns `409 epoch_changed`. Refresh verified membership and reconcile receipts before retrying. Treat conflicting operation IDs as errors.
+- Rate limits, outages and unknown commit outcomes require backoff and exact replay. Keep decrypted data out of logs, errors and diagnostics. Return only explicitly requested fields to authorized tools.
+- An invalid application payload is a local review decision. A missing or unverifiable protocol transition pauses the stream for repair.
 
 ## CLI and stdio MCP
 
@@ -256,13 +216,13 @@ For a weekly workout, `habit_log` takes the following arguments and returns the 
 {"entryId":"lift1","operationId":"op9","version":"lv1","status":"saved_locally","pending":1,"lastSyncedAt":"2027-01-05T20:00:00Z"}
 ```
 
-Compute the Monday window start from the local revision. Check locally cached grants before queuing tools and commands, then enforce current grants at upload. Require an explicit key for automated mutations. In the local transaction map `(account,installation,key)` to normalized caller arguments and the generated operation, IDs and timestamps. On repeat return the original IDs and latest known status. Compare caller inputs before generating defaults. Reject changed arguments with `key_reused`. Keep this mapping across process exits. Keys do not deduplicate independent installations. Use the same profile to retry. CLI exit zero means the requested local save succeeded. An explicit sync with pending work, a rejected edit or missing authorization exits nonzero. MCP reports failures with `isError:true` and a safe code. Never describe a local save as replicated.
+Compute the Monday window start from the local revision. Check locally cached grants before queuing tools and commands, then verify signed membership policy on every receiving client. Require an explicit key for automated mutations. In the local transaction map `(account,installation,key)` to normalized caller arguments and the generated operation, IDs and timestamps. On repeat return the original IDs and latest known status. Compare caller inputs before generating defaults. Reject changed arguments with `key_reused`. Keep this mapping across process exits. Keys do not deduplicate independent installations. Use the same profile to retry. CLI exit zero means the requested local save succeeded. An explicit sync with pending work, a rejected edit or missing authorization exits nonzero. MCP reports failures with `isError:true` and a safe code. Never describe a local save as replicated.
 
 ## Lose It! as an independent client
 
 Deploy `apps/loseit` separately. Use a fake provider until authorized access, stable identifiers, dates, units and correction semantics are verified. Start with one-way import only. Keep provider tokens, mappings and cursors exclusively in the connector. Habit needs no provider SDK, special endpoint, database grant or scheduled job. Manual entry works when the connector is absent.
 
-Pair with the same start request using `kind:"connector"`, `grants:["read","import"]` and `sourceId:"s1"`. Show and bind the source in the approval and session. Allocate an opaque stable ID per linked provider account and reuse it on re-pairing. Recover it from the owner's device inventory after reinstall. Verify the linkage before reuse. Never use an email or provider token as an identifier.
+Use the same verified pairing with `kind:"connector"` and `grants:["read","import"]`. Bind an opaque source ID to the device in authenticated encrypted policy. Allocate a stable ID per linked provider account. Reuse it after re-pairing only after verifying the linkage. Never use provider tokens or email addresses as IDs.
 
 Read the replicated calendar and definitions. This local mapping uses a daily one-per-window intake goal and an events-mode Wednesday weigh-in.
 
@@ -273,7 +233,7 @@ Read the replicated calendar and definitions. This local mapping uses a daily on
 ]}
 ```
 
-Resolve the revision for the source date. Check mode, metric identity, canonical units, required fields and schedule. Convert only known units at fixed precision. Stop for remapping on incompatibility. Hold ambiguous dates, missing IDs and off-schedule readings for review. A Wednesday observation fetched Thursday stays on Wednesday. A daily snapshot of 1,850 kcal becomes an ordinary `POST /writes` request.
+Resolve the revision for the source date. Check mode, metric identity, canonical units, required fields and schedule. Convert only known units at fixed precision. Stop for remapping on incompatibility. Hold ambiguous dates, missing IDs and off-schedule readings for review. A Wednesday observation fetched Thursday stays on Wednesday. A daily snapshot of 1,850 kcal produces the following local transaction before encryption.
 
 ```json
 {
@@ -292,25 +252,17 @@ Resolve the revision for the source date. Check mode, metric identity, canonical
 
 Only an importer can attach a new origin. A correction must keep the same source, external key and task. Require its bound source, forbid confirmation, retraction, goal changes and edits to manual entries. Enforce unique `(accountId,sourceId,externalKey)` even across devices and tombstones. Weight uses a key like `weight:observation-482`, so two readings on one day can coexist. Preserve the provider occurrence instant when available.
 
-1. Retry lost delivery with the exact operation. On a later scan, skip an unchanged normalized observation. A competing create for the same key gets `409 origin_exists` with the existing ID and version. Refresh and compare before deciding whether to correct. Never count the duplicate.
+1. Retry lost delivery with the exact operation. On a later scan, skip an unchanged normalized observation. A competing create for the same key produces a local `origin_exists` result with the existing ID and version. Refresh and compare before deciding whether to correct. Never count the duplicate.
 2. For a corrected 1,910 kcal total, resend the full entry with `values:{"kcal":1910}`, same origin and entry ID, `expectedVersion:"fv1"`, new version `fv2`, new operation `op11` and `confirmed:false`. Replace the snapshot. Never add the two totals.
-3. Check for intervening manual edits, confirmation or retraction on the server even if the connector has already refreshed. Return `409 manual_change` for owner review. A different manual entry occupying the task yields `window_occupied`. Never auto-resurrect a deletion or infer deletion from a missing provider page.
+3. Check for intervening manual edits, confirmation or retraction during client replay even if the connector has already refreshed. Raise `manual_change` for owner review. A different manual entry occupying the task yields `window_occupied`. Never auto-resurrect a deletion or infer deletion from a missing provider page.
 4. Advance the local provider cursor only after every observation through it is durably queued, known unchanged or durably held for review. Keep operation links until acceptance or resolution. A crash before cursor persistence can replay the page safely. No write-back to the provider.
 
 ## Contract tests before release
 
-Run the same write fixtures through browser and Node adapters against two synthetic accounts. Use a controllable server clock and inject failures at transaction boundaries. These complement the [storage prototype checks](02-sync.md#prototype-exit-checks).
+Run the [encrypted sync exit checks](02-sync.md#prototype-exit-checks) against two synthetic accounts in browser and Node. Inject crashes before and after every durable boundary.
 
-| Exercise | Required observation |
-| --- | --- |
-| Cold offline launch after installation, create goal and event, restart, drop bootstrap response | One local event survives. Replaying enrollment creates one owner and uploads the original IDs once. Wrong secret cannot claim it. |
-| Pair into account B with pending work in A | B starts in its own store. Neither queued changes nor idempotency keys cross accounts. |
-| Guess a user code, poll early, deny, expire, swap secrets, race two approvals and redemptions | Throttling and terminal codes match the contract. No access from the user code alone. At most one account binding. Lost success recovers through session lookup. |
-| Revoke during approval, upload, receipt replay and an open download | No new authorized operation after revocation commits. Renewal fails. Measure last delivered row within 300 seconds. Offline copy remains readable. |
-| Replay a challenge, change origin or RP ID, omit verification, use a revoked key | No new device. A valid second key still restores access and leaves other devices independently revocable. |
-| Forge an account field, use a foreign revision, inspect another account's conflict, change stream parameters, swap token audiences | No foreign data or mutation. Missing and foreign references give identical errors. |
-| Commit metric, goal and invalid entry together, then send an unrelated valid edit | No partial records. Error points to the bad change. A crash before review persistence does not lose the failed edit or duplicate the next one. |
-| Drop a write response, edit again, retry original, then alter its body | Exact retry returns the first receipt. Changed retry fails. Two distinct brushes score 2/2, retracting one restores 1/2. |
-| Race two corrections, a row edit against undo, two singleton creates and two timeline revisions | One winner per race. Losing proposals remain reviewable. Only accepted records score. Resolution uses a fresh version check. |
-| Exit CLI after offline save, retry the key after restart, repeat through MCP on its own profile | One entry per intended action. Changed arguments fail. Read-only profiles cannot write. No secret appears in output, logs or tool schemas. |
-| Replay provider pages across restart and re-pair, correct a total, then confirm manually | One unconfirmed total before confirmation. Next provider change requires review. Distinct weight IDs survive. Wrong source, unit drift and off-day readings cannot silently change history. |
+- Drop bootstrap and pairing responses, substitute join packages, change grants, race decisions, deny or expire requests, and replay passkey challenges. Verify that no unauthorized member receives keys.
+- Attempt cross-account reads and uploads. Verify throttling, revocation, rotation, receipt isolation and the stream expiry bound. An authenticated session without group access cannot read content.
+- Retry a committed envelope after losing its receipt. Change the bytes under the same ID. Verify one stored copy, rejection of changed bytes and no duplicate credit.
+- Queue an invalid domain transaction from an enrolled client followed by a valid one. Check the relay can store both and every trusted client rejects the first without partial application.
+- Test CLI and MCP restart, connector replay and manual edits. Check that credentials, key material and provider identifiers never appear in routing fields or logs.

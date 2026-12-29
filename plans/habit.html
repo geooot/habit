@@ -1731,7 +1731,7 @@
           ${title('Paired devices', `<small>${devices.length} paired</small>`)}
           ${group(devices.map((d, i) => settingRow(d.emoji, d.name, d.detail, i ? 'device:' + i : null)).join('') + `<div class="row">${button('pair', 'Pair a device', icon('plus', 18) + 'Pair a device', 'link pair')}</div>`)}
           ${title('Account & data')}
-          ${group(settingRow('🔑', 'Passkey', sync.passkey ? 'Demo passkey added' : 'Recover access on a new device', 'passkey') + settingRow('📦', 'Export data', 'Download goals and entries as JSON', 'export'))}
+          ${group(settingRow('🔑', 'Passkey', sync.passkey ? 'Demo passkey added' : 'Sign in on a new device', 'passkey') + settingRow('📦', 'Export data', 'Download unencrypted demo JSON', 'export'))}
         </div>`
         )
       }
@@ -1893,7 +1893,7 @@
             }
             openSheet(
               'Pair a device',
-              `<p>Use the code from the new device, then confirm its name before granting access.</p>
+              `<p>Enter the code from the new device, then compare the verification phrase on both screens.</p>
               <p class="sub">Demo only. Use this sample code.</p>
               <div class="block device-code">482 719</div>
               ${button('review-pair', 'Review sample device', 'Use sample code', 'primary wide')}`,
@@ -1904,7 +1904,7 @@
             dialog.close()
             openSheet(
               'Allow this device?',
-              `<p>Safari on iPad will be able to read and update your goals and entries.</p>
+              `<p>Safari on iPad will be able to read and update your full history, including notes. Only approve if both screens show the same phrase.</p><p class="block device-code">lake · pine · pear</p>
               <p class="sub">Demo pairing · No device will connect.</p>
               ${button('approve-pair', 'Approve pairing', 'Approve pairing', 'primary wide')}`,
               'approve-panel',
@@ -1919,7 +1919,7 @@
           case 'passkey':
             openSheet(
               'Passkey',
-              `<p>Use a passkey to sign in if you lose your paired devices.</p>
+              `<p>A passkey lets you sign in. To read your history, you also need a trusted device or an encrypted backup and its recovery key.</p>
               <p class="sub">This demo does not access your device credentials.</p>
               ${button('demo-key', 'Toggle demo passkey', sync.passkey ? 'Remove demo passkey' : 'Add demo passkey', 'primary wide')}`,
               'key-panel',

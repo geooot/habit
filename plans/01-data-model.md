@@ -208,7 +208,7 @@ Use one shared projection for the week strip, expanded month, CLI and MCP. Input
 
 ## Storage and clients
 
-See the [sync plan](02-sync.md) for account ownership, device approval, replication and conflict handling. Each app uses the same definition and entry API. A connector discovers user-selected field IDs and supplies ordinary entries with optional source identifiers. The domain has no provider-specific record types.
+See the [sync plan](02-sync.md) for account ownership, device approval, replication and conflict handling. Each app uses the same definition and entry API. A connector discovers user-selected field IDs and supplies ordinary entries with optional source identifiers. The domain has no provider-specific record types. These records exist in plaintext only inside authorized clients. Each client verifies and applies transactions locally. The relay stores encrypted envelopes and never enforces habit rules.
 
 ## Acceptance cases for the first implementation
 
@@ -226,4 +226,4 @@ See the [sync plan](02-sync.md) for account ownership, device approval, replicat
 | Two clients each log one brush offline, one retries | Both converge to 2/2. Undoing one specific entry on either client restores 1/2. |
 | Wednesday weigh-in entered Thursday | Wednesday gets credit, Thursday does not. Reimporting the same observation leaves one point. |
 | Raise weekly cardio target from 120 to 150 midweek | This week still uses 120. Next week uses 150. Old charts show the original targets. |
-| Two clients correct the same weight offline | One accepted value appears in the chart. The other remains available to resolve without creating a second measurement. |
+| Two clients correct the same weight offline | Both clients replay the same verified order. One accepted value appears in the chart. The other remains available to resolve without creating a second measurement. |

@@ -14,12 +14,14 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 }
 
 try {
-  const { initial, save } = await openPreview()
+  const { initial, save } = await openPreview(() => {
+    root.textContent = 'Close other Habit tabs to finish upgrading local storage.'
+  })
+  root.textContent = ''
   render(() => <App initial={initial} onChange={save} />, root)
-} catch (error) {
-  console.error(error)
+} catch {
   root.role = 'alert'
   root.textContent = window.isSecureContext
-    ? 'Could not open Habit. Check that this browser allows site storage, then reload.'
+    ? 'Could not open your local records. Check site storage and reload. Do not clear site data.'
     : 'Open Habit over HTTPS or on localhost to use local storage and offline features.'
 }

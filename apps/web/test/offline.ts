@@ -1,3 +1,4 @@
+import { createCountGoal, createSnapshot, dayView, logCheck } from '@habit/client'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -98,5 +99,98 @@ test(
     await button(reopened, 'Show month').click()
     await button(reopened, 'Close month').click()
     assert.deepEqual(errors, [])
+  },
+)
+
+test(
+  'upgrades a plaintext journal atomically and refuses to reset unreadable data',
+  { timeout: 30000 },
+  async (t) => {
+    const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
+    t.after(() => server.close())
+    const url = server.resolvedUrls!.local[0]
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
+      channel: process.env.CHROME ? undefined : 'chrome',
+    })
+    t.after(() => browser.close())
+    const page = await browser.newPage()
+    page.setDefaultTimeout(5000)
+    await page.clock.setFixedTime(new Date('2027-01-06T15:40:00Z'))
+    await page.goto(url + 'manifest.webmanifest')
+    const date = '2027-01-06'
+    const profile = { accountId: 'migration-test', timeZone: 'UTC' }
+    const goal = createCountGoal(createSnapshot(profile.accountId, profile.timeZone), {
+      title: 'Private goal',
+      emoji: '🎯',
+      target: 2,
+      start: date,
+      weekly: false,
+    })
+    const log = logCheck(goal, dayView(goal, date).daily[0], date, { note: 'Private note' })
+    await page.evaluate(
+      async ({ profile, ops }) => {
+        const open = indexedDB.open('habit-local-preview', 1)
+        open.onupgradeneeded = () => {
+          open.result.createObjectStore('profile')
+          open.result.createObjectStore('journal')
+        }
+        await new Promise<void>((resolve, reject) => {
+          open.onerror = () => reject(open.error)
+          open.onsuccess = () => {
+            const tx = open.result.transaction(['profile', 'journal'], 'readwrite')
+            tx.objectStore('profile').put(profile, 'home')
+            ops.forEach((op, i) => tx.objectStore('journal').put(op, i + 1))
+            tx.oncomplete = () => {
+              open.result.close()
+              resolve()
+            }
+            tx.onabort = () => reject(tx.error)
+          }
+        })
+      },
+      { profile, ops: [goal.lastOperation, log.lastOperation] },
+    )
+    await page.goto(url)
+    await page.getByText('1 of 2', { exact: true }).waitFor()
+    await page.reload()
+    await page.getByRole('button', { name: 'Private goal', exact: true }).click()
+    await page.getByText('Private note', { exact: true }).waitFor()
+    const inspected = await page.evaluate(async () => {
+      const open = indexedDB.open('habit-local-preview')
+      return new Promise((resolve, reject) => {
+        open.onerror = () => reject(open.error)
+        open.onsuccess = () => {
+          const db = open.result
+          const tx = db.transaction(['profile', 'journal', 'keys'], 'readwrite')
+          const home = tx.objectStore('profile').get('home')
+          const key = tx.objectStore('keys').get('local')
+          const journal = tx.objectStore('journal')
+          const records = journal.getAll()
+          // Simulate a broken storage restore without altering any saved records.
+          tx.objectStore('keys').delete('local')
+          tx.oncomplete = () => {
+            const all = [home.result, ...records.result]
+            db.close()
+            resolve({
+              extractable: key.result.extractable,
+              encrypted: all.every(
+                (r) =>
+                  Object.keys(r).sort().join(',') === 'ciphertext,format,iv' &&
+                  r.ciphertext instanceof ArrayBuffer &&
+                  r.iv.length === 12,
+              ),
+              count: records.result.length,
+              distinct: new Set(all.map((r) => r.iv.join(','))).size,
+            })
+          }
+          tx.onabort = () => reject(tx.error)
+        }
+      })
+    })
+    assert.deepEqual(inspected, { extractable: false, encrypted: true, count: 2, distinct: 3 })
+    await page.reload()
+    await page.getByText(/Could not open your local records/).waitFor()
+    assert.equal(await page.getByRole('button', { name: 'Create goal' }).count(), 0)
   },
 )

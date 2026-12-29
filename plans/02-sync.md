@@ -1,62 +1,71 @@
-# 02 · Offline storage and sync
+# 02 · Offline storage and encrypted sync
 
-**First candidate for a prototype: PowerSync with self-hosted Postgres.** The main selection criterion is whether both an installed iPhone PWA and a short-lived Node CLI can save offline, exit, reopen and converge through the same Habit API. Test that before committing to a database. The extra service and browser SQLite runtime are the main costs.
+**Only trusted clients should be able to read habit data.** Each installation works offline. A self-hosted service authenticates devices, relays key agreement messages and durably orders opaque encrypted operations. PostgreSQL is optional infrastructure for the relay. Neither a database administrator nor a backup operator should need a content key.
 
-## Library fit
+**Status.** The web preview encrypts its local profile and journal. It has no network sync. The [earlier PowerSync trial](05-sync-prototype.md) used plaintext fixtures. Its queue and restart results are useful evidence, but it does not implement this design.
 
-| Option | Fit for Habit |
+## Trust boundary
+
+| Component | Responsibility and visibility |
 | --- | --- |
-| PowerSync | The [web SDK](https://docs.powersync.com/client-sdks/reference/javascript-web) and [Node SDK](https://docs.powersync.com/client-sdks/reference/node) both expose local SQLite. Its [write path](https://docs.powersync.com/handling-writes/write-path/concepts) queues edits and allows our API to authorize and validate uploads. [Self-hosting](https://docs.powersync.com/maintenance-ops/self-hosting/deployment-architecture) adds deployment and backup work. |
-| Dexie.js with Dexie Cloud | Attractive IndexedDB option for the phone. [Dexie Cloud](https://dexie.org/cloud) supports sync and self-hosting. Its documented [Node SDK](https://dexie.org/docs/cloud/sdk) provides REST access. We would still need to establish durable offline Node replication with equivalent behavior. |
-| Pocket DB and PocketBase | [Pocket DB](https://pocket-db.axfab.net/indexes.md) targets local file storage for Node and Electron. [PocketBase realtime](https://pocketbase.io/docs/api-realtime/) delivers server events. Neither documented interface covers the complete browser and Node offline round trip. |
-| PouchDB with CouchDB | Fallback if PowerSync proves too heavy. [Replication](https://pouchdb.com/guides/replication.html) handles disconnected document copies. Prototype account isolation, server-side validation and [competing revisions](https://pouchdb.com/guides/conflicts.html) before adopting it. |
+| Web, CLI, MCP and connector installations | Hold their own private keys. Agree on shared encryption state. Decrypt, authenticate, check permissions and validate [domain operations](01-data-model.md) before applying them. Compute all progress and conflicts locally. |
+| Habit relay | Authenticate and rate-limit accounts and devices. Handle approval, coarse grants, membership changes, receipt lookup, transaction ordering and encrypted catch-up. It sees opaque identifiers, public membership material, grant classes, ciphertext sizes, sequence numbers, network addresses and timing. |
+| Storage and replicas | Persist envelopes, encrypted snapshots, public enrollment material, revocations and receipts. Protect volumes and backups separately for metadata. No habit columns or plaintext search indexes. |
+| Caddy and Tailscale | Serve a stable private HTTPS origin. Require authenticated TLS for API requests, downloads, pairing and internal network hops. Never send keys or data in URLs or logs. |
 
-## Responsibilities
+Keep the home zone, units, goal names, activity dates, notes, workouts, provider identifiers, device labels, conflict details and history inside ciphertext. Account and operation IDs are random and reveal no habit identifiers. Enforce the same boundary in analytics, traces, dead letters and support bundles. A relay can still delay or withhold updates. A compromised client can disclose everything it can read. A compromised PWA host can ship hostile JavaScript on the next update. Restrict scripts, isolate the app origin and protect deployment credentials. Document that limit to users.
 
-- **Habit clients** use one TypeScript package for reads, validated writes, pairing and sync status. Use `@powersync/web` in the PWA and `@powersync/node` with a persistent file per installation in the CLI, MCP server and optional connector. Start from local data. Provide a sync command and distinguish “saved locally” from “accepted by server.”
-- **PowerSync** handles the local upload queue, retries, download checkpoints and distribution of authorized rows. Avoid a second app-level outbox or pull cursor. Use [Sync Streams with authenticated claims](https://docs.powersync.com/sync/streams/parameters) to select the account. Ignore caller-supplied account filters for authorization.
-- **Habit API** registers and pairs devices, issues short-lived sync tokens, serves the shared write endpoint and checks every operation against the [domain model](01-data-model.md). Use a stable HTTPS origin on Tailscale. Keep the database private.
-- **Postgres** stores accepted records, operation receipts and conflicts. Replicate calendar settings, metrics, goals, revisions and entries. Store query keys as columns and nested fields, values and groups as versioned JSON. Use the [SDK's JSON encoding](https://docs.powersync.com/client-sdks/advanced/custom-types-arrays-and-json) at the SQLite boundary. Keep passkeys, device secrets and pairing requests out of replicated tables.
+## Keys and pairing
 
-## Identity lifecycle
+Separate relay authentication, local storage protection and shared sync encryption. A bearer, a passkey assertion, a Tailscale identity and the short device code are never content keys.
 
-Start offline with local account and device IDs. On first connection register an anonymous owner, bind the dataset and issue a device credential. Local IDs alone confer no rights. When joining another account, open a separate local store and preserve any unsynced dataset until the user requests an import.
+1. **First launch.** Generate device-local storage protection offline. On enabling sync, create the first client identity and encrypted group locally. Register only public protocol material and authentication proofs with the service. Keep private state out of server configuration, the Nix store, backups of the relay and agent output.
+2. **Join.** A requester generates fresh device key material locally and submits a public join package. A short-lived code finds the request. An existing owner and requester verify the intended devices directly, using a QR exchange or the selected protocol's independently computed comparison value. Bind both public identities, deployment, account, requested grants and fresh session to that verification. The relay cannot supply the trusted comparison value. Abort a mismatch before sharing access. The owner authorizes the new member and the relay forwards the protocol's encrypted welcome.
+3. **History.** Give an approved installation a freshly encrypted, authenticated snapshot from a trusted client at a known sequence. Include the calendar, definitions, live entries, tombstones, versions, source keys, unresolved proposals, deduplication state and a membership checkpoint. Keep local credentials and pending private edits out. Verify the snapshot and replay subsequent envelopes before marking the new client current. The joining device needs explicit history transfer even when it can read new messages.
+4. **Revocation.** Immediately block the device's service access. Freeze uploads under the previous group epoch and commit removal through a surviving owner. Resume writes only after remaining clients have verified the new membership and rotated encryption state. A stale client can save locally, then catch up and encrypt pending changes for the current group. Never give a removed installation the new group state. Already downloaded history and old ciphertext remain accessible with old keys.
+5. **Recovery.** A passkey can restore a relay login. Reading the data also needs a trusted device or an independently protected recovery export created in advance. Start with encrypted offline exports and user-held recovery material, restored locally into a new group if all device keys are gone. No server key escrow. State the export date and possible loss of newer changes. Without a surviving device or usable export, the data is unrecoverable.
 
-A new client requests a short-lived code. A trusted client verifies the device label and approves it. Bind redemption to the initiating client, rate-limit attempts and consume the code once. An enrolled passkey can also authorize a new installation. Use the same flow for unattended clients during setup. Retain separate revocable device credentials outside synced data and agent output.
+Evaluate a maintained implementation of [Messaging Layer Security](https://www.rfc-editor.org/rfc/rfc9420.html) for asynchronous group membership, key agreement and authenticated messages. Follow the [MLS architecture](https://www.rfc-editor.org/rfc/rfc9750.html) when separating delivery from identity verification. Selection remains open. Require supported browser and Node bindings, safe durable state transitions, a reviewed identity verification flow and recovery tests. Do not invent a handshake or derive keys from the device code.
 
-Check revocation at each write and token renewal. An existing download token may remain usable until expiry. Test and document this interval. Revocation cannot erase prior offline copies. Without another device, passkey or backup, an anonymous account may be unrecoverable.
+## Local storage
+
+The [web preview](../apps/web/src/storage.ts) uses a non-extractable, per-installation [Web Crypto](https://www.w3.org/TR/webcrypto/) AES-GCM key in IndexedDB. Every profile and journal write uses a fresh [96-bit IV](https://developer.mozilla.org/en-US/docs/Web/API/AesGcmParams) and binds its storage location as authenticated data. A single transaction replaces legacy records and installs the key. There is no plaintext fallback. Browser storage may retain remnants of prior versions. Same-origin code can invoke the key, and a full browser profile or unlocked device is outside this protection. No portable key or hardware protection is assumed.
+
+For production, protect private protocol state, local indexes, pending changes, conflict proposals and snapshots too. Use the OS credential store on Node where available. Document unattended startup and require a separately provisioned secret if protected storage is unavailable. Test locked devices, deleted keys and interrupted upgrades. Never silently reset a store that cannot be opened.
 
 ## One write from start to finish
 
-1. Read the local goal revision, validate the entry and commit it in a local transaction. Carry a stable operation ID, expected record version and schema version with the queued change. Use client-generated version IDs so offline edits can reference earlier pending edits. Verify [metadata and previous-value tracking](https://docs.powersync.com/client-sdks/advanced/custom-types-arrays-and-json) in both SDKs.
-2. The SDK uploader sends the next transaction to the Habit API with the device credential. Derive the owner from authentication. Validate permitted operations, references and field types. Never execute arbitrary client SQL. Process related writes atomically.
-3. Store the accepted write and its receipt together. A retry with the same account, operation ID and payload returns the previous result. Reject reuse with a different payload. Let CLI and MCP callers supply an idempotency key so rerunning a command after a timeout does not log twice.
-4. Acknowledge after durable acceptance. Retry network or temporary server failures. For permanent validation failures or conflicts, durably save the attempted edit and reason for review before completing the queue item. Keep unrelated writes moving. On authorization failure, pause and retain local changes for reauthorization.
-5. Let the SDK reconcile accepted state. Recompute progress locally. On foreground, reconnect or explicit sync, show pending work, last successful sync and unresolved edits. Cache the PWA shell, workers and WASM for offline startup.
+1. Validate an intent locally. Commit the encrypted edit, its stable operation ID and its pending status together. Use client-generated versions, including references to prior local edits. Recompute the optimistic view immediately.
+2. On foreground, reconnect or explicit sync, verify membership changes and replay missing envelopes in relay order. Recheck grants. Use the protocol library to protect the whole transaction. Persist the exact outgoing bytes and updated protocol state atomically before transmission. After a crash, resume from that state. Never roll encryption state back with an old snapshot.
+3. The relay binds the authenticated sender, account and current epoch. It appends the opaque envelope once and stores its receipt in the same transaction. A timeout retries the exact bytes. Resolve uncertain receipts before re-encrypting stale work. The [API contract](04-api-auth.md) separates durable delivery from client acceptance.
+4. Clients verify sender membership and grants at the relevant epoch, authenticate, decrypt and validate the entire transaction in order. Apply all changes or preserve a local rejection. Commit the new protocol state, journal and checkpoint together. Pause on missing history or an unverifiable membership transition. Quarantine an invalid application operation without blocking unrelated valid edits.
+5. Rebase pending local edits onto the verified sequence. Show pending, stored by relay, applied locally and needs review separately. Check for gaps, duplicate operation IDs and rollback relative to the last trusted checkpoint. A fresh device needs a trusted checkpoint from its sponsor. A receipt alone cannot prove all peers received an update.
 
 ### Conflict rules
 
-- Distinct event IDs accumulate. Two offline brushes count twice. Extra checks cap at one goal completion.
-- For corrections and retractions, compare the expected version and retain deletion markers. Preserve both proposals when edits compete. Only the accepted value contributes until resolution. Treat repeated rows as part of the parent entry for the first release.
-- Enforce a unique live entry per account and task key in one-per-window mode. Concurrent manual and imported totals require review. Never sum snapshots.
-- Compare the goal timeline version when appending a revision. Keep a log that no longer fits a revised schedule available for reassignment with its original activity date.
-- Resolve by submitting a new operation against the current version. Keep rejected proposals separate from credited entries.
+Replay the same verified order on every client. A valid transaction at the expected version wins. Preserve stale proposals for review and use a new encrypted version-checked operation to resolve or dismiss them. Include each operation's author and historical authorization proof. Never discard a pending change on authorization failure.
 
-## Lose It! as an ordinary API client
+- Distinct event IDs accumulate. Undo retracts one event and retains its tombstone.
+- One live entry per task window is enforced after decryption. Concurrent manual and imported totals cannot add together. Treat repeated rows as part of their parent entry.
+- A schedule edit can displace a log. Preserve its original date for reassignment. Changes to the same timeline require an expected version.
+- For a [Lose It! client](04-api-auth.md#lose-it-as-an-independent-client), deduplicate source observations locally, including tombstones. Bind import rights to the approved source inside authenticated membership policy. Provider credentials, mappings and cursors stay on that client.
 
-Run `apps/loseit` independently. It pairs like the CLI, reads goal definitions through the client package and submits ordinary entry writes through the same API. It has no database access, privileged account or provider-specific server endpoint. Only this program stores provider credentials, mappings and import cursors.
+## Library fit
 
-1. Let the user map source data to goal, item and field IDs. Check units, schedule and current revision before writing. Stop for remapping on incompatible changes. Hold out-of-window observations for review rather than assigning a different day.
-2. Use a stable source ID for the linked provider account across reinstalls. Deduplicate by Habit account, source ID and external key. Namespace keys by data type. A daily total uses the source date. A weight reading uses its provider observation ID.
-3. Retry a delivery with the same operation ID. For a changed source value, issue a new version-checked correction to the same entry. Keep distinct weight readings, preserve source dates and leave daily totals unconfirmed until confirmed. Flag an intervening manual edit. Advance the import cursor only after a durable save.
-4. Verify authorized provider access and stable identifiers before enabling live import. Begin with one-way import. Treat write-back as a separate capability requiring support and loop prevention. Manual entry remains independent.
+Prefer a library for both key agreement and replication. Test their responsibilities separately.
+
+| Candidate | Evidence needed |
+| --- | --- |
+| [PowerSync](https://docs.powersync.com/client-sdks/reference/javascript-web) with Postgres | Reuse the [Node SDK](https://docs.powersync.com/client-sdks/reference/node), SDK queue and checkpoints if they support immutable encrypted envelopes, atomic local protocol state and account-filtered ordered catch-up. Measure service cost for a relay that never queries habit fields. |
+| [PouchDB](https://pouchdb.com/guides/replication.html) with CouchDB | Test the same encrypted work log, account isolation, ordering, retries and competing membership updates if PowerSync proves impractical. |
+| Lightweight relay with embedded storage | Compare operational simplicity on the homelab if neither library meets the contract. Reuse maintained encryption and storage libraries. Record the cost of owning ordering, replay and checkpoint logic. |
 
 ## Prototype exit checks
 
-- Install the Vite build on an iPhone. After a first load, force-quit, relaunch offline, create a custom metric and log a value. Repeat after a service worker update. Verify startup, migration, local persistence and reconnect with the app suspended between writes.
-- Pair a Node CLI, save offline and exit immediately. Restart with the same store. Disconnect during acknowledgement, then reconnect in both client orders. Prove no loss or double credit.
-- Race two corrections, delete against an edit, and submit an invalid entry followed by a valid one. Verify recovery, visible conflict data and continued sync.
-- Test two unrelated accounts and a revoked device for both uploads and downloads. Measure the stale-token window. Restore a backup into a fresh deployment and reconnect a stale client.
-- Run a fake connector through the public client API. Replay one daily total, update it and collide with a manual change. Confirm one credited entry and a reviewable conflict without provider-specific server code.
-
-Adopt PowerSync only after these checks pass. If deployment cost, iPhone durability or Node behavior fails the prototype, repeat the same tests with PouchDB before considering custom replication.
+- Install on iPhone over HTTPS. Force-quit, relaunch offline, log a value, suspend, update the shell and repeat. Restart Node immediately after a save. Verify encrypted persistence and exact-once credit in either reconnect order.
+- Pair by code and verify both identities. Test wrong-device approval, changed grants, replay, delayed welcome, missing keys and a fresh history transfer. Check that a passkey alone cannot decrypt a record.
+- Use distinctive synthetic goal, date, note and provider values. Inspect requests at TLS termination, relay tables, replication state, logs and backups. Verify no plaintext values or usable content keys are present. Test offline startup without a key and fail safely.
+- Race corrections, singleton writes, deletion and schedule revisions. Send a malformed application change followed by a valid one. Test wrong account, duplicate, missing and reordered envelopes. Compare all clients' projections and unresolved proposals.
+- Revoke a client during an open stream and while another client is offline. Measure token expiry, check removal and rotation, then verify the removed client cannot read subsequent data. Reconnect the survivor without losing its queue.
+- Restore a relay backup with a stale client and prove no silent rollback or key reuse. Restore an encrypted export separately without any server secrets. Test unrecoverable loss explicitly.
+- Run the fake connector through the same client API. Replay one daily total, update it and collide with a manual change. Verify one credited value and a reviewable conflict.

@@ -17,7 +17,7 @@ pnpm preview
 
 Open the localhost URL printed by Vite. Create **Brush teeth** with a target of two per day. Tap + once, then open the task to add a second check-in with difficulty and notes. Undo one check-in and reopen the app offline. The day ring should show half progress. A weekly goal uses the separate week indicator. Pull down on the day list to expand the month.
 
-This preview saves an anonymous profile and a local change journal in IndexedDB. Keep using the same browser and origin. Clearing site data removes the records. **There is no backup, account recovery or device sync yet.** Use test data. The offline shell requires localhost or HTTPS and a successful first load of the production build. The older [design prototype](plans/habit.html) has additional simulated screens.
+This preview encrypts the local profile and change journal in IndexedDB. It upgrades earlier plaintext records on first open. The non-extractable key stays in the same browser profile, so code running on the app origin can use it. Keep using the same browser and origin. Clearing site data removes the records. **There is no backup, account recovery or device sync yet.** Use test data. The offline shell requires localhost or HTTPS and a successful first load of the production build. The older [design prototype](plans/habit.html) has additional simulated screens.
 
 ## Development
 
@@ -26,7 +26,7 @@ This preview saves an anonymous profile and a local change journal in IndexedDB.
 - `CHROME="$(command -v google-chrome)" pnpm test:offline` builds the app and runs a mobile viewport test in a temporary Chrome profile. It stops the server, restarts Chrome offline and crosses local midnight.
 - `packages/domain` validates revisions and entries, generates calendar windows and computes tasks, scores and metric histories. `packages/client` creates local operations and replays them. `apps/web` contains the mobile UI and disposable storage adapter.
 
-The builder currently exposes daily and weekly check-in counts. The shared model also supports selected weekdays, intervals, typed metrics, repeated rows and aggregate targets. The [PowerSync experiment](prototypes/sync/) remains a separate workspace pending [device and recovery trials](plans/05-sync-prototype.md#remaining-gates).
+The builder currently exposes daily and weekly check-in counts. The shared model also supports selected weekdays, intervals, typed metrics, repeated rows and aggregate targets. The [sync design](plans/02-sync.md) calls for end-to-end encryption with client-managed keys. No cross-device key exchange or relay is implemented yet. The earlier plaintext [PowerSync experiment](prototypes/sync/) remains a separate workspace pending [device and recovery trials](plans/05-sync-prototype.md#remaining-gates).
 
 ## Nix
 
