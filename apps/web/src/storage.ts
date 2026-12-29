@@ -150,7 +150,12 @@ export async function openPreview(onBlocked: () => void) {
   // Install the new key and all replacement data in one transaction. An
   // abort (including quota failure) leaves the entire old installation usable.
   const tabs = typeof BroadcastChannel === 'function' ? new BroadcastChannel('habit-installation') : undefined
-  if (tabs) tabs.onmessage = () => window.location.reload()
+  // Routes and form fragments belong to the old installation.
+  function reopenHome() {
+    history.replaceState(null, '', '/')
+    window.location.reload()
+  }
+  if (tabs) tabs.onmessage = reopenHome
   async function replace(next?: Installation) {
     const fresh = await createStorageKey()
     const account: Profile = next
@@ -192,6 +197,7 @@ export async function openPreview(onBlocked: () => void) {
     ])
     db.close()
     tabs?.postMessage('replaced')
+    reopenHome()
   }
   return { initial, operations, state, write, introduction, remember, replace, recoveryKey }
 }

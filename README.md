@@ -49,7 +49,7 @@ If automatic sync is off, tap **Sync now** on both browsers, or choose **Listen 
 
 If pairing reports a signaling error behind a TLS proxy, check that both addresses reach the same process and the proxy passes WebSocket upgrades on `/signal/`. Tailscale Serve preserves the hostname and port. Leave `ORIGIN` unset to support both localhost and Tailscale. Setting it to an HTTPS origin restricts browser connections to that exact origin.
 
-The channel verification format changed to support different addresses. Update all clients together, including any CLI or storage peer. Open the PWA online. Habit refreshes open windows automatically once it has cached the update. Keep site data intact. Existing pairings and keys are preserved.
+The channel verification format changed to support different addresses. Update all clients together, including any CLI or storage peer. Open the PWA online. Once an update is cached, each window refreshes on its current screen. An open goal form, check-in form or dialog delays that window's refresh until you close it. Keep site data intact. Existing pairings and keys are preserved.
 
 Automatic sync reconnects visible browsers and checks for missed changes on launch, returning to the app and coming online. Keep both apps visible for live updates. It also checks paired sync-only devices on those events and after local edits. A last-sync time means one peer acknowledged durable storage. Other peers may still need to connect. Revocation takes effect as each device receives the new signed device list. Removing a device with read access rotates the content key. Previously downloaded copies remain readable on that device.
 

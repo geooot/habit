@@ -1,4 +1,4 @@
-const prefix = 'habit-preview:'
+const prefix = 'habit-shell:'
 const version = prefix + '__VERSION__'
 const assets = new Set(/* files */)
 
@@ -14,11 +14,14 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      for (const key of await caches.keys()) {
-        if (key.startsWith(prefix) && key !== version) await caches.delete(key)
+      const keys = await caches.keys()
+      // Older builds have no controllerchange handler. Only those windows need
+      // a worker-initiated navigation, which can't see the latest pushState URL.
+      const legacy = keys.filter((key) => key.startsWith('habit-preview:'))
+      const windows = legacy.length ? await self.clients.matchAll({ type: 'window' }) : []
+      for (const key of keys) {
+        if (legacy.includes(key) || (key.startsWith(prefix) && key !== version)) await caches.delete(key)
       }
-      // Only previously controlled windows need the new shell on upgrade.
-      const windows = await self.clients.matchAll({ type: 'window' })
       await self.clients.claim()
       // Start navigations without awaiting them. Their fetches wait for activation to finish.
       void Promise.allSettled(windows.map((client) => client.navigate(client.url)))

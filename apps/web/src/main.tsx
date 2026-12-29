@@ -6,6 +6,24 @@ import './style.css'
 
 const root = document.getElementById('habit')!
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  // A previously controlled tab needs the new shell. The first install can
+  // claim the page it just loaded without reloading it.
+  let controlled = !!navigator.serviceWorker.controller
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!controlled) {
+      controlled = true
+      return
+    }
+    // Reload from the tab to keep its current route, including local fragments.
+    const editing = () => document.querySelector('form.focused, dialog[open]')
+    if (!editing()) return window.location.reload()
+    const observer = new MutationObserver(() => {
+      if (editing()) return
+      observer.disconnect()
+      window.location.reload()
+    })
+    observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ['open'] })
+  })
   navigator.serviceWorker
     .register('/sw.js')
     .then((registration) => {

@@ -362,7 +362,6 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     live.update(undefined)
     try {
       await enqueue(() => store.replace(restore?.state))
-      location.reload()
     } catch (error) {
       resume()
       throw error
