@@ -9,14 +9,20 @@
     }
     #habit {
       color-scheme: light dark;
-      --paper: light-dark(#f8f8fc, #17171f);
-      --surface: light-dark(white, #23232e);
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+      --safe-left: env(safe-area-inset-left, 0px);
+      --safe-right: env(safe-area-inset-right, 0px);
+      --nav-gap: max(12px, var(--safe-bottom));
+      --clearance: calc(var(--nav-gap) + 92px);
+      --paper: light-dark(#f8f8fc, #050507);
+      --surface: light-dark(white, #111115);
       --ink: light-dark(#202033, #f5f4ff);
       --sub: light-dark(#68687e, #b4b3c7);
-      --line: light-dark(#eaeaf3, #343441);
+      --line: light-dark(#eaeaf3, #222228);
       --purple: light-dark(#7045dc, #b39aff);
-      --tint: light-dark(#f0eaff, #392f51);
-      --track: light-dark(#e5e3ef, #454356);
+      --tint: light-dark(#f0eaff, #302447);
+      --track: light-dark(#e5e3ef, #363541);
       --green: light-dark(#17816c, #60d8b8);
       --orange: light-dark(#c56220, #ffaf71);
       --blue: light-dark(#307bc1, #7dc5ff);
@@ -39,8 +45,10 @@
       box-sizing: border-box;
     }
     #habit .app {
+      position: relative;
       display: flex;
       flex-direction: column;
+      padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
       background: var(--paper);
       border-radius: 30px;
       overflow: hidden;
@@ -52,7 +60,10 @@
       flex: 1;
       overscroll-behavior: contain;
       scrollbar-width: none;
-      padding-bottom: 20px;
+      min-height: 0;
+      scroll-padding-bottom: var(--clearance);
+      padding-bottom: var(--clearance);
+      overflow-anchor: none;
     }
     #habit main::-webkit-scrollbar {
       display: none;
@@ -108,7 +119,7 @@
     }
     #habit .hero {
       position: relative;
-      padding: 27px 21px 0;
+      padding: 23px 21px 0;
       isolation: isolate;
       background: var(--surface);
       overflow: hidden;
@@ -123,16 +134,15 @@
       z-index: -1;
     }
     #habit .date {
-      min-height: 38px;
+      min-height: 40px;
       color: var(--sub);
       font-size: 14px;
       font-weight: 500;
     }
     #habit .calendar {
       background: var(--surface);
-      border-bottom: 1px solid var(--line);
       padding: 10px 13px 0;
-      touch-action: pan-x;
+      touch-action: pan-y pinch-zoom;
     }
     #habit .week {
       display: grid;
@@ -142,8 +152,7 @@
     }
     #habit .day {
       flex-direction: column;
-      gap: 5px;
-      padding: 7px 0;
+      height: var(--week-height);
       border-radius: 20px;
       font-weight: 650;
       font-size: 13px;
@@ -156,7 +165,10 @@
     }
     #habit .day.chosen {
       color: white;
-      background: #7546dc;
+      background: linear-gradient(155deg, #9867ff, #6533cc);
+      box-shadow:
+        inset 0 1px 1px #ffffff70,
+        0 3px 9px #622fce35;
       --track: #986fe7;
       --purple: white;
     }
@@ -186,18 +198,7 @@
       color: var(--sub);
     }
     #habit .faint {
-      opacity: 0.47;
-    }
-    #habit .grip {
-      width: 100%;
-      min-height: 25px;
-    }
-    #habit .grip:before {
-      content: '';
-      height: 4px;
-      width: 34px;
-      background: var(--track);
-      border-radius: 4px;
+      opacity: calc(1 - var(--progress) * 0.6);
     }
     #habit .pad {
       padding: 0 18px;
@@ -256,14 +257,27 @@
       overflow-wrap: anywhere;
     }
     #habit .symbol {
-      color: var(--tone);
-      background: color-mix(in srgb, var(--tone) 12%, var(--surface));
-      width: 38px;
-      height: 38px;
-      border-radius: 13px;
       display: grid;
       place-items: center;
       flex: none;
+      width: 39px;
+      height: 40px;
+      filter: drop-shadow(0 2px 2px light-dark(#17143733, #000b));
+    }
+    #habit .symbol svg {
+      width: 100%;
+      height: 100%;
+    }
+    @media (prefers-color-scheme: dark) {
+      #habit .scene {
+        filter: brightness(0.83) saturate(1.13);
+      }
+      #habit .scene #sky stop:first-child {
+        stop-color: #372a75;
+      }
+      #habit .scene #sky stop:last-child {
+        stop-color: #d996b9;
+      }
     }
     #habit .action {
       width: 44px;
@@ -276,11 +290,15 @@
       width: 29px;
       height: 29px;
       border-radius: 50%;
-      background: var(--tint);
+      background: linear-gradient(155deg, #ffffff14, transparent 65%), var(--tint);
+      box-shadow:
+        inset 0 1px 1px #ffffff21,
+        0 1px 2px #0002;
     }
     #habit .empty {
       background: none;
       border: 2px solid var(--track);
+      box-shadow: inset 0 2px 4px #0002;
     }
     #habit .done {
       background: var(--green);
@@ -288,19 +306,6 @@
     }
     #habit .settled .copy {
       color: var(--sub);
-    }
-    #habit .meter {
-      height: 5px;
-      width: 85px;
-      background: var(--line);
-      border-radius: 5px;
-      overflow: hidden;
-    }
-    #habit .meter i {
-      display: block;
-      height: 100%;
-      background: var(--tone);
-      border-radius: 5px;
     }
     #habit .primary,
     #habit .ghost {
@@ -335,33 +340,88 @@
       font-size: 29px;
     }
     #habit nav {
-      background: var(--surface);
+      position: absolute;
+      z-index: 3;
+      bottom: var(--nav-gap);
+      left: calc(var(--safe-left) + 6%);
+      right: calc(var(--safe-right) + 6%);
       display: flex;
-      flex: none;
-      justify-content: space-around;
-      border-top: 1px solid var(--line);
-      padding: 7px 8px max(9px, env(safe-area-inset-bottom));
+      padding: 5px;
+      border-radius: 44px;
+      background:
+        linear-gradient(152deg, #ffffff18 0%, transparent 38%, #9e85ff09 67%, #ffffff13),
+        light-dark(#ffffffba, #1a1921bb);
+      border: 1px solid light-dark(#ffffffd9, #ffffff32);
+      -webkit-backdrop-filter: blur(22px) saturate(175%);
+      backdrop-filter: blur(22px) saturate(175%);
+      box-shadow:
+        inset 0 1px 1px #ffffff45,
+        inset 1px 0 2px #ffffff14,
+        inset -1px -1px 1px #ffffff21,
+        0 5px 20px light-dark(#25203926, #0009),
+        0 1px 4px #0002;
     }
     #habit nav button {
       flex: 1;
       flex-direction: column;
+      gap: 2px;
       font-size: 11px;
-      gap: 4px;
-      font-weight: 600;
-      color: var(--sub);
+      font-weight: 650;
+      color: light-dark(#464450, #e1dfe9);
       min-height: 52px;
+      border-radius: 36px;
+      position: relative;
+    }
+    #habit nav:before {
+      content: '';
+      position: absolute;
+      left: 5px;
+      top: 5px;
+      bottom: 5px;
+      width: calc((100% - 10px) / 3);
+      border-radius: 36px;
+      background: linear-gradient(150deg, #b58cff52, #935af92b);
+      box-shadow:
+        inset 0 1px 1px #ffffff40,
+        inset 0 -1px 1px #a07cfd33;
+      transform: translateX(var(--tab, 0%));
+      transition: transform 260ms cubic-bezier(0.2, 0.8, 0.25, 1);
     }
     #habit nav [aria-current] {
-      color: var(--purple);
+      color: light-dark(#5827bc, #ceafff);
     }
-    #habit nav [aria-current] svg {
-      fill: var(--tint);
+    #habit nav svg {
+      filter: drop-shadow(0 1px 1px #0003);
+    }
+    #habit .app:after {
+      content: '';
+      pointer-events: none;
+      position: absolute;
+      inset: auto 0 0;
+      height: var(--clearance);
+      background: linear-gradient(transparent, color-mix(in srgb, var(--paper) 93%, transparent));
+    }
+    @media (prefers-reduced-transparency: reduce) {
+      #habit nav {
+        background: var(--surface);
+      }
+    }
+    @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+      #habit nav {
+        background: var(--surface);
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #habit nav:before {
+        transition: none;
+      }
     }
     #habit .notice {
       position: absolute;
-      left: 15px;
-      right: 15px;
-      bottom: 80px;
+      left: calc(var(--safe-left) + 15px);
+      right: calc(var(--safe-right) + 15px);
+      bottom: var(--clearance);
+      z-index: 4;
       background: var(--ink);
       color: var(--paper);
       border-radius: 15px;
@@ -467,18 +527,119 @@
       color: var(--sub);
       text-align: center;
     }
-    #habit .month .grip:before {
-      display: none;
+    /* The scroll track stays the same size while the calendar unfolds. */
+    #habit main.agenda {
+      scroll-snap-type: y proximity;
+      scroll-padding-bottom: 0;
+      padding-bottom: 0;
     }
-    #habit .month .day {
+    #habit .track {
+      position: relative;
+    }
+    #habit .track:after {
+      content: '';
+      display: block;
+      height: var(--travel);
+    }
+    #habit .snap {
+      position: absolute;
+      inset: 0 0 auto;
+      height: 1px;
+      scroll-snap-align: start;
+      pointer-events: none;
+    }
+    #habit .snap.month-stop {
+      top: var(--travel);
+      bottom: 0;
+      height: auto;
+    }
+    #habit .sheet {
+      position: sticky;
+      top: 0;
+      min-height: var(--screen);
+      padding-bottom: calc(var(--clearance) + var(--room) - var(--open));
+    }
+    #habit .labels {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      gap: 2px;
+      text-align: center;
+    }
+    #habit .labels .dow {
       padding: 4px 0;
     }
-    #habit .month .week + .week {
-      margin-top: 4px;
+    #habit .week {
+      height: var(--week-height);
     }
-    #habit .month .chosen {
-      border-radius: 15px;
+    #habit .window {
+      overflow: clip;
+      height: calc(var(--week-height) + var(--open));
     }
+    #habit .weeks {
+      transform: translateY(var(--shift));
+    }
+    #habit .mast {
+      position: relative;
+      background: var(--surface);
+      overflow: hidden;
+      touch-action: pan-y pinch-zoom;
+    }
+    #habit .mast .head {
+      position: absolute;
+      inset: 0;
+      opacity: calc(2 * var(--progress) - 0.8);
+      transform: translateY(calc((1 - var(--progress)) * 50%));
+    }
+    #habit .mast .hero h1,
+    .mast .date {
+      opacity: calc(1 - 1.8 * var(--progress));
+      transform: translateY(calc(-80% * var(--progress)));
+    }
+    #habit .mast .scene {
+      opacity: calc(1 - var(--progress));
+    }
+    #habit .agenda button {
+      scroll-margin-bottom: var(--clearance);
+    }
+    #habit .grip svg {
+      pointer-events: none;
+    }
+    #habit .mast .head h2 {
+      font-size: 23px;
+    }
+    #habit .grip {
+      width: 100%;
+      min-height: 32px;
+      border-bottom: 1px solid var(--line);
+    }
+    #habit .grip svg {
+      transform: scaleY(calc(1 - 2 * var(--progress)));
+    }
+    #habit .calendar .weekno .ring {
+      width: min(36px, 96%);
+    }
+    #habit .week .day.chosen {
+      border-radius: 22px;
+    }
+    #habit .calendar .grip {
+      color: var(--sub);
+    }
+
+    #habit.standalone {
+      position: fixed;
+      inset: 0;
+    }
+    #habit .full {
+      height: 100%;
+      border-radius: 0;
+      border: none;
+    }
+    @media (max-width: 480px) {
+      #habit .app.full {
+        border-radius: 0;
+      }
+    }
+
     #habit .day.today:not(.chosen) {
       text-decoration: underline;
       text-underline-offset: 3px;
@@ -522,6 +683,203 @@
     }
   </style>
   <div id="habit" aria-label="Habit mobile prototype">
+    <svg
+      width="0"
+      height="0"
+      style="position: absolute"
+      aria-hidden="true"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <defs>
+        <linearGradient id="steel" x2="0" y2="1">
+          <stop stop-color="#d5e4f4" />
+          <stop offset=".2" stop-color="#fff" />
+          <stop offset=".45" stop-color="#adbcd2" />
+          <stop offset=".72" stop-color="#586982" />
+          <stop offset=".9" stop-color="#c8d8ea" />
+          <stop offset="1" stop-color="#6a7d95" />
+        </linearGradient>
+        <linearGradient id="rubber" x2="1" y2=".15">
+          <stop stop-color="#353053" />
+          <stop offset=".25" stop-color="#ac9cff" />
+          <stop offset=".5" stop-color="#8961eb" />
+          <stop offset=".9" stop-color="#442880" />
+          <stop offset="1" stop-color="#231e48" />
+        </linearGradient>
+        <radialGradient id="enamel" cx=".33" cy=".15" r=".85">
+          <stop stop-color="#fff" />
+          <stop offset=".42" stop-color="#f5fbff" />
+          <stop offset=".75" stop-color="#c9dbef" />
+          <stop offset="1" stop-color="#8095b7" />
+        </radialGradient>
+        <radialGradient id="cherry" cx=".34" cy=".25" r=".77">
+          <stop stop-color="#ffa196" />
+          <stop offset=".3" stop-color="#ff5745" />
+          <stop offset=".74" stop-color="#e11728" />
+          <stop offset="1" stop-color="#941934" />
+        </radialGradient>
+        <radialGradient id="rose" cx=".33" cy=".2" r=".8">
+          <stop stop-color="#ffb1c3" />
+          <stop offset=".34" stop-color="#ff5987" />
+          <stop offset=".76" stop-color="#db225d" />
+          <stop offset="1" stop-color="#790e49" />
+        </radialGradient>
+        <linearGradient id="fresh" x2=".3" y2="1">
+          <stop stop-color="#9ff792" />
+          <stop offset=".55" stop-color="#32b58a" />
+          <stop offset="1" stop-color="#086365" />
+        </linearGradient>
+        <linearGradient id="water" x2=".45" y2="1">
+          <stop stop-color="#d5fdff" />
+          <stop offset=".5" stop-color="#52d5fe" />
+          <stop offset="1" stop-color="#3377e6" />
+        </linearGradient>
+        <linearGradient id="iris" x2=".3" y2="1">
+          <stop stop-color="#d2bdff" />
+          <stop offset=".48" stop-color="#a278ff" />
+          <stop offset="1" stop-color="#5622bd" />
+        </linearGradient>
+        <symbol id="obj-shower" viewBox="0 0 48 48">
+          <path d="M5 37V13Q5 3 14 4Q18 4 22 10" stroke="#7a92ac" stroke-width="6" fill="none" />
+          <path d="M4 36V13Q4 3 14 4Q18 4 22 10" stroke="#e7f1ff" stroke-width="2.5" fill="none" />
+          <g transform="rotate(-30 23 14)">
+            <path d="M11 18Q11 8 23 7Q35 8 35 18" fill="url(#steel)" />
+            <rect x="9" y="15" width="28" height="6" rx="3" fill="url(#steel)" />
+            <ellipse cx="23" cy="20" rx="12" ry="2.2" fill="#455775" />
+            <path d="M14 20h18" stroke="#c1d8ee" stroke-width="1.8" stroke-dasharray="1 2" />
+          </g>
+          <path
+            d="M20 27l2 5m2 5 2 5m0-18 3 4m2 5 3 5m-2-17 4 4m3 4 4 4"
+            stroke="url(#water)"
+            stroke-width="3.2"
+            stroke-linecap="round"
+          />
+        </symbol>
+        <symbol id="obj-tooth" viewBox="0 0 48 48">
+          <path
+            fill="url(#enamel)"
+            stroke="#a6b9cf"
+            stroke-width=".7"
+            d="M23 8C10 0 2 9 7 21C11 30 9 41 16 43C22 44 18 26 24 26S26 44 32 42C38 41 37 29 41 18C45 6 35 2 26 7Z"
+          />
+          <path d="M11 15Q12 7 19 10" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" />
+          <path d="M15 7Q24 9 29 14Q26 10 34 6Q23 10 15 7" fill="#8da6c9" opacity=".52" />
+          <path
+            d="m36 1 1.7 6.3L44 9l-6.3 1.7L36 17l-1.7-6.3L28 9l6.3-1.7Z"
+            fill="#fff"
+            stroke="#99cdff"
+            stroke-width=".8"
+          />
+        </symbol>
+        <symbol id="obj-apple" viewBox="0 0 48 48">
+          <path d="M24 17Q25 7 19 4" stroke="#83542d" stroke-width="3.8" stroke-linecap="round" fill="none" />
+          <path d="M25 11Q26 1 39 2Q37 12 25 11" fill="url(#fresh)" />
+          <path
+            d="M24 14Q10 6 6 19C2 31 12 47 20 43Q24 41 28 43C38 47 47 25 41 16Q36 8 24 14"
+            fill="url(#cherry)"
+          />
+          <path
+            d="M11 24Q11 16 17 16"
+            fill="none"
+            stroke="#ffede1"
+            stroke-width="3.8"
+            opacity=".75"
+            stroke-linecap="round"
+          />
+          <path d="M18 13Q24 17 31 13Q25 19 18 13" fill="#981228" opacity=".6" />
+          <path d="M31 40Q37 37 39 28" fill="none" stroke="#ff704b" stroke-width="1.5" />
+        </symbol>
+        <symbol id="obj-heart" viewBox="0 0 48 48">
+          <path d="M24 43C14 36 1 26 3 15C5 4 17 2 24 12C32 1 44 6 45 16Q47 27 24 43" fill="url(#rose)" />
+          <path
+            d="M8 16Q10 9 16 10"
+            fill="none"
+            stroke="#ffe0ea"
+            stroke-width="3.7"
+            stroke-linecap="round"
+            opacity=".8"
+          />
+          <path
+            d="M6 24H15L19 17L24 31L29 21L32 24H42"
+            fill="none"
+            stroke="#fff"
+            stroke-linejoin="round"
+            stroke-width="2.5"
+          />
+        </symbol>
+        <symbol id="obj-gym" viewBox="0 0 48 48">
+          <g transform="rotate(-36 24 24)">
+            <rect x="1" y="20" width="46" height="8" rx="2" fill="url(#steel)" />
+            <path d="M18 23h12" stroke="#667487" stroke-dasharray="1 1" />
+            <g id="plates">
+              <rect x="5" y="13" width="7" height="22" rx="3" fill="url(#rubber)" />
+              <rect x="10" y="9" width="8" height="30" rx="3" fill="url(#rubber)" />
+              <path d="M11 12Q12 8 16 11M6 16Q6 13 9 14" stroke="#d8cfff" stroke-width="1.5" fill="none" />
+            </g>
+            <use href="#plates" transform="translate(48 0) scale(-1 1)" />
+          </g>
+        </symbol>
+        <symbol id="obj-bed" viewBox="0 0 48 48">
+          <rect x="3" y="9" width="42" height="28" rx="5" fill="#9b6447" />
+          <path d="M5 39V15Q5 11 9 11H40Q43 11 43 15V39" stroke="#df9b65" stroke-width="3" fill="none" />
+          <rect x="7" y="15" width="16" height="11" rx="4" fill="url(#enamel)" />
+          <rect x="25" y="15" width="16" height="11" rx="4" fill="url(#enamel)" />
+          <path d="M6 22H42L46 33V37H2V33Z" fill="url(#fresh)" />
+          <path d="M6 23H42" stroke="#b1ffe1" stroke-width="3" />
+          <rect x="2" y="34" width="44" height="5" rx="2" fill="#96634b" />
+          <path d="M3 35H45" stroke="#ffc086" stroke-width="2" />
+        </symbol>
+        <symbol id="obj-scale" viewBox="0 0 48 48">
+          <rect x="5" y="6" width="38" height="38" rx="9" fill="#626f99" />
+          <rect x="5" y="4" width="38" height="37" rx="9" fill="url(#enamel)" />
+          <path d="M12 13Q24 4 36 13L31 21H17Z" fill="#3c4258" />
+          <path d="M24 19L29 11" stroke="#ff6383" stroke-width="2" />
+          <path d="M14 26v9m20-9v9" stroke="#8296be" stroke-width="6" stroke-linecap="round" />
+        </symbol>
+        <symbol id="obj-sun" viewBox="0 0 48 48">
+          <circle
+            cx="24"
+            cy="24"
+            r="19"
+            stroke="#ffb536"
+            stroke-width="6"
+            fill="none"
+            stroke-dasharray="3 5.53"
+          />
+          <circle cx="24" cy="24" r="14" fill="#ffb329" />
+          <circle cx="21" cy="21" r="10" fill="#ffe988" />
+        </symbol>
+        <symbol id="obj-calendar" viewBox="0 0 48 48">
+          <rect x="5" y="8" width="38" height="36" rx="8" fill="url(#steel)" />
+          <rect x="5" y="6" width="38" height="35" rx="7" fill="url(#enamel)" />
+          <path d="M5 17V12Q5 6 12 6H36Q43 6 43 12V17Z" fill="url(#iris)" />
+          <path d="M15 5v6M33 5v6" stroke="url(#steel)" stroke-width="4" stroke-linecap="round" />
+          <path
+            d="m16 28 5 5 11-11"
+            stroke="#693ac2"
+            stroke-width="4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            fill="none"
+          />
+        </symbol>
+        <symbol id="obj-goals" viewBox="0 0 48 48">
+          <circle cx="22" cy="26" r="20" fill="url(#iris)" />
+          <circle cx="22" cy="26" r="15" fill="url(#enamel)" />
+          <circle cx="22" cy="26" r="10" fill="url(#iris)" />
+          <circle cx="22" cy="26" r="5" fill="url(#enamel)" />
+          <path d="M22 26L39 9" stroke="#524462" stroke-width="4" />
+          <path d="M22 25 39 8" stroke="#ffbf83" stroke-width="2.7" />
+          <path d="M32 15V8L40 1V8H47L40 15Z" fill="#ff845a" />
+        </symbol>
+        <symbol id="obj-progress" viewBox="0 0 48 48">
+          <rect x="3" y="23" width="12" height="20" rx="3" fill="url(#fresh)" />
+          <rect x="18" y="13" width="12" height="30" rx="3" fill="url(#water)" />
+          <rect x="33" y="4" width="12" height="39" rx="3" fill="url(#iris)" />
+          <path d="M6 26h6M21 16h6M36 7h6" stroke="#ffffffa0" stroke-width="2" stroke-linecap="round" />
+        </symbol>
+      </defs>
+    </svg>
     <div class="app">
       <main></main>
       <nav aria-label="Main"></nav>
@@ -534,18 +892,18 @@
         main = root.querySelector('main'),
         nav = root.querySelector('nav'),
         notice = root.querySelector('.notice')
-      if (location.protocol === 'file:' && innerWidth <= 480)
-        root.querySelector('.app').style.height = '100dvh'
+      if (
+        window.self === window.top &&
+        (location.protocol === 'file:' ||
+          location.pathname.endsWith('/habit.html') ||
+          matchMedia('(display-mode: standalone)').matches)
+      ) {
+        root.classList.add('standalone')
+        root.querySelector('.app').classList.add('full')
+        document.body.style.background = 'light-dark(#f8f8fc,#050507)'
+        document.documentElement.style.colorScheme = 'light dark'
+      }
       const paths = {
-        shower:
-          'M3 20V6a4 4 0 0 1 7-2l2 2M8 10l8-8M9 9q-2-5 3-5t3 0M13 12l1 1m2-4 1 1m2-4 1 1m-9 9 1 1m4-3 1 1m3-3 1 1m-6 6 1 1m4-4 1 1',
-        tooth: 'M12 5c-3-1-5-3-8 0S4 12 5 16c2 9 4 5 5 0 1-4 3-4 4 0s3 9 5 0c1-4 4-8 1-11s-5-1-8 0ZM8 7l3 1',
-        bed: 'M3 19V6m0 10h18v3m0-3v-5a2 2 0 0 0-2-2h-7v7M3 13h9M6 9a1.5 1.5 0 1 1 3 0 1.5 1.5 0 1 1-3 0',
-        heart: 'M3 12C-2 4 8 0 12 7c5-7 14-3 9 5l-9 9-6-6M2 12h5l2-4 3 8 2-4h4',
-        apple: 'M12 8C4 2 0 11 6 20c2 3 4 0 6 0s4 3 6 0c6-9 2-18-6-12Zm0 0q0-6 6-6-1 5-6 5m0 1L9 4',
-        gym: 'M7.5 13.5l6-6m-3 9 6-6M3 13l8 8-2 2-8-8zM13 3l8 8 2-2-8-8zM3 19l2 2M19 3l2 2M5 11l8 8M11 5l8 8',
-        scale: 'M6 3h12q3 0 3 3v12q0 3-3 3H6q-3 0-3-3V6q0-3 3-3ZM7 8q5-4 10 0l-2 4H9zM12 12l1-3',
-        sun: 'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M7 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0',
         plus: 'M12 5v14M5 12h14',
         tick: 'M5 12l4 4L19 6',
         next: 'm9 6 6 6-6 6',
@@ -553,12 +911,11 @@
         down: 'm6 9 6 6 6-6',
         up: 'm6 15 6-6 6 6',
         x: 'm6 6 12 12M6 18 18 6',
-        calendar: 'M6 5h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3V8q0-3 3-3ZM7 3v4m10-4v4M3 10h18m-13 5 3 3 5-5',
-        goals: 'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M7 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0M11 12h2',
-        progress: 'M4 20v-7h3v7zM11 20V4h3v16zM18 20V9h3v11z',
       }
       const icon = (id, size = 21) =>
-        `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[id]}"/></svg>`
+        !paths[id]
+          ? `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 48 48"><use href="#obj-${id}"/></svg>`
+          : `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[id]}"/></svg>`
       const scene = `<svg class="scene" viewBox="0 0 240 112" preserveAspectRatio="none" aria-hidden="true">
 <defs>
 <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#a795f9"/><stop offset=".72" stop-color="#ffd9bb"/></linearGradient>
@@ -693,11 +1050,11 @@
       const pct = (x) => Math.round(x * 100) + '%'
       const arc = (v, r, color, width) =>
         `<circle cx="20" cy="20" r="${r}" fill="none" stroke="var(--track)" stroke-width="${width}"/>${v ? `<circle cx="20" cy="20" r="${r}" pathLength="100" fill="none" stroke="${color}" stroke-linecap="round" stroke-width="${width}" stroke-dasharray="${v * 100} 100"/>` : ''}`
-      function strip(start, first) {
+      function strip(start) {
         const s = scores(start === monday(today) ? today : start, true)
-        const label = (l) => (first ? `<span class="dow">${l}</span>` : '')
+
         const ring = (html, text) => `<span class="ring"><svg viewBox="0 0 40 40">${html}</svg>${text}</span>`
-        return `<div class="week">${button('week:' + start, 'Week ' + week(start) + ', ' + pct(mean(s)), label('WK') + ring(arc(s.length > 2 ? mean(s) : s[0], 18, 'var(--orange)', 3) + (s.length === 2 ? arc(s[1], 13.5, 'var(--purple)', 3) : ''), week(start)), 'day weekno')}
+        return `<div class="week">${button('week:' + start, 'Week ' + week(start) + ', ' + pct(mean(s)), ring(arc(s.length > 2 ? mean(s) : s[0], 18, 'var(--orange)', 3) + (s.length === 2 ? arc(s[1], 13.5, 'var(--purple)', 3) : ''), week(start)), 'day weekno')}
  ${range(7)
    .map((i) => {
      const d = start + i,
@@ -705,18 +1062,18 @@
      return button(
        'day:' + d,
        long(d) + ', ' + (d > today ? 'upcoming' : pct(v)),
-       label(['M', 'T', 'W', 'T', 'F', 'S', 'S'][i]) +
-         ring(arc(v, 17.5, 'var(--purple)', 3.6), date(d).getUTCDate()),
+
+       ring(arc(v, 17.5, 'var(--purple)', 3.6), date(d).getUTCDate()),
        'day' +
          (day === d ? ' chosen' : '') +
          (today === d ? ' today' : '') +
          (d > today ? ' future' : '') +
-         (expanded && monthStart(d) !== monthStart(month) ? ' faint' : ''),
+         (monthStart(d) !== monthStart(month) ? ' faint' : ''),
      )
    })
    .join('')}</div>`
       }
-      const symbol = (t) => `<span class="symbol" style="--tone:var(--${t.tone})">${icon(t.pic)}</span>`
+      const symbol = (t) => `<span class="symbol">${icon(t.pic)}</span>`
       function summary(t, d) {
         const { v, last, settled, score } = state(t, d)
         if (t.kind === 'reading') return last ? num(last.v) + ' ' + esc(t.unit) : 'Morning'
@@ -779,26 +1136,32 @@
               : day === today + 1
                 ? 'Tomorrow'
                 : fmt(day, { weekday: 'long' })
-        const heading = expanded
-          ? `<div class="head"><h2>${fmt(month, { month: 'long', year: 'numeric' })}</h2><div>${button('prev', 'Previous month', icon('back'), 'action')}${button('next', 'Next month', icon('next'), 'action')}</div></div>`
-          : `<div class="hero">${scene}<h1>${dname}</h1>${button('toggle', 'Show month', long(day) + icon('down', 15), 'date')}</div>`
-        const cal = expanded
-          ? range(Math.ceil((monthStart(month, 1) - monday(monthStart(month))) / 7))
-              .map((i) => strip(monday(monthStart(month)) + 7 * i, !i))
-              .join('')
-          : strip(monday(day), true)
+        const first = monday(monthStart(month))
+        const count = Math.ceil((monthStart(month, 1) - first) / 7)
+        const selectedRow = Math.min(count - 1, Math.max(0, (monday(day) - first) / 7))
+        const heading = `<div class="mast">
+          <div class="hero">${scene}<h1>${dname}</h1>${button('toggle', 'Show month', long(day) + icon('down', 15), 'date')}</div>
+          <div class="head" inert><h2>${fmt(month, { month: 'long', year: 'numeric' })}</h2><div>${button('prev', 'Previous month', icon('back'), 'action')}${button('next', 'Next month', icon('next'), 'action')}</div></div>
+        </div>`
+        const cal = `<div class="labels">${['WK', 'M', 'T', 'W', 'T', 'F', 'S', 'S'].map((l) => `<span class="dow">${l}</span>`).join('')}</div>
+          <div class="window" id="month-grid"><div class="weeks">${range(count)
+            .map((i) => strip(first + 7 * i))
+            .join('')}</div></div>`
         const weeklyRows =
           ws
             .filter((t) => open(t) && t.kind !== 'sets')
             .map(row)
             .join('') + (gym.some(open) ? routine(gym) : '')
-        return `<div id="swipe">${heading}<div class="calendar ${expanded ? 'month' : ''}">${cal}${button('toggle', expanded ? 'Close month' : 'Show month', expanded ? icon('up', 18) : '', 'grip')}</div></div>
- <div class="pad">${day !== today || expanded ? `<div class="split"><b>${fmt(day, { weekday: 'short', month: 'short', day: 'numeric' })}</b>${button('today', 'Go to today', 'Today', 'link')}</div>` : ''}
+        return `<div class="track" data-index="${selectedRow}" style="--room:${(count - 1) * rowHeight}px">
+          <div class="snap"></div><div class="snap month-stop"></div>
+          <div class="sheet">
+          <div id="swipe">${heading}<div class="calendar">${cal}${button('toggle', 'Show month', icon('down', 18), 'grip')}</div></div>
+          <div class="pad">${day !== today ? `<div class="split"><b>${fmt(day, { weekday: 'short', month: 'short', day: 'numeric' })}</b>${button('today', 'Go to today', 'Today', 'link')}</div>` : ''}
  ${showWeek ? group(`<div class="box"> <div class="split"><h2>Week ${week(day)}</h2>${button('collapse', 'Close week', icon('x', 18))}</div>${ws.map((t) => `<p class="split">${esc(t.name)}<b>${pct(state(t, day).score)}</b></p>`).join('')}</div>`) : ''}
  ${title(day > today ? 'Scheduled' : day < today ? 'Unfinished' : 'Remaining', `<small>${ds.filter((t) => !open(t)).length} of ${ds.length} done</small>`)}
  ${group(ds.filter(open).map(row).join('') || '<p class="message">All done for the day</p>')}
  ${weeklyRows ? title(monday(day) === monday(today) ? 'This week' : 'Week ' + week(day), `<small>${fmt(monday(day))} – ${fmt(monday(day) + 6)}</small>`) + group(weeklyRows) : ''}
- ${done.length ? title('Settled', `<small>${done.length} items</small>`) + group(done.map(row).join('')) : ''}</div>`
+ ${done.length ? title('Settled', `<small>${done.length} items</small>`) + group(done.map(row).join('')) : ''}</div></div></div>`
       }
       const head = (label, right = '') => `<div class="head"><h1>${label}</h1>${right}</div>`
       const back = (label, dest = 'Day') =>
@@ -963,19 +1326,69 @@
  ${group(recent.map((e) => `<div class="row">${button('visit:' + logs.indexOf(e), long(e.d), symbol(t) + `<span class="copy">${fmt(e.d, { weekday: 'short', month: 'short', day: 'numeric' })}<small>${e.sets ? e.sets.length + ' sets' : num(e.v) + ' ' + esc(t.unit || 'entry')}${e.diff ? ' · Difficulty ' + e.diff + '/5' : ''}</small></span>`, 'body')}${icon('next', 17)}</div>`).join('') || '<p class="message">No entries yet</p>')}</div>`
         )
       }
-      function render(keep = false) {
-        const y = keep ? main.scrollTop : 0
+      const rowHeight = 48,
+        travel = 4 * rowHeight
+      const motion = matchMedia('(prefers-reduced-motion: reduce)')
+      let track,
+        dayY = 0
+      main.style.setProperty('--travel', travel + 'px')
+      main.style.setProperty('--week-height', rowHeight + 'px')
+      // The browser owns momentum and snapping. Only the visible rows and header change while scrolling.
+      function syncCalendar() {
+        if (!track) return
+        dayY = Math.max(0, main.scrollTop)
+        if (dayY >= travel && track.dataset.open === 'true') return
+        const fraction = Math.min(1, dayY / travel)
+        expanded = fraction >= 0.5
+        const p = motion.matches ? Number(expanded) : fraction
+        const rows = track.querySelectorAll('.week')
+        const index = Number(track.dataset.index)
+        const shift = index * rowHeight * (1 - p)
+        const extra = (rows.length - 1) * rowHeight * p
+        track.dataset.open = String(dayY >= travel)
+        track.style.setProperty('--progress', p)
+        track.style.setProperty('--open', extra + 'px')
+        track.style.setProperty('--shift', -shift + 'px')
+        for (const [i, row] of rows.entries()) {
+          row.inert = i !== index && (rowHeight * i < shift - 0.5 || rowHeight * i > shift + extra + 0.5)
+        }
+        track.querySelector('.mast .head').inert = !expanded
+        track.querySelector('.hero').inert = expanded
+        const handle = track.querySelector('.grip')
+        handle.setAttribute('aria-expanded', expanded)
+        handle.setAttribute('aria-label', expanded ? 'Close month' : 'Show month')
+        if (!dayY && monthStart(month) !== monthStart(day)) {
+          month = day
+          render()
+        }
+      }
+      main.addEventListener('scroll', syncCalendar, { passive: true })
+      const resize = () => main.style.setProperty('--screen', main.clientHeight + 'px')
+      new ResizeObserver(resize).observe(main)
+      motion.addEventListener('change', syncCalendar)
+      function scrollCalendar(open) {
+        main.scrollTo({ top: open ? travel : 0, behavior: motion.matches ? 'instant' : 'smooth' })
+      }
+      function render() {
+        const y = page === 'Day' ? dayY : 0
+        if (page === 'Day' && y === 0) month = day
+        main.classList.toggle('agenda', page === 'Day')
         main.innerHTML = { Day: home, Goals: goals, Progress: progress, Detail: detail, Build: builder }[
           page
         ]()
         const section = page === 'Build' ? 'Goals' : page === 'Detail' ? 'Day' : page
+        nav.style.setProperty('--tab', ['Day', 'Goals', 'Progress'].indexOf(section) * 100 + '%')
         nav.innerHTML = ['Day', 'Goals', 'Progress']
           .map(
             (n, i) =>
-              `<button data-a="nav:${n}" ${n === section ? 'aria-current="page"' : ''}>${icon(['calendar', 'goals', 'progress'][i], 23)}${n}</button>`,
+              `<button data-a="nav:${n}" ${n === section ? 'aria-current="page"' : ''}>${icon(['calendar', 'goals', 'progress'][i], 26)}${n}</button>`,
           )
           .join('')
+        track = main.querySelector('.track')
+        resize()
+        if (track) track.style.setProperty('--open', '0px')
         main.scrollTop = y
+        syncCalendar()
         if (page === 'Build') preview()
       }
       function toast(msg, fn) {
@@ -1003,29 +1416,28 @@
             page = arg
             break
           case 'toggle':
-            expanded = !expanded
-            month = day
-            break
+            scrollCalendar(!expanded)
+            return
           case 'prev':
           case 'next':
             month = monthStart(month, a === 'next' ? 1 : -1)
+            dayY = travel
             break
           case 'day':
           case 'today':
-            day = a === 'today' ? today : i
-            expanded = showWeek = false
-            break
           case 'week':
-            day = monday(day) === i ? day : i
-            expanded = false
-            showWeek = true
-            break
+            day = a === 'today' ? today : a === 'week' && monday(day) === i ? day : i
+            showWeek = a === 'week'
+            month = day
+            render()
+            scrollCalendar(false)
+            return
           case 'collapse':
             showWeek = false
             break
           case 'gym':
             showGym = !showGym
-            render(true)
+            render()
             return
           case 'quick':
             save({ id: i, d: day, v: 1 }, false)
@@ -1036,6 +1448,7 @@
             page = 'Detail'
             break
           case 'visit':
+            dayY = 0
             expanded = false
             day = logs[i].d
             active = tasks[logs[i].id]
@@ -1159,6 +1572,7 @@
             tone: 'green',
           })
           day = today
+          dayY = 0
           expanded = false
           page = 'Day'
           render()
@@ -1166,6 +1580,13 @@
         }
       })
       let touch
+      main.addEventListener(
+        'touchcancel',
+        () => {
+          touch = null
+        },
+        { passive: true },
+      )
       main.addEventListener(
         'touchstart',
         (e) => {
@@ -1179,11 +1600,8 @@
           if (!touch) return
           const dy = e.changedTouches[0].clientY - touch.clientY,
             dx = e.changedTouches[0].clientX - touch.clientX
-          if (Math.abs(dy) > 45 && Math.abs(dy) > Math.abs(dx)) {
-            expanded = dy < 0
-            month = day
-            render()
-          } else if (!expanded && Math.abs(dx) > 50) {
+          if (!expanded && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+            dayY = 0
             day += dx < 0 ? 7 : -7
             showWeek = false
             render()

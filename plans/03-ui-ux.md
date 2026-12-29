@@ -6,6 +6,12 @@
 
 The prototype uses Wednesday, June 17, 2026 as a fixed sample day. Changes live in memory and reset on reload. It runs directly as a file. The screens below describe the intended product, including behaviors beyond this prototype.
 
+## Appearance and navigation
+
+Dark mode pairs a near-black canvas with charcoal task groups. Keep violet for progress, selection and actions. Use small illustrated objects with highlights, shading and a soft contact shadow for tasks and tab destinations. Leave action glyphs simple and pair each illustration with text.
+
+Float the three tabs in a translucent capsule with a highlighted rim, background blur and a violet selection that slides between tabs. Use an opaque surface when reduced transparency is requested or blur is unavailable. In standalone mode the viewport fills the device. Respect the top and side safe areas and use the larger of 12 px or the bottom inset below the capsule. Reserve scroll space for the full bar plus clearance so the last row, form buttons and Undo remain reachable.
+
 ## Day
 
 Keep the selected date visible above the tasks. A small landscape marks the top of the page. Show the current date as text even when the heading says Today. Use the existing violet brand for selection and primary actions. Reserve distinct icon shapes for actions and use color as a second cue.
@@ -14,9 +20,11 @@ Keep the selected date visible above the tasks. A small landscape marks the top 
 | --- | --- |
 | Day ring | Select that date. Preserve it through logging and tab switches. Underline today when viewing another date. |
 | Week number | Show each weekly goal and its progress. The outer and inner arcs summarize two goals. For more, show one average and list the breakdown on tap. |
-| Date or calendar handle | Toggle between one week and the month. An upward drag starting on the calendar expands it. Downward collapses it. Leave list scrolling alone. |
+| Date or calendar handle | Scroll to the week or month snap point. Both views share one continuous vertical scroll area with the task list. |
 | Horizontal swipe across the strip | Move one week, keeping the weekday. Month arrows provide a tap alternative for reaching other dates. |
 | Month date | Collapse to that date. Today returns to the current day. Keep the same Monday-first layout, with the week number at the left. |
+
+Swipe up anywhere on Day to reveal the month. The sheet stays sticky while the selected week moves into its place in the grid. Earlier and later weeks appear progressively above and below it. The first 192 px of scroll map to this transition. At the month snap point, keep scrolling to read the tasks. Reverse the motion to return to the week. Use proximity snapping so the task list can stop freely. Keep clipped dates out of keyboard navigation and switch directly between views with reduced motion enabled.
 
 Use the [shared scoring rules](01-data-model.md#evaluation) everywhere. Announce progress as text for assistive technology. A day with no assignments is neutral. Future work stays visible as a preview, with logging disabled. Closed windows allow backfill using their original revision.
 
@@ -63,4 +71,5 @@ Choose a metric and scope before drawing a chart. Show its unit, period, current
 - At 320–430 CSS pixels, verify text scaling, light and dark themes, safe areas, keyboard reach and VoiceOver. Aim for 44-point touch areas. Keep all seven dates and the week selector usable without overlap. Offer the month view as an equivalent navigation path.
 - Log the second brush, undo, then backfill yesterday. Only the intended rings change. Add 30 minutes to cardio and verify that only weekly credit changes.
 - Add an exercise performance with three sets and difficulty 3. Confirm the other exercises are unchanged. Create a weekly reading goal with a custom unit and book title, then find the entry in Progress.
+- Check a partial drag in both directions, a quick flick, a six-row month, and the last task above the floating tabs. Repeat with reduced motion and simulated safe areas.
 - On a real installed iPhone PWA, test a suspended draft, offline cold launch, queued writes after force-quit and reconnection. The mockup does not test persistence, accounts, service workers or sync.
