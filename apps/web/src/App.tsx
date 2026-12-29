@@ -10,6 +10,7 @@ import {
   type Task,
 } from '@habit/client'
 import { createEffect, createSignal, createMemo, For, Show, onSettled } from 'solid-js'
+import { AgentApproval } from './AgentPanel'
 import { Toast } from './Toast'
 import { Introduction } from './Introduction'
 import { Calendar } from './Calendar'
@@ -515,6 +516,9 @@ export function App(props: {
             }
           />
         )}
+      </Show>
+      <Show when={props.sync.agent.phase() === 'review'}>
+        <AgentApproval sync={props.sync} />
       </Show>
     </>
   )

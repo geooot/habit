@@ -193,6 +193,67 @@ test('browser agent codes are bounded, origin checked, and expire before approva
   await once(second, 'close')
 })
 
+test('only the browser can resume a detached session, even when the relay is full', async (t) => {
+  const { url, connect } = await start(t, { maxRooms: 1 })
+  const browser = connect('agent', url)
+  const { code, secret } = JSON.parse(await receive(browser))
+  browser.close()
+  await once(browser, 'close')
+  const endpoint = new URL('/mcp', url)
+  const headers = { Authorization: 'Bearer ' + code }
+  const client = new Client({ name: 'Phone', version: '1' })
+  t.after(() => client.close())
+  await client.connect(new StreamableHTTPClientTransport(endpoint, { requestInit: { headers } }))
+  const blocked = await client.callTool({ name: 'habit_goals', arguments: {} })
+  assert.deepEqual(blocked.structuredContent, { error: 'approval_required' })
+  await assert.rejects(once(connect('agent/resume', 'https://other.example'), 'open'), /403/)
+  async function resume(value: string) {
+    const socket = connect('agent/resume', url)
+    await once(socket, 'open')
+    socket.send(value)
+    return socket
+  }
+  assert.equal((await once(await resume(code), 'close'))[0], 4000)
+  const owner = await resume(secret)
+  assert.deepEqual(JSON.parse(await receive(owner)), { type: 'review', client: 'Phone' })
+  owner.send(JSON.stringify({ type: 'stop' }))
+  await once(owner, 'close')
+  assert.equal((await fetch(endpoint, { headers })).status, 401)
+  assert.equal((await once(await resume(secret), 'close'))[0], 4000)
+})
+
+test('detached writes are bounded and expire with the session', async (t) => {
+  const { url, connect } = await start(t, { agentSessionMs: 500 })
+  const browser = connect('agent', url)
+  const { code, secret } = JSON.parse(await receive(browser))
+  const endpoint = new URL('/mcp', url)
+  const headers = { Authorization: 'Bearer ' + code }
+  const client = new Client({ name: 'Phone', version: '1' })
+  t.after(() => client.close())
+  const review = receive(browser)
+  await client.connect(new StreamableHTTPClientTransport(endpoint, { requestInit: { headers } }))
+  await review
+  browser.send(JSON.stringify({ type: 'approve' }))
+  await receive(browser)
+  browser.close()
+  await once(browser, 'close')
+  for (let i = 0; i < 8; i++) {
+    const reply = await client.callTool({
+      name: 'habit_create_goal',
+      arguments: { key: String(i), title: 'Walk', repeat: 'daily' },
+    })
+    assert.deepEqual(reply.structuredContent, { queued: true, saved: false })
+  }
+  const busy = await client.callTool({ name: 'habit_due', arguments: {} })
+  assert.deepEqual(busy.structuredContent, { error: 'browser_busy' })
+  await new Promise((resolve) => setTimeout(resolve, 510))
+  const expired = connect('agent/resume', url)
+  await once(expired, 'open')
+  expired.send(secret)
+  assert.equal((await once(expired, 'close'))[0], 4000)
+  assert.equal((await fetch(endpoint, { headers })).status, 401)
+})
+
 test('approved browser sessions expire and release pending calls', { timeout: 5000 }, async (t) => {
   const { url, connect } = await start(t, { agentSessionMs: 350 })
   const browser = connect('agent', url)

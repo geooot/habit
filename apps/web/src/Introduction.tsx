@@ -16,7 +16,9 @@ export function Introduction(props: {
   error: string
 }) {
   const sync = props.sync
-  const [step, setStep] = createSignal<'welcome' | 'agent' | 'pair'>('welcome')
+  const [step, setStep] = createSignal<'welcome' | 'agent' | 'pair'>(
+    sync.agent.phase() === 'idle' ? 'welcome' : 'agent',
+  )
   function startFresh() {
     setStep('agent')
     sync.agent.start()

@@ -1,3 +1,4 @@
+import type { AgentCredential } from './storage'
 import { createSignal } from 'solid-js'
 import { ActionError, type snapshotActions } from '@habit/client/actions'
 import { tools, summary } from '@habit/client/tools'
@@ -27,52 +28,107 @@ export async function executeTool(name: string, args: unknown, local: (date?: st
   }
 }
 
-type Phase = 'idle' | 'connecting' | 'waiting' | 'review' | 'approving' | 'active' | 'ended'
+type Phase =
+  | 'idle'
+  | 'connecting'
+  | 'waiting'
+  | 'review'
+  | 'approving'
+  | 'active'
+  | 'ended'
+  | 'reconnecting'
+  | 'elsewhere'
 
 export function agentSession(
+  store: {
+    agentCredential?: AgentCredential
+    rememberAgent: (credential?: AgentCredential) => Promise<void>
+  },
   execute: (name: string, args: unknown, active: () => boolean) => Promise<unknown>,
 ) {
   const [phase, setPhase] = createSignal<Phase>('idle')
   const [code, setCode] = createSignal('')
   const [client, setClient] = createSignal('')
+  let credential = store.agentCredential
+  let expiration: number | undefined
+  let saving = Promise.resolve()
+  function remember(next?: AgentCredential) {
+    credential = next
+    clearTimeout(expiration)
+    if (next) expiration = window.setTimeout(end, Math.max(0, next.expires - Date.now()))
+    saving = saving.catch(() => {}).then(() => store.rememberAgent(next))
+    return saving
+  }
+  function end() {
+    stop()
+    setPhase('ended')
+  }
   let socket: WebSocket | undefined
-  function stop() {
+  let timer: number | undefined
+  let retry = 1000
+  function detach() {
+    clearTimeout(timer)
     const old = socket
     socket = undefined
     old?.close()
+  }
+  function stop() {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'stop' }))
+    detach()
+    if (credential) void remember().catch(() => {})
     setCode('')
     setClient('')
     setPhase('idle')
   }
-  function start() {
-    stop()
-    setPhase('connecting')
-    const ws = new WebSocket(new URL('/signal/agent', location.origin.replace(/^http/, 'ws')))
+  function connect() {
+    if (socket) return
+    const resume = credential?.secret
+    setPhase(resume ? 'reconnecting' : 'connecting')
+    const path = resume ? '/signal/agent/resume' : '/signal/agent'
+    const ws = new WebSocket(new URL(path, location.origin.replace(/^http/, 'ws')))
     socket = ws
-    const active = () => socket === ws && ws.readyState === WebSocket.OPEN && phase() === 'active'
-    function ended() {
-      if (socket !== ws) return
-      stop()
-      setPhase('ended')
+    // A suspended tab can resume with buffered calls before its expiry timer fires.
+    const active = () =>
+      socket === ws &&
+      ws.readyState === WebSocket.OPEN &&
+      phase() === 'active' &&
+      !!credential &&
+      credential.expires > Date.now()
+    timer = window.setTimeout(() => ws.close(), 12000)
+    ws.onopen = () => {
+      if (socket === ws && resume) ws.send(resume)
     }
-    const timer = window.setTimeout(ended, 12000)
-    ws.onclose = ws.onerror = () => {
-      clearTimeout(timer)
-      ended()
+    ws.onclose = (event) => {
+      if (socket !== ws) return
+      detach()
+      if (event.code === 4000 || !credential) {
+        end()
+      } else if (event.code === 4001) {
+        setPhase('elsewhere')
+      } else {
+        setPhase('reconnecting')
+        timer = window.setTimeout(connect, retry)
+        retry = Math.min(retry * 2, 15000)
+      }
     }
     ws.onmessage = async (event) => {
       if (socket !== ws) return
       try {
+        clearTimeout(timer)
+        retry = 1000
         const msg = JSON.parse(event.data)
-        if (msg.type === 'code' && phase() === 'connecting' && /^[\w-]{32}$/.test(msg.code)) {
-          clearTimeout(timer)
+        if (msg.type === 'code' && /^[\w-]{32}$/.test(msg.code) && /^[\w-]{43}$/.test(msg.secret)) {
+          if (!resume) {
+            await remember({ secret: msg.secret, approved: false, expires: Date.now() + 1_800_000 })
+            if (socket !== ws) return
+          }
           setCode(msg.code)
           setPhase('waiting')
-        } else if (msg.type === 'review' && phase() === 'waiting') {
+        } else if (msg.type === 'review' && credential) {
           setCode('')
           setClient(String(msg.client || 'MCP client').slice(0, 64))
           setPhase('review')
-        } else if (msg.type === 'connected' && phase() === 'approving') {
+        } else if (msg.type === 'connected' && credential?.approved) {
           setPhase('active')
         } else if (msg.type === 'call' && active()) {
           const response = { type: 'result', id: msg.id }
@@ -89,23 +145,42 @@ export function agentSession(
             })
           }
           if (active()) ws.send(payload)
-        } else ended()
+        } else throw new Error('Unexpected agent message')
       } catch {
-        ended()
+        if (socket !== ws) return
+        end()
       }
     }
   }
-  window.addEventListener('pagehide', stop)
+  function resume() {
+    if (!credential || socket || phase() === 'elsewhere') return
+    if (credential.expires <= Date.now()) return end()
+    clearTimeout(timer)
+    connect()
+  }
+  window.addEventListener('pagehide', detach)
+  window.addEventListener('pageshow', resume)
+  window.addEventListener('online', resume)
+  window.addEventListener('focus', resume)
+  if (credential) expiration = window.setTimeout(end, Math.max(0, credential.expires - Date.now()))
+  resume()
   return {
     phase,
     code,
     client,
-    start,
+    start: connect,
     stop,
-    approve() {
-      if (phase() !== 'review' || socket?.readyState !== WebSocket.OPEN) return
+    async approve() {
+      const ws = socket
+      if (!credential || phase() !== 'review' || ws?.readyState !== WebSocket.OPEN) return
+      if (credential.expires <= Date.now()) return end()
       setPhase('approving')
-      socket.send(JSON.stringify({ type: 'approve' }))
+      try {
+        await remember({ ...credential, approved: true, expires: Date.now() + 1_800_000 })
+        if (socket === ws) ws.send(JSON.stringify({ type: 'approve' }))
+      } catch {
+        if (socket === ws) end()
+      }
     },
   }
 }
