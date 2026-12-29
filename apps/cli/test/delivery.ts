@@ -68,6 +68,8 @@ test(
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
     await page.goto(server.url)
+    await button('Start fresh').click()
+    await button('Skip and set up manually').click()
     await button('Create goal').click()
     await page.evaluate(async () => {
       await navigator.serviceWorker.ready
@@ -94,7 +96,34 @@ test(
       await page.getByRole('switch').click()
       await page.locator('input[role=switch]:not(:checked):enabled').waitFor()
       await pair('Laptop', 'log')
+      const goal = (target = '3') => [
+        'create-goal',
+        '--title',
+        'Morning walk',
+        '--repeat',
+        'weekly',
+        '--target',
+        target,
+        '--key',
+        'morning-walk',
+      ]
+      assert.match(await command('Laptop', ...goal()).result(1), /lacks goals access/)
+      await pair('Agent', 'edit')
+      const created = JSON.parse(await command('Agent', ...goal()).result())
+      assert.ok(created.pending && created.goalId && created.itemId)
+      assert.deepEqual(JSON.parse(await command('Agent', ...goal()).result()), created)
+      assert.match(await command('Agent', ...goal('4')).result(1), /Key already used/)
+      assert.match(await command('Agent', ...goal('0')).result(1), /positive whole number/)
+      const ownerId = JSON.parse(await command('Agent', 'devices').result()).find(
+        (device: { capabilities: string[] }) => device.capabilities.includes('manage'),
+      ).deviceId
+      await button('Listen for a connection').click()
+      await page.getByText('Listening', { exact: true }).waitFor()
+      await command('Agent', 'sync', '--peer', ownerId).result()
+      await page.getByText('Synced with device').waitFor()
       await button('Day').click()
+      await button('Add one to Morning walk').waitFor()
+      await page.getByText('0 of 3', { exact: true }).waitFor()
       await browser.setOffline(true)
       await button('Add one to Brush teeth').click()
       await page.getByText('1 of 2', { exact: true }).waitFor()
@@ -198,14 +227,32 @@ test(
     const [a, b] = pages
     assert.notEqual(new URL(a.url()).origin, new URL(b.url()).origin)
     const click = (p: Page, name: string) => p.getByRole('button', { name, exact: true }).click()
+    await click(a, 'Start fresh')
+    await click(a, 'Skip and set up manually')
     await click(a, 'Create goal')
     await a.getByLabel('Goal name').fill('Walk')
     await click(a, 'Create goal')
     await click(a, 'Add one to Walk')
     await a.getByText('1 of 1 · Done').waitFor()
-    await Promise.all(pages.map((p) => click(p, 'Settings')))
-    await click(b, 'Join an existing account')
-    const image = await b.getByAltText('Habit pairing QR code').getAttribute('src')
+    await click(a, 'Settings')
+    assert.equal(await a.getByText('Join an existing account').count(), 0)
+    await b.setViewportSize({ width: 820, height: 1024 })
+    await click(b, 'Sync an existing setup')
+    const cancelled = await b.locator('code').textContent()
+    const cancel = b.getByRole('button', { name: 'Cancel' })
+    const waiting = await cancel.boundingBox()
+    assert.ok(waiting && waiting.y + waiting.height === 1000)
+    await click(b, 'Cancel')
+    await b.setViewportSize({ width: 375, height: 568 })
+    await click(b, 'Try again')
+    const code = await b.locator('code').textContent()
+    assert.notEqual(code, cancelled)
+    const qrCode = b.getByAltText('Habit pairing QR code')
+    await qrCode.evaluate((img: HTMLImageElement) => img.decode())
+    const size = await qrCode.boundingBox()
+    assert.ok(size && size.width >= 180 && size.height === size.width)
+    await b.setViewportSize({ width: 820, height: 1024 })
+    const image = await qrCode.getAttribute('src')
     assert.match(image!, /^data:image\//)
     // Exercise the real decoder on the QR that the other browser rendered.
     // Only the camera input is simulated. First check the permission fallback.
@@ -247,9 +294,15 @@ test(
     assert.equal(comparisons[0], comparisons[1])
     await a.waitForFunction(() => document.body.dataset.camera === 'ended')
     assert.equal(await a.getByRole('dialog').count(), 0)
+    const approving = await cancel.boundingBox()
+    assert.deepEqual(approving, waiting)
     await Promise.all(pages.map((p) => click(p, 'Match and approve')))
     await a.getByText('Device paired and synced').waitFor()
     await b.getByText('Joined and synced').waitFor()
+    await click(b, 'Continue to Habit')
+    await b.getByText('1 of 1 · Done').waitFor()
+    await b.reload()
+    await click(b, 'Settings')
     // Disconnect deliberately so both browsers can edit the same original.
     await Promise.all(pages.map((p) => p.getByText('Connected', { exact: true }).waitFor()))
     await Promise.all(
@@ -318,6 +371,8 @@ test(
     const click = (p: Page, name: string) => p.getByRole('button', { name, exact: true }).click()
     const both = (text: string) => Promise.all(pages.map((p) => p.getByText(text, { exact: true }).waitFor()))
     const tabs = (name: string) => Promise.all(pages.map((p) => click(p, name)))
+    await tabs('Start fresh')
+    await tabs('Skip and set up manually')
     await click(phone, 'Create goal')
     await phone.getByLabel('Goal name').fill('Brush teeth')
     await phone.getByLabel('Target').fill('2')

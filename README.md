@@ -21,6 +21,8 @@ Open [Habit on loopback](http://127.0.0.1:8787). This serves the production PWA 
 
 ## Try a few goals
 
+Choose **Start fresh** on first launch. You can copy a prompt asking a trusted agent to plan and create goals you approve or choose **Skip and set up manually** to go straight to Day. Habit sends nothing to an agent. Use **Create goal** to set a recurring rule. Day shows the tasks due under that rule.
+
 | Goal | How to set it up |
 | --- | --- |
 | Brush teeth | Every day, two check-ins. Tap + once for a half ring. Open the task to add difficulty and notes. |
@@ -36,7 +38,7 @@ Items in a goal have independent progress and share a target and metric definiti
 
 Connect both clients to the same signaling server. A desktop can use localhost while the phone uses the server's Tailscale HTTPS address. Keep using each device's original address so its browser can find the same local records and keys. Only the owner can approve new installations.
 
-1. In a fresh second browser profile, open Settings and choose **Join an existing account**. A profile with local edits cannot join another account.
+1. In a fresh second browser profile, choose **Sync an existing setup**. If you already finished setup, open Settings and choose **Join an existing account**. A profile with local edits cannot join another account.
 2. On the owner device, open **Settings → Scan QR code** and point the camera at the joining device. Camera images stay local. You can also type the device code and choose **Review device**.
 3. Check the requested access and compare the verification text on both displays. Approve on both devices only if the full text matches. The first sync starts immediately.
 4. Leave **Automatic sync** on in both browsers. When Settings shows **Connected**, edits and undo sync immediately over the open WebRTC channel. You can return to Day on both devices.
@@ -76,7 +78,20 @@ pnpm habit log --item ITEM_ID --key morning-brush-2027-01-06 --date 2027-01-06
 pnpm habit sync --peer DEVICE_ID
 ```
 
-Use a scheduled date for your own goal. Logging and reading work offline. The CLI currently logs simple check-ins. Use the web app for typed entries, repeated rows and corrections. The MCP and Lose It! clients remain planned.
+Use a scheduled date for your own goal. Logging and reading work offline. The CLI supports simple check-ins and daily or weekly check-in goals. Use the web app for typed entries, repeated rows and corrections. The MCP and Lose It! clients remain planned.
+
+## Create goals with an agent
+
+An agent with access to a paired CLI can create goals for you. **Edit access also allows reading your full history and editing entries.** Only grant it to a trusted device. The setup prompt contains no personal data. Review the proposed goals before authorizing the agent to create them.
+
+To set up a separate CLI profile, run the pairing command yourself with your Habit origin. Continue to Habit, open Settings and enter the code privately. Compare the verification text and approve on both devices. Existing read and log profiles keep their permissions.
+
+```sh
+pnpm habit --dir "$HOME/.local/share/habit-agent" pair --server http://127.0.0.1:8787 --access edit --label Agent
+pnpm habit --dir "$HOME/.local/share/habit-agent" create-goal --title "Morning walk" --repeat weekly --target 3 --key morning-walk
+```
+
+Use `daily` or `weekly` and a positive whole number of check-ins. The start date defaults to today in the account time zone. Optional flags include `--date YYYY-MM-DD` and `--emoji`. Reuse the same key for retries only. Goals save locally. To deliver them, select **Listen for a connection** in Settings, then use `devices` and `sync --peer DEVICE_ID` with the same CLI profile. Check Day in Habit.
 
 ## Storage and trust
 
@@ -89,7 +104,7 @@ Use a scheduled date for your own goal. Logging and reading work offline. The CL
 
 - `pnpm dev` runs Vite with hot reload. `pnpm preview` serves the built PWA alone. Use `pnpm start` for pairing.
 - `pnpm check` checks formatting, lint, types, unit tests and builds. `pnpm format` applies formatting.
-- `CHROME="$(command -v google-chrome)" pnpm test:offline` tests mobile forms, metrics, calendar navigation, offline restarts and encrypted storage migration.
+- `CHROME="$(command -v google-chrome)" pnpm test:offline` tests first launch, responsive layouts, mobile forms, metrics, calendar navigation, offline restarts and encrypted storage migration.
 - `CHROME="$(command -v google-chrome)" pnpm test:delivery` pairs real browser and CLI processes, restarts a sync-only peer, verifies asynchronous delivery in both directions, revokes a client and checks that conflicting offline edits converge automatically in two browsers.
 - `CHROME="$(command -v google-chrome)" pnpm test:peers` runs the earlier [isolated experiment](prototypes/p2p/README.md).
 - `nix flake check` and `nix build` check the NixOS module and build the runtime package. The flake targets x86_64 and aarch64 Linux.

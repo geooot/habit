@@ -295,6 +295,8 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   resume()
   return {
     initial: snapshot,
+    introduction: store.introduction,
+    remember: store.remember,
     save,
     status,
     current,

@@ -236,185 +236,195 @@ export function GoalForm(
           }}
         >
           <h1>{previous ? 'Edit goal' : 'New goal'}</h1>
-          <div class="goal-heading">
+          <div class="panes">
             <div>
-              <span class="field-title">Icon</span>
-              <EmojiSheet
-                emoji={emoji()}
-                choose={(value) => {
-                  setEmoji(value)
-                  setChanged(true)
-                }}
-              />
-            </div>
-            <label>
-              Goal name
-              <input
-                required
-                pattern=".*\S.*"
-                title="Enter a goal name"
-                placeholder="e.g. Read"
-                value={title()}
-                onInput={(e) => setTitle(e.currentTarget.value)}
-              />
-            </label>
-          </div>
-          <label>
-            Repeat
-            <select
-              value={repeat()}
-              onChange={(e) => {
-                setRepeat(e.currentTarget.value as Repeat)
-                setDate('')
-              }}
-            >
-              <option value="day">Every day</option>
-              <option value="days">Specific weekdays</option>
-              <option value="interval">Every few days</option>
-              <option value="week">Every week</option>
-            </select>
-          </label>
-          <Show when={repeat() === 'days'}>
-            <div class="rating weekdays" role="group" aria-label="Weekdays">
-              {allDays.map((day) => (
-                <button
-                  type="button"
-                  aria-pressed={days().includes(day) ? 'true' : 'false'}
-                  onClick={() => {
-                    setChanged(true)
-                    setDays((current) =>
-                      current.includes(day)
-                        ? current.length === 1
-                          ? current
-                          : current.filter((d) => d !== day)
-                        : [...current, day].sort(),
-                    )
+              <div class="goal-heading">
+                <div>
+                  <span class="field-title">Icon</span>
+                  <EmojiSheet
+                    emoji={emoji()}
+                    choose={(value) => {
+                      setEmoji(value)
+                      setChanged(true)
+                    }}
+                  />
+                </div>
+                <label>
+                  Goal name
+                  <input
+                    required
+                    pattern=".*\S.*"
+                    title="Enter a goal name"
+                    placeholder="e.g. Read"
+                    value={title()}
+                    onInput={(e) => setTitle(e.currentTarget.value)}
+                  />
+                </label>
+              </div>
+              <label>
+                Repeat
+                <select
+                  value={repeat()}
+                  onChange={(e) => {
+                    setRepeat(e.currentTarget.value as Repeat)
+                    setDate('')
                   }}
                 >
-                  {weekdays[day - 1]}
-                </button>
-              ))}
-            </div>
-          </Show>
-          <Show when={repeat() === 'interval'}>
-            <label>
-              Days between check-ins
-              <input
-                type="number"
-                min="1"
-                required
-                inputmode="numeric"
-                value={every()}
-                onInput={(e) => setEvery(e.currentTarget.value)}
-              />
-            </label>
-          </Show>
-          <label>
-            {previous ? 'Effective from' : 'Starts on'}
-            <input
-              type="date"
-              required
-              min={previous ? minimum() : undefined}
-              value={start()}
-              onInput={(e) => setDate(e.currentTarget.value)}
-            />
-          </label>
-          <Show when={previous}>
-            <p class="sub hint">
-              Earlier check-ins keep their original rules.{' '}
-              {oldSchedule?.kind === 'week' || repeat() === 'week' ? 'Weekly changes start on Mondays.' : ''}
-            </p>
-          </Show>
-          <Show when={!previous && repeat() === 'week'}>
-            <p class="sub hint">
-              The first week runs from your start date through Sunday. The full target applies.
-            </p>
-          </Show>
-          <div class="section metric-head">
-            <h2>Metrics</h2>
-            <button type="button" class="link" onClick={() => setSheet(true)}>
-              <Icon name="plus" size={17} />
-              Add metric
-            </button>
-          </div>
-          <Show
-            when={measurements().length}
-            fallback={<p class="sub">Track a value with each check-in, like pages read or how you felt.</p>}
-          >
-            <div class="block">
-              <For each={measurements()}>
-                {(m) => (
-                  <div class="row metric-row">
-                    <span class="copy">
-                      {m.metric.label}
-                      <small>
-                        {metricTypes[m.metric.valueType]}
-                        {m.metric.unit ? ' · ' + m.metric.unit : ''}
-                        {m.repeated ? ' · Each row' : ''}
-                      </small>
-                      <small>{counts() === m.fieldId ? 'Counts toward target' : 'Log only'}</small>
-                    </span>
+                  <option value="day">Every day</option>
+                  <option value="days">Specific weekdays</option>
+                  <option value="interval">Every few days</option>
+                  <option value="week">Every week</option>
+                </select>
+              </label>
+              <Show when={repeat() === 'days'}>
+                <div class="rating weekdays" role="group" aria-label="Weekdays">
+                  {allDays.map((day) => (
                     <button
                       type="button"
-                      class="action"
-                      aria-label={'Remove ' + m.metric.label}
+                      aria-pressed={days().includes(day) ? 'true' : 'false'}
                       onClick={() => {
                         setChanged(true)
-                        setMeasurements((current) => current.filter((field) => field !== m))
-                        if (counts() === m.fieldId) choose('')
+                        setDays((current) =>
+                          current.includes(day)
+                            ? current.length === 1
+                              ? current
+                              : current.filter((d) => d !== day)
+                            : [...current, day].sort(),
+                        )
                       }}
                     >
-                      <Icon name="close" size={18} />
+                      {weekdays[day - 1]}
                     </button>
-                  </div>
-                )}
-              </For>
+                  ))}
+                </div>
+              </Show>
+              <Show when={repeat() === 'interval'}>
+                <label>
+                  Days between check-ins
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    inputmode="numeric"
+                    value={every()}
+                    onInput={(e) => setEvery(e.currentTarget.value)}
+                  />
+                </label>
+              </Show>
+              <label>
+                {previous ? 'Effective from' : 'Starts on'}
+                <input
+                  type="date"
+                  required
+                  min={previous ? minimum() : undefined}
+                  value={start()}
+                  onInput={(e) => setDate(e.currentTarget.value)}
+                />
+              </label>
+              <Show when={previous}>
+                <p class="sub hint">
+                  Earlier check-ins keep their original rules.{' '}
+                  {oldSchedule?.kind === 'week' || repeat() === 'week'
+                    ? 'Weekly changes start on Mondays.'
+                    : ''}
+                </p>
+              </Show>
+              <Show when={!previous && repeat() === 'week'}>
+                <p class="sub hint">
+                  The first week runs from your start date through Sunday. The full target applies.
+                </p>
+              </Show>
             </div>
-          </Show>
-          <label>
-            What counts?
-            <select value={counts()} onChange={(e) => choose(e.currentTarget.value)}>
-              <option value="">Number of check-ins</option>
-              <For each={measurements()}>{(m) => <option value={m.fieldId}>{option(m)}</option>}</For>
-            </select>
-          </label>
-          <Show when={number()}>
-            <label>
-              Comparison
-              <select value={rule()} onChange={(e) => setRule(e.currentTarget.value)}>
-                <option value="minimum">At least · add values together</option>
-                <option value="record">Record one reading</option>
-                <option value="limit">At most · confirm one total</option>
-              </select>
-            </label>
-          </Show>
-          <Show when={!record()}>
-            <label>
-              Target{number() && selected()?.unit ? ' (' + selected()!.unit + ')' : ''}
-              <input
-                type="number"
-                required
-                min={number() ? '0' : '1'}
-                step={number() ? 'any' : '1'}
-                inputmode={number() ? 'decimal' : 'numeric'}
-                value={amount()}
-                onInput={(e) => setAmount(e.currentTarget.value)}
-              />
-            </label>
-          </Show>
-          <details open={!!items()}>
-            <summary>Track items independently</summary>
-            <p class="sub">Each item has its own target and uses the same metrics.</p>
-            <label>
-              Items, one per line
-              <textarea
-                rows={3}
-                placeholder={'Squat\nRow\nPress'}
-                value={items()}
-                onInput={(e) => setItems(e.currentTarget.value)}
-              />
-            </label>
-          </details>
+            <div>
+              <div class="section metric-head">
+                <h2>Metrics</h2>
+                <button type="button" class="link" onClick={() => setSheet(true)}>
+                  <Icon name="plus" size={17} />
+                  Add metric
+                </button>
+              </div>
+              <Show
+                when={measurements().length}
+                fallback={
+                  <p class="sub">Track a value with each check-in, like pages read or how you felt.</p>
+                }
+              >
+                <div class="block">
+                  <For each={measurements()}>
+                    {(m) => (
+                      <div class="row metric-row">
+                        <span class="copy">
+                          {m.metric.label}
+                          <small>
+                            {metricTypes[m.metric.valueType]}
+                            {m.metric.unit ? ' · ' + m.metric.unit : ''}
+                            {m.repeated ? ' · Each row' : ''}
+                          </small>
+                          <small>{counts() === m.fieldId ? 'Counts toward target' : 'Log only'}</small>
+                        </span>
+                        <button
+                          type="button"
+                          class="action"
+                          aria-label={'Remove ' + m.metric.label}
+                          onClick={() => {
+                            setChanged(true)
+                            setMeasurements((current) => current.filter((field) => field !== m))
+                            if (counts() === m.fieldId) choose('')
+                          }}
+                        >
+                          <Icon name="close" size={18} />
+                        </button>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </Show>
+              <label>
+                What counts?
+                <select value={counts()} onChange={(e) => choose(e.currentTarget.value)}>
+                  <option value="">Number of check-ins</option>
+                  <For each={measurements()}>{(m) => <option value={m.fieldId}>{option(m)}</option>}</For>
+                </select>
+              </label>
+              <Show when={number()}>
+                <label>
+                  Comparison
+                  <select value={rule()} onChange={(e) => setRule(e.currentTarget.value)}>
+                    <option value="minimum">At least · add values together</option>
+                    <option value="record">Record one reading</option>
+                    <option value="limit">At most · confirm one total</option>
+                  </select>
+                </label>
+              </Show>
+              <Show when={!record()}>
+                <label>
+                  Target{number() && selected()?.unit ? ' (' + selected()!.unit + ')' : ''}
+                  <input
+                    type="number"
+                    required
+                    min={number() ? '0' : '1'}
+                    step={number() ? 'any' : '1'}
+                    inputmode={number() ? 'decimal' : 'numeric'}
+                    value={amount()}
+                    onInput={(e) => setAmount(e.currentTarget.value)}
+                  />
+                </label>
+              </Show>
+              <details open={!!items()}>
+                <summary>Track items independently</summary>
+                <p class="sub">Each item has its own target and uses the same metrics.</p>
+                <label>
+                  Items, one per line
+                  <textarea
+                    rows={3}
+                    placeholder={'Squat\nRow\nPress'}
+                    value={items()}
+                    onInput={(e) => setItems(e.currentTarget.value)}
+                  />
+                </label>
+              </details>
+            </div>
+          </div>
           <h2 class="section">Preview</h2>
           <div class="goal-preview block box">
             <span class="symbol">{emoji()}</span>

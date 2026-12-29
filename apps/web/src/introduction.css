@@ -1,0 +1,164 @@
+main.intro {
+  height: 100%;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 418px);
+  justify-content: center;
+  overflow: hidden;
+  padding: calc(var(--safe-top) + 24px) calc(var(--safe-right) + 24px) calc(var(--nav-gap) + 12px)
+    calc(var(--safe-left) + 24px);
+  background: radial-gradient(ellipse at 50% 0%, var(--tint), transparent 54%);
+}
+.intro-body {
+  display: grid;
+  align-content: safe center;
+  overflow: auto;
+  scrollbar-width: none;
+  gap: clamp(24px, 6vh, 58px);
+}
+.intro header {
+  text-align: center;
+  align-self: center;
+}
+.intro header img {
+  border-radius: 23%;
+  box-shadow: 0 10px 32px #7745ea38;
+  margin-bottom: 16px;
+}
+.intro h1 {
+  font-size: clamp(30px, 7vw, 40px);
+  text-wrap: balance;
+}
+.intro-content {
+  display: grid;
+  gap: clamp(12px, 2.6vh, 24px);
+  min-width: 0;
+}
+.benefit {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+.benefit p {
+  margin-top: 2px;
+  color: var(--sub);
+}
+.intro-actions {
+  padding-top: 12px;
+  max-height: 55dvh;
+  overflow: auto;
+}
+.intro-actions,
+.intro-choices {
+  display: grid;
+  gap: 4px;
+}
+.intro-actions button {
+  font-size: 16px;
+}
+.intro-actions .primary {
+  min-height: 52px;
+}
+.intro textarea {
+  margin: 0;
+  line-height: 1.45;
+  resize: vertical;
+}
+.intro p:empty {
+  display: none;
+}
+.goal-tip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-top: 8px;
+  padding-left: 16px;
+  background: var(--ink);
+  color: var(--paper);
+  border-radius: 15px;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 6px 20px #0002;
+}
+.goal-tip:before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 12px;
+  height: 12px;
+  background: inherit;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+.goal-tip button {
+  width: 44px;
+}
+@media (min-width: 700px), (horizontal-viewport-segments: 2) {
+  main.intro {
+    grid-template-columns: repeat(2, minmax(0, 446px));
+    column-gap: var(--gutter);
+  }
+  .intro-body {
+    display: contents;
+  }
+  .intro header {
+    grid-row: 1 / -1;
+  }
+  .intro-content {
+    overflow: auto;
+    align-content: safe center;
+    scrollbar-width: none;
+  }
+  .intro-content,
+  .intro-actions {
+    width: min(100%, 410px);
+    justify-self: center;
+  }
+}
+
+.intro-actions .install {
+  color: var(--sub);
+  font-size: 14px;
+}
+.install-guide {
+  display: flex;
+  flex-direction: column;
+}
+.install-guide .handle,
+.install-guide button {
+  flex: none;
+}
+.install-steps {
+  overflow: auto;
+}
+.install-guide h2,
+.install-guide h3 {
+  margin: 16px 0 6px;
+}
+.install-guide h3 {
+  font-size: 16px;
+  color: var(--purple);
+}
+.install-guide p {
+  line-height: 1.5;
+}
+
+@media (max-height: 600px) and (max-width: 699px) {
+  .intro header {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+  }
+  .intro header img {
+    width: 44px;
+    height: 44px;
+    margin: 0;
+  }
+  .intro h1 {
+    font-size: 24px;
+  }
+  .intro-body {
+    gap: 18px;
+  }
+}

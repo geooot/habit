@@ -104,6 +104,7 @@ export function Calendar(props: CalendarProps) {
     const progress = motion.matches ? Number(open) : fraction
     const shift = selectedRow * rowHeight * (1 - progress)
     const extra = distance * progress
+    track.toggleAttribute('data-month', progress === 1)
     track.style.setProperty('--progress', String(progress))
     track.style.setProperty('--open', extra + 'px')
     track.style.setProperty('--shift', -shift + 'px')
@@ -163,7 +164,7 @@ export function Calendar(props: CalendarProps) {
       >
         <div class="snap" />
         <div class="snap week-stop" />
-        <div class="sheet">
+        <div class="sheet panes">
           <div
             onTouchStart={(event) => {
               touch = event.touches.length === 1 ? event.touches[0] : undefined
