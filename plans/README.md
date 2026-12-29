@@ -2,6 +2,8 @@
 
 Start with the [data model](01-data-model.md). It defines what counts as done and what each client must retain to reproduce the same history. The [sync plan](02-sync.md) proposes a PowerSync prototype for web and Node. The library choice depends on the offline tests.
 
+[Mobile interaction design](03-ui-ux.md) · [Try the day view and goal builder](habit.html)
+
 ## Build order
 
 | Step | Work | Exit check |

@@ -1,0 +1,1198 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Habit · Design prototype</title>
+  <style>
+    body {
+      margin: 0;
+    }
+    #habit {
+      color-scheme: light dark;
+      --paper: light-dark(#f8f8fc, #17171f);
+      --surface: light-dark(white, #23232e);
+      --ink: light-dark(#202033, #f5f4ff);
+      --sub: light-dark(#68687e, #b4b3c7);
+      --line: light-dark(#eaeaf3, #343441);
+      --purple: light-dark(#7045dc, #b39aff);
+      --tint: light-dark(#f0eaff, #392f51);
+      --track: light-dark(#e5e3ef, #454356);
+      --green: light-dark(#17816c, #60d8b8);
+      --orange: light-dark(#c56220, #ffaf71);
+      --blue: light-dark(#307bc1, #7dc5ff);
+      --pink: light-dark(#ca4d7c, #fa92b9);
+      max-width: 440px;
+      margin: auto;
+      position: relative;
+      isolation: isolate;
+      color: var(--ink);
+      font:
+        15px/1.4 -apple-system,
+        BlinkMacSystemFont,
+        'Segoe UI',
+        system-ui,
+        sans-serif;
+      letter-spacing: -0.2px;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #habit * {
+      box-sizing: border-box;
+    }
+    #habit .app {
+      display: flex;
+      flex-direction: column;
+      background: var(--paper);
+      border-radius: 30px;
+      overflow: hidden;
+      height: 812px;
+      border: 1px solid var(--line);
+    }
+    #habit main {
+      overflow: auto;
+      flex: 1;
+      overscroll-behavior: contain;
+      scrollbar-width: none;
+      padding-bottom: 20px;
+    }
+    #habit main::-webkit-scrollbar {
+      display: none;
+    }
+    #habit button,
+    #habit input,
+    #habit select,
+    #habit textarea {
+      font: inherit;
+      color: inherit;
+      letter-spacing: inherit;
+    }
+    #habit button {
+      background: none;
+      border: 0;
+      padding: 0;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 44px;
+    }
+    #habit button:active {
+      opacity: 0.65;
+    }
+    #habit svg {
+      display: block;
+      flex: none;
+    }
+    #habit h1,
+    #habit h2,
+    #habit h3,
+    #habit p {
+      margin: 0;
+    }
+    #habit h1 {
+      font-size: 32px;
+      line-height: 1.15;
+      letter-spacing: -1.35px;
+      font-weight: 750;
+    }
+    #habit h2 {
+      font-size: 17px;
+      letter-spacing: -0.45px;
+      font-weight: 680;
+    }
+    #habit small,
+    #habit .sub {
+      color: var(--sub);
+      font-size: 13px;
+      font-weight: 450;
+    }
+    #habit .hero {
+      position: relative;
+      padding: 27px 21px 0;
+      isolation: isolate;
+      background: var(--surface);
+      overflow: hidden;
+    }
+    #habit .scene {
+      position: absolute;
+      right: 0;
+      top: 0;
+      width: 55%;
+      height: auto;
+      max-height: 108px;
+      z-index: -1;
+    }
+    #habit .date {
+      min-height: 38px;
+      color: var(--sub);
+      font-size: 14px;
+      font-weight: 500;
+    }
+    #habit .calendar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+      padding: 10px 13px 0;
+      touch-action: pan-x;
+    }
+    #habit .week {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+      text-align: center;
+      gap: 2px;
+    }
+    #habit .day {
+      flex-direction: column;
+      gap: 5px;
+      padding: 7px 0;
+      border-radius: 20px;
+      font-weight: 650;
+      font-size: 13px;
+      min-width: 0;
+    }
+    #habit .dow {
+      font-size: 11px;
+      color: var(--sub);
+      font-weight: 600;
+    }
+    #habit .day.chosen {
+      color: white;
+      background: #7546dc;
+      --track: #986fe7;
+      --purple: white;
+    }
+    #habit .chosen .dow {
+      color: #f2ecff;
+    }
+    #habit .ring {
+      width: min(35px, 93%);
+      aspect-ratio: 1;
+      display: grid;
+      place-items: center;
+      position: relative;
+      font-variant-numeric: tabular-nums;
+    }
+    #habit .ring svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      transform: rotate(-90deg);
+    }
+    #habit .weekno {
+      color: var(--purple);
+      font-size: 11px;
+    }
+    #habit .future:not(.chosen) {
+      color: var(--sub);
+    }
+    #habit .faint {
+      opacity: 0.47;
+    }
+    #habit .grip {
+      width: 100%;
+      min-height: 25px;
+    }
+    #habit .grip:before {
+      content: '';
+      height: 4px;
+      width: 34px;
+      background: var(--track);
+      border-radius: 4px;
+    }
+    #habit .pad {
+      padding: 0 18px;
+    }
+    #habit .section,
+    #habit .split {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    #habit .section {
+      margin: 17px 2px 9px;
+    }
+    #habit .section button {
+      min-height: 24px;
+    }
+    #habit .block {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 19px;
+      overflow: hidden;
+    }
+    #habit .row {
+      display: flex;
+      align-items: center;
+      padding: 0 8px 0 13px;
+      min-height: 62px;
+      position: relative;
+      gap: 4px;
+    }
+    #habit .row + .row:before {
+      content: '';
+      height: 1px;
+      position: absolute;
+      top: 0;
+      left: 63px;
+      right: 12px;
+      background: var(--line);
+    }
+    #habit .body {
+      min-width: 0;
+      flex: 1;
+      gap: 12px;
+      justify-content: flex-start;
+      text-align: left;
+      padding: 10px 0;
+      min-height: 61px;
+    }
+    #habit .copy {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      gap: 2px;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+    #habit .symbol {
+      color: var(--tone);
+      background: color-mix(in srgb, var(--tone) 12%, var(--surface));
+      width: 38px;
+      height: 38px;
+      border-radius: 13px;
+      display: grid;
+      place-items: center;
+      flex: none;
+    }
+    #habit .action {
+      width: 44px;
+      flex: none;
+      color: var(--purple);
+    }
+    #habit .circle {
+      display: grid;
+      place-items: center;
+      width: 29px;
+      height: 29px;
+      border-radius: 50%;
+      background: var(--tint);
+    }
+    #habit .empty {
+      background: none;
+      border: 2px solid var(--track);
+    }
+    #habit .done {
+      background: var(--green);
+      color: var(--surface);
+    }
+    #habit .settled .copy {
+      color: var(--sub);
+    }
+    #habit .meter {
+      height: 5px;
+      width: 85px;
+      background: var(--line);
+      border-radius: 5px;
+      overflow: hidden;
+    }
+    #habit .meter i {
+      display: block;
+      height: 100%;
+      background: var(--tone);
+      border-radius: 5px;
+    }
+    #habit .primary,
+    #habit .ghost {
+      background: #7042d9;
+      color: white;
+      font-weight: 650;
+      padding: 0 18px;
+      border-radius: 14px;
+      min-height: 48px;
+    }
+    #habit .ghost {
+      background: var(--tint);
+      color: var(--purple);
+    }
+    #habit .wide {
+      width: 100%;
+      margin-top: 16px;
+    }
+    #habit .link {
+      font-weight: 600;
+      color: var(--purple);
+      font-size: 14px;
+    }
+    #habit .head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 22px 18px 10px;
+    }
+    #habit .head h1 {
+      font-size: 29px;
+    }
+    #habit nav {
+      background: var(--surface);
+      display: flex;
+      flex: none;
+      justify-content: space-around;
+      border-top: 1px solid var(--line);
+      padding: 7px 8px max(9px, env(safe-area-inset-bottom));
+    }
+    #habit nav button {
+      flex: 1;
+      flex-direction: column;
+      font-size: 11px;
+      gap: 4px;
+      font-weight: 600;
+      color: var(--sub);
+      min-height: 52px;
+    }
+    #habit nav [aria-current] {
+      color: var(--purple);
+    }
+    #habit nav [aria-current] svg {
+      fill: var(--tint);
+    }
+    #habit .notice {
+      position: absolute;
+      left: 15px;
+      right: 15px;
+      bottom: 80px;
+      background: var(--ink);
+      color: var(--paper);
+      border-radius: 15px;
+      padding: 4px 14px;
+      font-size: 14px;
+      box-shadow: 0 5px 20px #0002;
+    }
+    #habit .notice:empty {
+      display: none;
+    }
+    #habit .notice button {
+      font-weight: 700;
+    }
+    #habit .form {
+      padding: 0 19px 26px;
+    }
+    #habit .box {
+      padding: 16px;
+    }
+    #habit label {
+      display: block;
+      font-size: 14px;
+      font-weight: 600;
+      margin-top: 16px;
+      min-width: 0;
+    }
+    #habit input,
+    #habit select,
+    #habit textarea {
+      display: block;
+      width: 100%;
+      min-width: 0;
+      border: 1px solid var(--track);
+      padding: 11px;
+      border-radius: 12px;
+      background: var(--surface);
+      font-size: 16px;
+      font-weight: 450;
+      margin-top: 6px;
+    }
+    #habit input[type='checkbox'] {
+      display: inline;
+      width: 19px;
+      vertical-align: middle;
+      margin: 0 8px 0 0;
+      accent-color: var(--purple);
+    }
+    #habit .rating {
+      display: flex;
+      gap: 6px;
+      margin: 10px 0 6px;
+    }
+    #habit .rating button {
+      flex: 1;
+      border: 1px solid var(--track);
+      border-radius: 12px;
+      background: var(--surface);
+    }
+    #habit .rating [aria-pressed='true'] {
+      background: var(--purple);
+      color: var(--paper);
+    }
+    #habit .fields {
+      display: grid;
+      gap: 9px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    #habit .set {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr 32px;
+      gap: 6px;
+      align-items: end;
+    }
+    #habit .set label {
+      font-size: 12px;
+    }
+    #habit .chart {
+      display: flex;
+      gap: 8px;
+      align-items: end;
+      margin-top: 18px;
+    }
+    #habit .bar {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+    #habit .bar i {
+      width: 70%;
+      background: var(--tint);
+      border-radius: 7px 7px 3px 3px;
+    }
+    #habit .bar:last-child i {
+      background: var(--purple);
+    }
+    #habit .message {
+      padding: 20px;
+      color: var(--sub);
+      text-align: center;
+    }
+    #habit .month .grip:before {
+      display: none;
+    }
+    #habit .month .day {
+      padding: 4px 0;
+    }
+    #habit .month .week + .week {
+      margin-top: 4px;
+    }
+    #habit .month .chosen {
+      border-radius: 15px;
+    }
+    #habit .day.today:not(.chosen) {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    @media (max-width: 480px) {
+      #habit .app {
+        border-radius: 18px;
+      }
+      #habit .pad {
+        padding: 0 14px;
+      }
+      #habit .calendar {
+        padding-inline: 7px;
+      }
+      #habit .scene {
+        width: 51%;
+      }
+    }
+    @media (max-width: 355px) {
+      #habit .hero {
+        padding-left: 14px;
+      }
+      #habit .scene {
+        width: 45%;
+      }
+      #habit .body {
+        gap: 8px;
+      }
+      #habit .row {
+        padding-left: 8px;
+      }
+      #habit .day {
+        font-size: 11px;
+      }
+      #habit .weekno {
+        font-size: 10px;
+      }
+      #habit .pad {
+        padding: 0 10px;
+      }
+    }
+  </style>
+  <div id="habit" aria-label="Habit mobile prototype">
+    <div class="app">
+      <main></main>
+      <nav aria-label="Main"></nav>
+      <div class="notice split" role="status"></div>
+    </div>
+  </div>
+  <script>
+    ;(() => {
+      const root = document.getElementById('habit'),
+        main = root.querySelector('main'),
+        nav = root.querySelector('nav'),
+        notice = root.querySelector('.notice')
+      if (location.protocol === 'file:' && innerWidth <= 480)
+        root.querySelector('.app').style.height = '100dvh'
+      const paths = {
+        shower:
+          'M3 20V6a4 4 0 0 1 7-2l2 2M8 10l8-8M9 9q-2-5 3-5t3 0M13 12l1 1m2-4 1 1m2-4 1 1m-9 9 1 1m4-3 1 1m3-3 1 1m-6 6 1 1m4-4 1 1',
+        tooth: 'M12 5c-3-1-5-3-8 0S4 12 5 16c2 9 4 5 5 0 1-4 3-4 4 0s3 9 5 0c1-4 4-8 1-11s-5-1-8 0ZM8 7l3 1',
+        bed: 'M3 19V6m0 10h18v3m0-3v-5a2 2 0 0 0-2-2h-7v7M3 13h9M6 9a1.5 1.5 0 1 1 3 0 1.5 1.5 0 1 1-3 0',
+        heart: 'M3 12C-2 4 8 0 12 7c5-7 14-3 9 5l-9 9-6-6M2 12h5l2-4 3 8 2-4h4',
+        apple: 'M12 8C4 2 0 11 6 20c2 3 4 0 6 0s4 3 6 0c6-9 2-18-6-12Zm0 0q0-6 6-6-1 5-6 5m0 1L9 4',
+        gym: 'M7.5 13.5l6-6m-3 9 6-6M3 13l8 8-2 2-8-8zM13 3l8 8 2-2-8-8zM3 19l2 2M19 3l2 2M5 11l8 8M11 5l8 8',
+        scale: 'M6 3h12q3 0 3 3v12q0 3-3 3H6q-3 0-3-3V6q0-3 3-3ZM7 8q5-4 10 0l-2 4H9zM12 12l1-3',
+        sun: 'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M7 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0',
+        plus: 'M12 5v14M5 12h14',
+        tick: 'M5 12l4 4L19 6',
+        next: 'm9 6 6 6-6 6',
+        back: 'm15 6-6 6 6 6',
+        down: 'm6 9 6 6 6-6',
+        up: 'm6 15 6-6 6 6',
+        x: 'm6 6 12 12M6 18 18 6',
+        calendar: 'M6 5h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3V8q0-3 3-3ZM7 3v4m10-4v4M3 10h18m-13 5 3 3 5-5',
+        goals: 'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M7 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0M11 12h2',
+        progress: 'M4 20v-7h3v7zM11 20V4h3v16zM18 20V9h3v11z',
+      }
+      const icon = (id, size = 21) =>
+        `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[id]}"/></svg>`
+      const scene = `<svg class="scene" viewBox="0 0 240 112" preserveAspectRatio="none" aria-hidden="true">
+<defs>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#a795f9"/><stop offset=".72" stop-color="#ffd9bb"/></linearGradient>
+<linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".44" stop-color="white"/></linearGradient>
+<linearGradient id="bottom" x2="0" y2="1"><stop offset=".65" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient>
+<mask id="m"><path fill="url(#fade)" d="M0 0h240v112H0z"/></mask>
+<mask id="b"><path fill="url(#bottom)" d="M0 0h240v112H0z"/></mask>
+<path id="pine" d="M0 0l-3 8h2l-4 7h3l-5 8h6v4h2v-4h6l-5-8h3L1 8h2Z"/>
+</defs>
+<g mask="url(#m)"><g mask="url(#b)">
+<path fill="url(#sky)" d="M0 0h240v112H0z"/>
+<circle cx="147" cy="47" r="26" fill="#ffdf9c" opacity=".35"/><circle cx="147" cy="47" r="20" fill="#fff1b5"/>
+<path fill="#fff7e7" opacity=".68" d="M70 29h52q-5-4-15-4-8-11-17-2-14-1-20 6M163 46h67q-5-6-20-6-11-13-20 0-16-1-27 6"/>
+<path fill="#ad91df" d="m0 82 73-30 27 9 23-8 32 13 33-13 52 24v35H0"/>
+<path fill="#8a74d1" d="m0 86 77-24 42 14 36-12 25-16 11 3 26-16 23 10v67H0"/>
+<path fill="#6755b0" d="m25 100 65-27 28-5 38 13 51-15 33-21v67H0"/>
+<path fill="#45398a" d="M53 107q29-24 75-20t112-24v50H53"/>
+<g fill="#3a347b">${[114, 122, 136, 155, 164, 174, 183, 194, 201, 213, 224, 232, 239].map((x, i) => `<use href="#pine" transform="translate(${x} ${90 - Math.max(0, x - 169) * 0.28}) scale(${0.29 + i * 0.055 + (i % 3) * 0.2}) translate(0 -26)"/>`).join('')}</g>
+<path d="M87 39q4-1 6 3 1-4 6-5m6-6q4 0 5 3 2-4 5-4" stroke="#625292" fill="none" stroke-width="1.5" stroke-linecap="round"/>
+</g></g></svg>`
+      const esc = (x) =>
+        String(x)
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;')
+      const button = (a, label, body, cls = '') =>
+        `<button type="button" data-a="${a}" class="${cls}" aria-label="${esc(label)}">${body}</button>`
+      const today = Date.UTC(2026, 5, 17) / 86400000,
+        date = (d) => new Date(d * 86400000)
+      const fmt = (d, o = { month: 'short', day: 'numeric' }) =>
+        date(d).toLocaleDateString('en-US', { timeZone: 'UTC', ...o })
+      const weekday = (d) => (date(d).getUTCDay() + 6) % 7,
+        monday = (d) => d - weekday(d)
+      const week = (d) =>
+        1 + (monday(d) - monday(Date.UTC(date(monday(d) + 3).getUTCFullYear(), 0, 4) / 86400000)) / 7
+      const long = (d) => fmt(d, { weekday: 'long', month: 'long', day: 'numeric' })
+      const monthStart = (d, x = 0) =>
+        Date.UTC(date(d).getUTCFullYear(), date(d).getUTCMonth() + x, 1) / 86400000
+      let day = today,
+        page = 'Day',
+        expanded = false,
+        month = today,
+        showWeek = false,
+        showGym = false,
+        active,
+        draft,
+        timer,
+        undo,
+        metric = 5,
+        selected = 0
+      const range = (n) => Array.from({ length: n }, (_, i) => i)
+      const tasks = [
+        ['Shower', 'shower', 'blue', 1],
+        ['Brush teeth', 'tooth', 'purple', 2],
+        ['Calories', 'apple', 'orange', 2100, 'kcal', 'limit'],
+        ['Make bed', 'bed', 'green', 1],
+        ['Weigh in', 'scale', 'pink', 1, 'lb', 'reading', 'Wed'],
+        ['Cardio', 'heart', 'pink', 120, 'min', 'sum', 'Weekly'],
+        ...['Squat', 'Row', 'Press'].map((n) => [n, 'gym', 'purple', 2, '', 'sets', 'Weekly']),
+      ].map(([name, pic, tone, target, unit = '', kind = 'count', schedule = 'Daily'], id) => ({
+        id,
+        name,
+        pic,
+        tone,
+        target,
+        unit,
+        kind,
+        schedule,
+        fields: [],
+      }))
+      const logs = []
+      const weekly = (t) => t.schedule === 'Weekly'
+      const due = (t, d) =>
+        d >= (t.start ?? -Infinity) &&
+        (!t.end || d < t.end) &&
+        (t.schedule === 'Daily' || weekly(t) || t.schedule === fmt(d, { weekday: 'short' }))
+      const key = (t, d) => (weekly(t) ? monday(d) : d)
+      const entries = (t, d) => logs.filter((e) => e.id === t.id && key(t, e.d) === key(t, d))
+      const add = (id, d, v = 1, extra = {}) => logs.push({ id, d, v, ...extra })
+      for (let i = 1; i <= 65; i++) {
+        const d = today - i
+        if (i % 4 !== 0) add(0, d)
+        add(1, d)
+        if (i % 3 !== 0) add(1, d)
+        if (i % 5 !== 0) add(2, d, 1730 + ((i * 73) % 590), { confirmed: true })
+        if (i % 6 !== 0) add(3, d)
+        if (weekday(d) === 2) add(4, d, Math.round((165 + i * 0.07) * 10) / 10)
+        if ([0, 1, 3, 5].includes(weekday(d)))
+          add(
+            5,
+            d,
+            [30, 45, 20, 40, 25, 35, 50][i % 7] +
+              (i > 6 ? 5 * ([0, -1, 0, -2, 1, -1, -3, 0, 1, 0][Math.floor(i / 7)] || 0) : 0),
+          )
+        if ([0, 3].includes(weekday(d)))
+          for (const id of [6, 7, 8])
+            add(id, d, 1, {
+              sets: [
+                [10, 65, 7],
+                [8, 65, 8],
+              ],
+            })
+      }
+      add(1, today)
+      add(2, today, 1420)
+      add(3, today)
+      add(4, today, 165.4)
+      const num = (v) => Number(v.toFixed(2)).toLocaleString('en-US')
+      const total = (t, d) => entries(t, d).reduce((a, e) => a + e.v, 0)
+      function state(t, d) {
+        const es = entries(t, d),
+          last = es.at(-1),
+          v = total(t, d)
+        const settled = t.kind === 'limit' ? !!last?.confirmed : t.kind === 'reading' ? !!last : v >= t.target
+        const score =
+          t.kind === 'limit'
+            ? Number(settled && last.v <= t.target)
+            : t.kind === 'reading'
+              ? Number(settled)
+              : Math.min(v / t.target, 1)
+        return { es, last, v, settled, score }
+      }
+      const items = (d, w) => tasks.filter((t) => due(t, d) && weekly(t) === w)
+      const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0)
+      function scores(d, w) {
+        const list = items(d, w)
+        const plain = list.filter((t) => t.kind !== 'sets').map((t) => state(t, d).score)
+        const gym = list.filter((t) => t.kind === 'sets').map((t) => state(t, d).score)
+        return gym.length ? [...plain, mean(gym)] : plain
+      }
+      const pct = (x) => Math.round(x * 100) + '%'
+      const arc = (v, r, color, width) =>
+        `<circle cx="20" cy="20" r="${r}" fill="none" stroke="var(--track)" stroke-width="${width}"/>${v ? `<circle cx="20" cy="20" r="${r}" pathLength="100" fill="none" stroke="${color}" stroke-linecap="round" stroke-width="${width}" stroke-dasharray="${v * 100} 100"/>` : ''}`
+      function strip(start, first) {
+        const s = scores(start === monday(today) ? today : start, true)
+        const label = (l) => (first ? `<span class="dow">${l}</span>` : '')
+        const ring = (html, text) => `<span class="ring"><svg viewBox="0 0 40 40">${html}</svg>${text}</span>`
+        return `<div class="week">${button('week:' + start, 'Week ' + week(start) + ', ' + pct(mean(s)), label('WK') + ring(arc(s.length > 2 ? mean(s) : s[0], 18, 'var(--orange)', 3) + (s.length === 2 ? arc(s[1], 13.5, 'var(--purple)', 3) : ''), week(start)), 'day weekno')}
+ ${range(7)
+   .map((i) => {
+     const d = start + i,
+       v = mean(scores(d, false))
+     return button(
+       'day:' + d,
+       long(d) + ', ' + (d > today ? 'upcoming' : pct(v)),
+       label(['M', 'T', 'W', 'T', 'F', 'S', 'S'][i]) +
+         ring(arc(v, 17.5, 'var(--purple)', 3.6), date(d).getUTCDate()),
+       'day' +
+         (day === d ? ' chosen' : '') +
+         (today === d ? ' today' : '') +
+         (d > today ? ' future' : '') +
+         (expanded && monthStart(d) !== monthStart(month) ? ' faint' : ''),
+     )
+   })
+   .join('')}</div>`
+      }
+      const symbol = (t) => `<span class="symbol" style="--tone:var(--${t.tone})">${icon(t.pic)}</span>`
+      function summary(t, d) {
+        const { v, last, settled, score } = state(t, d)
+        if (t.kind === 'reading') return last ? num(last.v) + ' ' + esc(t.unit) : 'Morning'
+        if (t.kind === 'limit')
+          return !last
+            ? 'Limit ' + num(t.target) + ' kcal'
+            : num(v) + ' of ' + num(t.target) + ' kcal' + (settled && !score ? ' · Over' : '')
+        if (t.kind === 'count' && t.target === 1) return ''
+        return (
+          num(v) +
+          ' of ' +
+          num(t.target) +
+          ' ' +
+          esc(t.unit || (t.kind === 'sets' ? 'performances' : 'times'))
+        )
+      }
+      function row(t) {
+        const st = state(t, day),
+          quick = t.kind === 'count' && !t.fields.length
+        const action = st.settled ? 'detail' : quick ? 'quick' : 'detail'
+        const text = summary(t, day)
+        const ctrl = st.settled
+          ? `<span class="circle done">${st.score ? icon('tick', 18) : '!'}</span>`
+          : quick && t.target === 1
+            ? '<span class="circle empty"></span>'
+            : `<span class="circle">${icon(quick ? 'plus' : 'next', 18)}</span>`
+        return `<div class="row ${st.settled ? 'settled' : ''}">${button('detail:' + t.id, t.name + ' ' + text, symbol(t) + `<span class="copy">${esc(t.name)}${text ? `<small>${text}</small>` : ''}</span>`, 'body')}
+ ${day <= today ? button(action + ':' + t.id, (st.settled ? 'Review ' : 'Log ') + t.name, ctrl, 'action') : ''}</div>`
+      }
+      function group(rows) {
+        return rows ? `<div class="block">${rows}</div>` : ''
+      }
+      function title(name, right = '') {
+        return `<div class="section"><h2>${name}</h2>${right}</div>`
+      }
+      function routine(list) {
+        if (!list.length) return ''
+        const n = list.reduce((a, t) => a + Math.min(t.target, total(t, day)), 0),
+          target = list.reduce((a, t) => a + t.target, 0)
+        return `<div class="row">${button('gym', 'Full body exercises', symbol(list[0]) + `<span class="copy">Full body<small>${n} of ${target} exercises</small></span>`, 'body')}${button('gym', showGym ? 'Hide exercises' : 'Show exercises', icon(showGym ? 'up' : 'down', 19), 'action')}</div>${
+          showGym
+            ? list
+                .filter((t) => !state(t, day).settled)
+                .map(row)
+                .join('')
+            : ''
+        }`
+      }
+      function home() {
+        const ds = items(day, false),
+          ws = items(day, true),
+          open = (t) => !state(t, day).settled,
+          done = [...ds, ...ws].filter((t) => !open(t)),
+          gym = ws.filter((t) => t.kind === 'sets')
+        const dname =
+          day === today
+            ? 'Today'
+            : day === today - 1
+              ? 'Yesterday'
+              : day === today + 1
+                ? 'Tomorrow'
+                : fmt(day, { weekday: 'long' })
+        const heading = expanded
+          ? `<div class="head"><h2>${fmt(month, { month: 'long', year: 'numeric' })}</h2><div>${button('prev', 'Previous month', icon('back'), 'action')}${button('next', 'Next month', icon('next'), 'action')}</div></div>`
+          : `<div class="hero">${scene}<h1>${dname}</h1>${button('toggle', 'Show month', long(day) + icon('down', 15), 'date')}</div>`
+        const cal = expanded
+          ? range(Math.ceil((monthStart(month, 1) - monday(monthStart(month))) / 7))
+              .map((i) => strip(monday(monthStart(month)) + 7 * i, !i))
+              .join('')
+          : strip(monday(day), true)
+        const weeklyRows =
+          ws
+            .filter((t) => open(t) && t.kind !== 'sets')
+            .map(row)
+            .join('') + (gym.some(open) ? routine(gym) : '')
+        return `<div id="swipe">${heading}<div class="calendar ${expanded ? 'month' : ''}">${cal}${button('toggle', expanded ? 'Close month' : 'Show month', expanded ? icon('up', 18) : '', 'grip')}</div></div>
+ <div class="pad">${day !== today || expanded ? `<div class="split"><b>${fmt(day, { weekday: 'short', month: 'short', day: 'numeric' })}</b>${button('today', 'Go to today', 'Today', 'link')}</div>` : ''}
+ ${showWeek ? group(`<div class="box"> <div class="split"><h2>Week ${week(day)}</h2>${button('collapse', 'Close week', icon('x', 18))}</div>${ws.map((t) => `<p class="split">${esc(t.name)}<b>${pct(state(t, day).score)}</b></p>`).join('')}</div>`) : ''}
+ ${title(day > today ? 'Scheduled' : day < today ? 'Unfinished' : 'Remaining', `<small>${ds.filter((t) => !open(t)).length} of ${ds.length} done</small>`)}
+ ${group(ds.filter(open).map(row).join('') || '<p class="message">All done for the day</p>')}
+ ${weeklyRows ? title(monday(day) === monday(today) ? 'This week' : 'Week ' + week(day), `<small>${fmt(monday(day))} – ${fmt(monday(day) + 6)}</small>`) + group(weeklyRows) : ''}
+ ${done.length ? title('Settled', `<small>${done.length} items</small>`) + group(done.map(row).join('')) : ''}</div>`
+      }
+      const head = (label, right = '') => `<div class="head"><h1>${label}</h1>${right}</div>`
+      const back = (label, dest = 'Day') =>
+        `<div class="head">${button('nav:' + dest, 'Back', icon('back', 18) + label, 'link')}<small>${fmt(day, { weekday: 'short', month: 'short', day: 'numeric' })}</small></div>`
+      const input = (name, label, value = '', attrs = '') =>
+        `<label>${esc(label)}<input name="${name}" value="${esc(value)}" ${attrs}></label>`
+      const numeric = 'type="number" inputmode="decimal" step="any"'
+      const select = (name, label, values, value) =>
+        `<label>${label}<select name="${name}">${values.map(([id, text]) => `<option value="${id}" ${String(value) === String(id) ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`
+      function setFields([reps = 10, load = 65, rpe = 7] = []) {
+        return `<div class="set">${input('reps', 'Reps', reps, 'type="number" min="1" required')}${input('load', 'Load (lb)', load, numeric + ' min="0"')}${input('rpe', 'RPE', rpe, numeric + ' min="1" max="10"')}${button('drop', 'Remove set', icon('x', 16))}</div>`
+      }
+      function detail() {
+        const t = active,
+          { last, es, settled } = state(t, day),
+          limit = t.kind === 'limit',
+          replace = limit || t.kind === 'reading'
+        const fields =
+          t.kind === 'sets'
+            ? `<div id="sets">${[[], []].map(setFields).join('')}</div>${button('set', 'Add set', icon('plus', 17) + 'Add set', 'link')}`
+            : t.kind === 'count'
+              ? ''
+              : input(
+                  'value',
+                  limit ? 'Daily total (kcal)' : t.kind === 'reading' ? 'Weight (lb)' : t.unit + ' to add',
+                  replace ? (last?.v ?? '') : t.id === 5 ? 30 : '',
+                  numeric + ' required min="' + (limit ? '0' : '0.001') + '"',
+                )
+        const hist = es
+          .map(
+            (e) =>
+              `<div class="row"><div class="copy" style="flex:1">${e.sets ? e.sets.length + ' sets · ' + e.sets.map((s) => s[0]).join(' / ') + ' reps' : t.unit ? num(e.v) + ' ' + esc(t.unit) : 'Logged'}<small>${fmt(e.d)}${e.diff ? ' · Difficulty ' + e.diff + '/5' : ''}${e.note ? ' · ' + esc(e.note) : ''}${(e.fields || []).map((v, i) => (v ? ' · ' + esc(t.fields[i]) + ' ' + esc(v) : '')).join('')}</small></div>${button('remove:' + logs.indexOf(e), 'Undo this entry', 'Undo', 'link')}</div>`,
+          )
+          .join('')
+        return (
+          back('Day') +
+          `<div class="form"><div class="split" style="justify-content:start">${symbol(t)}<div><h1>${esc(t.name)}</h1><p class="sub">${summary(t, day) || (settled ? 'Completed' : 'Daily check')}</p></div></div>
+ ${hist ? title('Activity') + group(hist) : ''}
+ ${
+   day > today
+     ? '<p class="message">Scheduled for ' + long(day) + '</p>'
+     : settled && t.kind === 'count' && !t.fields.length
+       ? ''
+       : `<form id="log">
+ ${t.kind === 'sets' ? title('New performance') : ''}${fields}
+ ${t.fields.map((f, i) => input('extra' + i, f + ' (optional)')).join('')}
+ ${limit ? `<label><input name="confirm" type="checkbox" ${last?.confirmed ? 'checked' : ''}>Confirm final total for the day</label>` : ''}
+ ${title('How hard was this?', '<small>Optional</small>')}
+ <div class="rating" role="group" aria-label="Difficulty">${range(5)
+   .map((i) => button('rate:' + (i + 1), 'Difficulty ' + (i + 1), i + 1))
+   .join('')}</div><div class="split sub"><span>Easy</span><span>Very hard</span></div>
+ <label>Note (optional)<textarea name="note" rows="2">${esc(replace ? (last?.note ?? '') : '')}</textarea></label>
+ <button class="primary wide">${replace ? 'Save reading' : 'Save entry'}</button></form>`
+ }</div>`
+        )
+      }
+      const scheduleText = (t) => (t.schedule === 'Wed' ? 'Wednesdays' : t.schedule)
+      const description = (t) =>
+        t.kind === 'limit'
+          ? 'Up to ' + num(t.target) + ' kcal'
+          : t.kind === 'reading'
+            ? 'Record ' + t.unit
+            : t.target + ' ' + (t.unit || (t.target === 1 ? 'check' : 'times'))
+      function goals() {
+        return (
+          head('Goals', button('create', 'New goal', icon('plus', 17) + 'New goal', 'ghost')) +
+          `<div class="pad">${[false, true]
+            .map(
+              (w) =>
+                title(w ? 'Weekly' : 'Daily & scheduled') +
+                group(
+                  tasks
+                    .filter((t) => !t.end && weekly(t) === w)
+                    .map(
+                      (t) =>
+                        `<div class="row">${button('edit:' + t.id, 'Manage ' + t.name, symbol(t) + `<span class="copy">${esc(t.name)}<small>${esc(description(t))} · ${scheduleText(t)}</small></span>`, 'body')}${button('edit:' + t.id, 'Manage ' + t.name, icon('next', 17), 'action')}</div>`,
+                    )
+                    .join(''),
+                ),
+            )
+            .join('')}</div>`
+        )
+      }
+      function builder() {
+        const edit = draft.id != null
+        return (
+          back('Goals', 'Goals') +
+          `<form class="form" id="build"><h1>${edit ? 'Manage goal' : 'New goal'}</h1>
+ ${input('name', 'Goal name', draft.name, 'required maxlength="42" placeholder="e.g. Read" pattern=".*[^ ].*"')}
+ ${
+   edit
+     ? `<p class="sub" style="margin-top:12px">${scheduleText(draft)} · ${esc(description(draft))}</p>`
+     : select(
+         'schedule',
+         'Repeat',
+         [
+           ['Daily', 'Every day'],
+           ['Weekly', 'Across the week'],
+           ...['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => [d, 'Every ' + d]),
+         ],
+         'Daily',
+       ) +
+       select(
+         'kind',
+         'What counts?',
+         [
+           ['count', 'Number of entries'],
+           ['sum', 'Sum of a metric'],
+         ],
+         'count',
+       ) +
+       `<div class="fields">${input('target', 'Target', 1, 'type="number" min="1" required')}<div id="unit" hidden>${input('unit', 'Metric unit', '', 'placeholder="pages, min…" maxlength="16"')}</div></div>`
+ }
+ ${title('Extra fields', '<small>Optional</small>')}
+ <div id="extras">${draft.fields.map((f, i) => input('extra', 'Field ' + (i + 1), f, 'maxlength="24"')).join('')}</div>
+ ${button('field', 'Add field', icon('plus', 17) + 'Add field', 'link')}
+ <div class="block box"><h2>Preview</h2><p class="sub" id="summary"></p></div>
+ <button class="primary wide">${edit ? 'Save changes' : 'Create goal'}</button>
+ ${edit ? button('archive', 'Archive goal', 'Archive goal', 'link wide') : ''}</form>`
+        )
+      }
+      function preview() {
+        const form = main.querySelector('#build'),
+          fd = new FormData(form),
+          sum = fd.get('kind') === 'sum'
+        if (draft.id == null) {
+          form.querySelector('#unit').hidden = !sum
+          form.elements.unit.required = sum
+          form.elements.target.step = sum ? 'any' : '1'
+          form.elements.target.min = sum ? '0.001' : '1'
+        }
+        const count = Number(fd.get('target')),
+          desc =
+            draft.id != null
+              ? description(draft)
+              : count + ' ' + (sum ? fd.get('unit') || 'units' : count === 1 ? 'entry' : 'entries')
+        form.querySelector('#summary').textContent =
+          (fd.get('name') || 'New goal') + ' · ' + desc + ' · ' + (fd.get('schedule') || draft.schedule)
+      }
+      function progress() {
+        const t = tasks[metric],
+          w = weekly(t),
+          days = range(7).map((i) => (w ? monday(today) - 7 * (6 - i) : today - 6 + i))
+        const values = days.map((d) => (entries(t, d).length ? total(t, d) : null)),
+          max = Math.max(...values, 1)
+        const recent = logs
+          .filter((e) => e.id === metric)
+          .sort((a, b) => b.d - a.d)
+          .slice(0, 5)
+        return (
+          head('Progress') +
+          `<div class="pad">${select(
+            'metric',
+            'Metric',
+            tasks.map((t) => [t.id, t.name + (t.unit ? ' · ' + t.unit : ' · entries')]),
+            metric,
+          )}
+ ${title(w ? 'Last 7 weeks' : 'Last 7 days')}
+ <div class="block box"><div class="sub">${w ? 'This week' : 'Today'}</div><h1>${values.at(-1) == null ? '—' : num(values.at(-1))} ${esc(t.unit)}</h1>
+ <div class="chart">${days.map((d, i) => `<div class="bar"><span>${values[i] == null ? '–' : num(values[i])}</span><i style="height:${(values[i] / max) * 117}px"></i><small>${w ? 'W' + week(d) : date(d).getUTCDate()}</small></div>`).join('')}</div></div>
+ ${title('Recent activity')}
+ ${group(recent.map((e) => `<div class="row">${button('visit:' + logs.indexOf(e), long(e.d), symbol(t) + `<span class="copy">${fmt(e.d, { weekday: 'short', month: 'short', day: 'numeric' })}<small>${e.sets ? e.sets.length + ' sets' : num(e.v) + ' ' + esc(t.unit || 'entry')}${e.diff ? ' · Difficulty ' + e.diff + '/5' : ''}</small></span>`, 'body')}${icon('next', 17)}</div>`).join('') || '<p class="message">No entries yet</p>')}</div>`
+        )
+      }
+      function render(keep = false) {
+        const y = keep ? main.scrollTop : 0
+        main.innerHTML = { Day: home, Goals: goals, Progress: progress, Detail: detail, Build: builder }[
+          page
+        ]()
+        const section = page === 'Build' ? 'Goals' : page === 'Detail' ? 'Day' : page
+        nav.innerHTML = ['Day', 'Goals', 'Progress']
+          .map(
+            (n, i) =>
+              `<button data-a="nav:${n}" ${n === section ? 'aria-current="page"' : ''}>${icon(['calendar', 'goals', 'progress'][i], 23)}${n}</button>`,
+          )
+          .join('')
+        main.scrollTop = y
+        if (page === 'Build') preview()
+      }
+      function toast(msg, fn) {
+        clearTimeout(timer)
+        undo = fn
+        notice.innerHTML = `<span>${esc(msg)}</span>${fn ? button('undo', 'Undo', 'Undo') : ''}`
+        timer = setTimeout(() => notice.replaceChildren(), 4200)
+      }
+      function save(e, replace) {
+        const before = logs.slice()
+        if (replace) for (const prev of entries(tasks[e.id], e.d)) logs.splice(logs.indexOf(prev), 1)
+        logs.push(e)
+        page = 'Day'
+        render()
+        toast(tasks[e.id].name + ' saved', () => logs.splice(0, logs.length, ...before))
+      }
+      root.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-a]')
+        if (!b) return
+        const [a, arg] = b.dataset.a.split(':'),
+          i = Number(arg)
+        notice.replaceChildren()
+        switch (a) {
+          case 'nav':
+            page = arg
+            break
+          case 'toggle':
+            expanded = !expanded
+            month = day
+            break
+          case 'prev':
+          case 'next':
+            month = monthStart(month, a === 'next' ? 1 : -1)
+            break
+          case 'day':
+          case 'today':
+            day = a === 'today' ? today : i
+            expanded = showWeek = false
+            break
+          case 'week':
+            day = monday(day) === i ? day : i
+            expanded = false
+            showWeek = true
+            break
+          case 'collapse':
+            showWeek = false
+            break
+          case 'gym':
+            showGym = !showGym
+            render(true)
+            return
+          case 'quick':
+            save({ id: i, d: day, v: 1 }, false)
+            return
+          case 'detail':
+            active = tasks[i]
+            selected = 0
+            page = 'Detail'
+            break
+          case 'visit':
+            expanded = false
+            day = logs[i].d
+            active = tasks[logs[i].id]
+            selected = 0
+            page = 'Detail'
+            break
+          case 'rate':
+            selected = selected === i ? 0 : i
+            main
+              .querySelectorAll('.rating button')
+              .forEach((el, n) => el.setAttribute('aria-pressed', selected === n + 1))
+            return
+          case 'set':
+            main.querySelector('#sets').insertAdjacentHTML('beforeend', setFields())
+            return
+          case 'drop':
+            if (main.querySelectorAll('.set').length > 1) b.closest('.set').remove()
+            else toast('Keep at least one set')
+            return
+          case 'remove': {
+            const [entry] = logs.splice(i, 1)
+            page = 'Day'
+            render()
+            toast('Entry removed', () => logs.splice(i, 0, entry))
+            return
+          }
+          case 'undo':
+            undo?.()
+            undo = null
+            break
+          case 'create':
+          case 'edit':
+            draft = a === 'create' ? { name: '', fields: [] } : tasks[i]
+            page = 'Build'
+            break
+          case 'field': {
+            const extras = main.querySelector('#extras')
+            extras.insertAdjacentHTML(
+              'beforeend',
+              input(
+                'extra',
+                'Field ' + (extras.children.length + 1),
+                '',
+                'placeholder="e.g. Focus" maxlength="24"',
+              ),
+            )
+            extras.lastElementChild.querySelector('input').focus()
+            return
+          }
+          case 'archive': {
+            const t = draft
+            t.end = today
+            page = 'Goals'
+            render()
+            toast('Goal archived', () => delete t.end)
+            return
+          }
+        }
+        render()
+      })
+      main.addEventListener('input', () => {
+        if (page === 'Build') preview()
+      })
+      main.addEventListener('change', (ev) => {
+        if (ev.target.name === 'metric') {
+          metric = Number(ev.target.value)
+          render()
+        }
+      })
+      main.addEventListener('submit', (ev) => {
+        ev.preventDefault()
+        const data = new FormData(ev.target),
+          get = (n) => data.get(n)
+        if (page === 'Detail') {
+          const t = active,
+            replace = ['limit', 'reading'].includes(t.kind)
+          const e = {
+            id: t.id,
+            d: day,
+            v: get('value') === null ? 1 : Number(get('value')),
+            note: get('note'),
+            diff: selected,
+            confirmed: !!get('confirm'),
+            fields: t.fields.map((_, i) => get('extra' + i)),
+          }
+          if (t.kind === 'sets')
+            e.sets = data.getAll('reps').map((v, i) => [v, data.getAll('load')[i], data.getAll('rpe')[i]])
+          save(e, replace)
+          return
+        }
+        const fields = data
+          .getAll('extra')
+          .map((v) => v.trim())
+          .filter(Boolean)
+        const name = get('name').trim()
+        if (!name) {
+          toast('Name your goal')
+          return
+        }
+        if (get('kind') === 'sum' && !get('unit').trim()) {
+          toast('Enter a metric unit')
+          return
+        }
+        if (draft.id != null) {
+          Object.assign(draft, { name, fields })
+          page = 'Goals'
+          render()
+          toast('Goal updated')
+        } else {
+          const schedule = get('schedule')
+          tasks.push({
+            name,
+            fields,
+            schedule,
+            id: tasks.length,
+            target: Number(get('target')),
+            kind: get('kind'),
+            unit: get('kind') === 'sum' ? get('unit').trim() : '',
+            start: today,
+            pic: 'sun',
+            tone: 'green',
+          })
+          day = today
+          expanded = false
+          page = 'Day'
+          render()
+          toast('Goal created')
+        }
+      })
+      let touch
+      main.addEventListener(
+        'touchstart',
+        (e) => {
+          touch = e.target.closest('#swipe') ? e.touches[0] : null
+        },
+        { passive: true },
+      )
+      main.addEventListener(
+        'touchend',
+        (e) => {
+          if (!touch) return
+          const dy = e.changedTouches[0].clientY - touch.clientY,
+            dx = e.changedTouches[0].clientX - touch.clientX
+          if (Math.abs(dy) > 45 && Math.abs(dy) > Math.abs(dx)) {
+            expanded = dy < 0
+            month = day
+            render()
+          } else if (!expanded && Math.abs(dx) > 50) {
+            day += dx < 0 ? 7 : -7
+            showWeek = false
+            render()
+          }
+          touch = null
+        },
+        { passive: true },
+      )
+      render()
+    })()
+  </script>
+</html>
