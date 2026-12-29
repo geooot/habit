@@ -11,6 +11,7 @@ import {
   type Task,
 } from '@habit/client'
 import { createEffect, createSignal, createMemo, For, Show, onSettled } from 'solid-js'
+import { Toast } from './Toast'
 import { Introduction } from './Introduction'
 import { Calendar } from './Calendar'
 import { EntryForm } from './EntryForm'
@@ -21,7 +22,7 @@ import { Settings, type SyncController } from './Settings'
 import { itemFor, latestGoals, taskLabel, totalLabel } from './goals'
 import { Icon, TabArt } from './Icon'
 
-type Notice = { message: string; entry?: Entry }
+type Notice = { message: string; undo?: () => void }
 const tabs = ['Day', 'Goals', 'Progress', 'Settings'] as const
 type Tab = (typeof tabs)[number]
 
@@ -158,7 +159,6 @@ export function App(props: {
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal('')
   const [notice, setNotice] = createSignal<Notice>()
-  let timer: number | undefined
   let saving = false
   const focused = () => !!detail() || building()
   const preview = () => day() > today()
@@ -210,7 +210,6 @@ export function App(props: {
     window.addEventListener('pageshow', check)
     return () => {
       clearInterval(interval)
-      clearTimeout(timer)
       document.removeEventListener('visibilitychange', check)
       window.removeEventListener('pageshow', check)
     }
@@ -249,9 +248,7 @@ export function App(props: {
         setDay(today())
       }
       const op = next.lastOperation?.change
-      setNotice({ message, entry: op?.kind === 'log' ? op.entry : undefined })
-      clearTimeout(timer)
-      timer = window.setTimeout(() => setNotice(undefined), 6000)
+      setNotice({ message, undo: op?.kind === 'log' ? () => undo(op.entry) : undefined })
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not save on this device. Please try again.')
     } finally {
@@ -424,18 +421,16 @@ export function App(props: {
               <button onClick={() => setError('')}>Dismiss</button>
             </div>
           </Show>
-          <Show when={!error() && notice()}>
+          <Show keyed when={!error() && notice()}>
             {(notification) => (
-              <div class="notice split" role="status">
-                <span>{notification().message}</span>
-                <Show when={notification().entry}>
-                  {(entry) => (
-                    <button disabled={busy()} onClick={() => undo(entry())}>
-                      Undo
-                    </button>
-                  )}
-                </Show>
-              </div>
+              <Toast
+                message={notification.message}
+                busy={busy()}
+                undo={notification.undo}
+                dismiss={() => {
+                  if (notice() === notification) setNotice(undefined)
+                }}
+              />
             )}
           </Show>
         </div>
