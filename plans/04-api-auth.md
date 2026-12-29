@@ -149,7 +149,7 @@ With `goals`, create the stable goal and its first immutable revision together. 
     "goalId": "g1", "createdAt": "2027-01-04T15:58:00Z",
     "revision": {
       "revisionId": "r1", "effectiveFrom": "2027-01-04", "state": "active",
-      "title": "Brush teeth", "schedule": {"kind":"days","weekdays":[1,2,3,4,5,6,7]},
+      "title": "Brush teeth", "emoji": "🦷", "schedule": {"kind":"days","weekdays":[1,2,3,4,5,6,7]},
       "items": [{
         "itemId": "i1", "label": "Brush", "mode": "events", "fields": [], "groups": [],
         "target": {"measure":{"op":"entries"},"test":{"op":"atLeast","value":2},"requireConfirmation":false}

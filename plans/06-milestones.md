@@ -34,7 +34,7 @@ Start with daily entry counts, then add weekday, anchored interval and weekly wi
 
 ## M2 · Decide how to persist and replicate
 
-Build a disposable Vite shell and short-lived Node command over the same client operations. Use test identities, synthetic records and a minimal validating service. Check Solid 2 and the chosen shadcn components on the target iPhone before expanding the UI. Start with self-hosted PowerSync and Postgres.
+Extend the [existing PowerSync prototype](05-sync-prototype.md) and run the remaining device and deployment checks. Keep the disposable Vite shell and short-lived Node command on the same client operations. Use test identities, synthetic records and a minimal validating service. Check Solid 2 and the chosen shadcn components on the target iPhone before expanding the UI. Start with self-hosted PowerSync and Postgres.
 
 Run **all** [prototype exit checks](02-sync.md#prototype-exit-checks). Record the device and software versions, reproduction steps, observed results, stale-token interval, services to operate and restore procedure for each candidate.
 
@@ -52,7 +52,7 @@ Until selection, defer production database layout, migrations, queue ownership, 
 
 ## M3 · Install and use the day view offline
 
-Build `apps/web` with Solid 2, Vite, the tested components and the selected local adapter. Cache the shell and required storage assets. Start with local IDs, a count-goal builder, the week strip, day list, detail view, Undo and visible pending state.
+Build `apps/web` with Solid 2, Vite, the tested components and the selected local adapter. Cache the shell and required storage assets. Follow the [mobile interaction design](03-ui-ux.md). Start with local IDs, a count-goal builder, the week strip, day list, detail view, Undo and visible pending state.
 
 1. Load once over HTTPS, install on the target iPhone, enable airplane mode and launch from the home screen. Create Brush teeth at two per day.
 2. Log once from the list and once from detail. Check half progress, then completion at the bottom. Undo the second entry. Force-quit and reopen offline. Expect 1/2 and the pending edit history.
@@ -60,19 +60,19 @@ Build `apps/web` with Solid 2, Vite, the tested components and the selected loca
 
 ## M4 · Build goals and inspect history
 
-Expose the generic builder, previews, metric reuse, multi-item forms, difficulty, notes, dated edits and archival. Add month expansion, backfill, charts and local export and restore.
+Expose the generic builder, emoji sheet, typed metrics linked to “What counts?”, previews, metric reuse, multi-item forms, difficulty, notes, dated edits and archival. Add month expansion, backfill, charts and local export and restore.
 
 - Create a weekly reading goal with pages, book and optional focus. Cancel a form and verify no entry. Save 35 and 40 pages with only one focus sample. Expect 75% and one focus point. Correct 40 to 65 from a past day and verify the week strip, month and chart agree.
-- Switch next week's target to minutes. Check the old page target and samples survive. Archive the goal and verify past results remain. Expand by swipe and by button. Count a week spanning months once.
+- Switch next week's target to minutes. Check the old page target and samples survive. Archive the goal and verify past results remain. Pull down to expand the month, swipe up to collapse it and test the button alternative. Check that the Today control stays in the calendar. Verify the goal and entry forms hide tabs and pin their actions above the safe area. Count a week spanning months once.
 - Log repeated sets for separate exercises and verify extra Squat performances cannot complete the Row item. Confirm a daily limit, change the value and verify confirmation clears. Confirm an over-limit result and expect a settled task with zero credit.
 - Export offline and restore into an empty store. Compare IDs, revisions, entries, unresolved local work and projections. Exclude credentials. Reject an invalid export without altering the current store.
 
 ## M5 · Pair devices and reconcile writes
 
-Implement anonymous registration, trusted-device approval, optional passkey enrollment and revocation in `apps/server` and the shared client. Validate ownership and versions on the server. Persist accepted transactions with their receipts. Expose pending, accepted and review states on the phone.
+Connect the [Settings tab](03-ui-ux.md#settings) to the [API and authentication contract](04-api-auth.md). Implement anonymous registration, trusted-device approval, optional passkey enrollment and revocation in `apps/server` and the shared client. Validate ownership and versions on the server. Persist accepted transactions with their receipts. Expose pending, accepted and review states on the phone.
 
 - Register a populated offline store. Pair a second installation by one-use approval. Reject expired, replayed and wrong-device codes. Joining a different account preserves the original unsynced store separately.
-- Log a brush on each disconnected client. Trigger sync by foregrounding, reconnecting or requesting it explicitly. In either order expect 2/2, then 1/2 after one undo. Retry a lost response and reject changed content under the same operation ID.
+- Log a brush on each disconnected client. With automatic sync on, trigger sync by foregrounding or reconnecting. With it off, verify the pending count and use Sync now without changing the preference. In either order expect 2/2, then 1/2 after one undo. Retry a lost response and reject changed content under the same operation ID.
 - Race two weight corrections. Show one chart point and both proposals, resolve against the current version and verify agreement after restart. Preserve a log displaced by a schedule edit for reassignment.
 - Repeat M2 isolation tests. Revocation blocks writes and renewal immediately. Verify downloads stop within the documented token lifetime and pending writes survive authorization failure. Explain that existing offline copies remain.
 

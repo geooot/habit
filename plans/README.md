@@ -1,20 +1,17 @@
 # Habit implementation plan
 
-Start with the [data model](01-data-model.md). It defines what counts as done and what each client must retain to reproduce the same history. The [sync plan](02-sync.md) proposes a PowerSync prototype for web and Node. The library choice depends on the offline tests.
+[Try the mobile prototype](habit.html) · [Implementation milestones](06-milestones.md) · [Homelab setup](../nix/README.md)
 
-[Mobile interaction design](03-ui-ux.md) · [Try the day view and goal builder](habit.html)
+## Design and evidence
 
-## Build order
+- [01 · Data model](01-data-model.md) defines goals, typed metrics, schedules and progress.
+- [02 · Sync plan](02-sync.md) compares storage options and defines the acceptance tests.
+- [03 · Mobile interaction design](03-ui-ux.md) covers Day, Goals, Progress and Settings. The UI prototype simulates account actions and resets on reload.
+- [04 · API and authentication](04-api-auth.md) specifies device approval, passkeys, authorization and writes.
+- [05 · PowerSync findings](05-sync-prototype.md) documents the [isolated sync prototype](../prototypes/sync/), completed local trials and remaining checks.
+- [06 · Implementation milestones](06-milestones.md) defines the build order, dependencies and acceptance criteria.
 
-| Step | Work | Exit check |
-| --- | --- | --- |
-| 1. Domain | Implement the [model and examples](01-data-model.md) in a shared TypeScript package. Define runtime validators, calendar arithmetic, progress calculations and conflict handling. | Create a new metric and target without changing code. Run the same fixtures against empty, populated and corrected histories. |
-| 1a. Storage prototype | Test the shared client with PowerSync, a minimal Vite app and a Node command before committing to storage. | Pass the [prototype checks](02-sync.md#prototype-exit-checks) using test identities and synthetic data. |
-| 2. Local day view | Build a mobile Solid 2 app with Vite and Solid-compatible shadcn components. Start with the generic goal builder, a local transactional store and the week strip. | Install on an iPhone home screen, open in airplane mode, create a goal, log it, quit and reopen with the entry intact. |
-| 3. History and management | Add the month calendar, goal editing and metric charts. | Pull down or tap the calendar control, select a past day, correct a log and see both calendar and chart update. Editing a future target preserves past results. |
-| 4. Identity and sync | Add an anonymous account, device approval, optional passkeys, a durable sync service and [NixOS deployment](../nix/README.md) over Tailscale. | Pair a second device, log offline on both, reconnect in either order, then revoke one device and verify access stops. |
-| 5. Agent access | Ship a CLI and a stdio MCP server using the same client package, pairing flow and offline queue. | An agent can inspect due tasks, log a workout, retry safely and see the result on the phone. |
-| 6. Optional API client | Pair a standalone Lose It! client. Investigate authorized access for daily calories and weight, including units, corrections and direction of sync. | Prove a repeat import creates no duplicates before enabling it. Manual entry works independently. |
+Start with M0 and M1 for the workspace and shared domain. The local PowerSync trials inform M2. Keep the production backend decision open until the [remaining checks](05-sync-prototype.md#remaining-gates), including an installed iPhone test, are complete.
 
 ## Package boundaries
 
