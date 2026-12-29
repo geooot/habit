@@ -8,7 +8,8 @@ import {
 } from '@habit/client'
 import { createStorageKey, seal, unseal, type Sealed } from './local-crypto'
 
-type Profile = { accountId: string; timeZone: string }
+type Introduction = 'welcome' | 'hint' | 'done'
+type Profile = { accountId: string; timeZone: string; introduction?: Introduction }
 interface Preview extends DBSchema {
   profile: { key: string; value: Profile | Sealed }
   journal: { key: number; value: Operation | Sealed }
@@ -22,7 +23,7 @@ function location(accountId: string, sequence: number) {
 
 async function readState(
   db: IDBPDatabase<Preview>,
-): Promise<{ key: CryptoKey; initial: Snapshot; operations: Operation[] }> {
+): Promise<{ key: CryptoKey; profile: Profile; initial: Snapshot; operations: Operation[] }> {
   const tx = db.transaction(['profile', 'journal', 'keys'], 'readonly')
   const [key, home, records, sequence] = await Promise.all([
     tx.objectStore('keys').get('local'),
@@ -41,12 +42,13 @@ async function readState(
         return unseal<Operation>(key, location(profile.accountId, i + 1), record)
       }),
     )
-    return { key, initial: replay(profile, operations), operations }
+    return { key, profile, initial: replay(profile, operations), operations }
   }
 
   // A missing key must never cause an encrypted store to be reinitialized.
   if ((home && 'format' in home) || (!home && records.length)) throw new Error('Missing local key or profile')
-  const profile = home ?? {
+  const profile: Profile = home ?? {
+    introduction: 'welcome',
     accountId: crypto.randomUUID(),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   }
@@ -75,7 +77,7 @@ async function readState(
     ...encrypted.map((record, i) => write.objectStore('journal').put(record, i + 1)),
     write.done,
   ])
-  return { key: local, initial, operations }
+  return { key: local, profile, initial, operations }
 }
 
 function replay(profile: Profile, operations: Operation[]) {
@@ -99,7 +101,7 @@ export async function openPreview(onBlocked: () => void) {
     blocking: () => db.close(),
   })
 
-  const { key, initial, operations } = await readState(db)
+  const { key, profile, initial, operations } = await readState(db)
   const replica = await db.get('replica', 'active')
   let generation = replica?.generation ?? 0
   const state = replica ? await unseal<Installation>(key, 'replica/' + generation, replica.data) : undefined
@@ -125,5 +127,11 @@ export async function openPreview(onBlocked: () => void) {
       operations.push(operation)
     }
   }
-  return { initial, operations, state, write }
+  // Older profiles predate the introduction. Never invite an existing journal
+  // or installation to join another account, even if setup was interrupted.
+  const introduction = state || operations.length ? 'done' : (profile.introduction ?? 'done')
+  async function remember(introduction: Introduction) {
+    await db.put('profile', await seal(key, 'profile', { ...profile, introduction }), 'home')
+  }
+  return { initial, operations, state, write, introduction, remember }
 }

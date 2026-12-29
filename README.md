@@ -21,6 +21,8 @@ Open [Habit on loopback](http://127.0.0.1:8787). This serves the production PWA 
 
 ## Try a few goals
 
+Choose **Start fresh** on first launch. You can copy a generic planning prompt for an agent you trust or choose **Skip and set up manually** to go straight to Day. Habit sends nothing to an agent. Use **Create goal** to set a recurring rule. Day shows the tasks due under that rule.
+
 | Goal | How to set it up |
 | --- | --- |
 | Brush teeth | Every day, two check-ins. Tap + once for a half ring. Open the task to add difficulty and notes. |
@@ -36,7 +38,7 @@ Items in a goal have independent progress and share a target and metric definiti
 
 Use the same origin on all clients, including the same hostname. Each profile has its own keys. Only the owner can approve new installations.
 
-1. In a fresh second browser profile, open Settings and choose **Join an existing account**. A profile with local edits cannot join another account.
+1. In a fresh second browser profile, choose **Sync an existing setup**. If you already finished setup, open Settings and choose **Join an existing account**. A profile with local edits cannot join another account.
 2. On the original browser, enter the device code in Settings and choose **Review device**.
 3. Check the requested access and compare the verification text on both displays. Approve on both devices only if the full text matches. The first sync starts immediately.
 4. For another direct session, choose **Listen for a connection** on one device and **Sync now** on the other. Review conflicting changes in Settings. When a proposal can safely be reapplied, the decision syncs like any other change.
@@ -81,7 +83,7 @@ Use a scheduled date for your own goal. Logging and reading work offline. The CL
 
 - `pnpm dev` runs Vite with hot reload. `pnpm preview` serves the built PWA alone. Use `pnpm start` for pairing.
 - `pnpm check` checks formatting, lint, types, unit tests and builds. `pnpm format` applies formatting.
-- `CHROME="$(command -v google-chrome)" pnpm test:offline` tests mobile forms, metrics, calendar navigation, offline restarts and encrypted storage migration.
+- `CHROME="$(command -v google-chrome)" pnpm test:offline` tests first launch, responsive layouts, mobile forms, metrics, calendar navigation, offline restarts and encrypted storage migration.
 - `CHROME="$(command -v google-chrome)" pnpm test:delivery` pairs real browser and CLI processes, restarts a sync-only peer, verifies asynchronous delivery in both directions, revokes a client and resolves a conflict between two browsers.
 - `CHROME="$(command -v google-chrome)" pnpm test:peers` runs the earlier [isolated experiment](prototypes/p2p/README.md).
 - `nix flake check` and `nix build` check the NixOS module and build the runtime package. The flake targets x86_64 and aarch64 Linux.

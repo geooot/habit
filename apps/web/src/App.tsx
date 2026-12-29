@@ -11,6 +11,7 @@ import {
   type Task,
 } from '@habit/client'
 import { createSignal, createMemo, For, Show, onSettled } from 'solid-js'
+import { Introduction } from './Introduction'
 import { Calendar } from './Calendar'
 import { EntryForm } from './EntryForm'
 import { GoalForm } from './GoalForm'
@@ -124,6 +125,18 @@ export function App(props: {
   sync: SyncController
   onChange: (next: Snapshot) => Promise<Snapshot>
 }) {
+  const [intro, setIntro] = createSignal(props.sync.introduction)
+  const [introError, setIntroError] = createSignal('')
+  async function finish(hint: boolean) {
+    const next = hint ? 'hint' : 'done'
+    try {
+      await props.sync.remember(next)
+      setIntroError('')
+      setIntro(next)
+    } catch {
+      setIntroError('Could not save setup on this device. Check available storage and try again.')
+    }
+  }
   const [snapshot, setSnapshot] = createSignal(props.initial)
   const now = (zone: string) => localDate(new Date().toISOString(), zone)
   const initialDate = now(props.initial.timeZone)
@@ -267,123 +280,139 @@ export function App(props: {
   }
   return (
     <>
-      <div class="app" inert={focused()} aria-hidden={focused() ? 'true' : undefined}>
-        <Show
-          when={tab() === 'Day'}
-          fallback={
-            <>
-              <Show when={tab() === 'Goals'}>
-                <Goals
-                  goals={goals()}
-                  today={today()}
-                  newGoal={build}
-                  edit={(goal) => {
-                    setEditing(goal)
-                    build()
-                  }}
-                  status={status()}
-                />
-              </Show>
-              <Show when={tab() === 'Progress'}>
-                <Progress snapshot={snapshot()} today={today()} edit={correct} />
-              </Show>
-              <Show when={tab() === 'Settings'}>
-                <Settings snapshot={snapshot()} sync={props.sync} />
-              </Show>
-            </>
-          }
-        >
-          <Calendar day={day()} today={today()} snapshot={snapshot()} select={setDay}>
-            <Show
-              when={!empty()}
-              fallback={
-                <div class="welcome">
-                  <span class="symbol" aria-hidden="true">
-                    🎯
-                  </span>
-                  <h2>Start with one habit</h2>
-                  <p class="sub">Choose something to do each day or week.</p>
-                  <button class="primary" onClick={build}>
-                    <Icon name="plus" size={18} />
-                    Create goal
-                  </button>
-                </div>
-              }
-            >
-              <div class="section">
-                <h2>{preview() ? 'Scheduled' : day() < today() ? 'Unfinished' : 'Remaining'}</h2>
-                <Show when={view().daily.length}>
-                  <small>
-                    {view().daily.length - remaining().length} of {view().daily.length} done
-                  </small>
+      <TabArt />
+      <Show
+        when={intro() !== 'welcome'}
+        fallback={<Introduction sync={props.sync} finish={finish} error={introError()} />}
+      >
+        <div class="app" inert={focused()} aria-hidden={focused() ? 'true' : undefined}>
+          <Show
+            when={tab() === 'Day'}
+            fallback={
+              <>
+                <Show when={tab() === 'Goals'}>
+                  <Goals
+                    goals={goals()}
+                    today={today()}
+                    newGoal={build}
+                    edit={(goal) => {
+                      setEditing(goal)
+                      build()
+                    }}
+                    status={status()}
+                  />
                 </Show>
-              </div>
+                <Show when={tab() === 'Progress'}>
+                  <Progress snapshot={snapshot()} today={today()} edit={correct} />
+                </Show>
+                <Show when={tab() === 'Settings'}>
+                  <Settings snapshot={snapshot()} sync={props.sync} />
+                </Show>
+              </>
+            }
+          >
+            <Calendar day={day()} today={today()} snapshot={snapshot()} select={setDay}>
               <Show
-                when={remaining().length}
+                when={!empty()}
                 fallback={
-                  <p class="block message">
-                    {view().daily.length ? 'All done for the day' : 'No daily goals scheduled'}
-                  </p>
+                  <div class="welcome">
+                    <span class="symbol" aria-hidden="true">
+                      🎯
+                    </span>
+                    <h2>Start with one habit</h2>
+                    <p class="sub">Choose something to do each day or week.</p>
+                    <button class="primary" onClick={build}>
+                      <Icon name="plus" size={18} />
+                      Create goal
+                    </button>
+                    <Show when={intro() === 'hint' && !props.sync.current()}>
+                      <aside class="goal-tip">
+                        <span>Add your first goal here</span>
+                        <button aria-label="Dismiss tip" onClick={() => void finish(false)}>
+                          <Icon name="close" size={18} />
+                        </button>
+                      </aside>
+                      <Show when={introError()}>
+                        <p role="alert">{introError()}</p>
+                      </Show>
+                    </Show>
+                  </div>
                 }
               >
-                <TaskList {...listProps} tasks={remaining()} />
+                <div class="section">
+                  <h2>{preview() ? 'Scheduled' : day() < today() ? 'Unfinished' : 'Remaining'}</h2>
+                  <Show when={view().daily.length}>
+                    <small>
+                      {view().daily.length - remaining().length} of {view().daily.length} done
+                    </small>
+                  </Show>
+                </div>
+                <Show
+                  when={remaining().length}
+                  fallback={
+                    <p class="block message">
+                      {view().daily.length ? 'All done for the day' : 'No daily goals scheduled'}
+                    </p>
+                  }
+                >
+                  <TaskList {...listProps} tasks={remaining()} />
+                </Show>
+                <Show when={weekly().length}>
+                  <h2 class="section">
+                    {isoWeek(day()).start === isoWeek(today()).start
+                      ? 'This week'
+                      : 'Week ' + isoWeek(day()).week}
+                  </h2>
+                  <TaskList {...listProps} tasks={weekly()} />
+                </Show>
+                <Show when={done().length}>
+                  <h2 class="section">Settled</h2>
+                  <TaskList {...listProps} tasks={done()} />
+                </Show>
               </Show>
-              <Show when={weekly().length}>
-                <h2 class="section">
-                  {isoWeek(day()).start === isoWeek(today()).start
-                    ? 'This week'
-                    : 'Week ' + isoWeek(day()).week}
-                </h2>
-                <TaskList {...listProps} tasks={weekly()} />
-              </Show>
-              <Show when={done().length}>
-                <h2 class="section">Settled</h2>
-                <TaskList {...listProps} tasks={done()} />
-              </Show>
-            </Show>
-            <p class="status">{status()}</p>
-          </Calendar>
-        </Show>
-        <TabArt />
-        <nav aria-label="Main" style={{ '--tab': tabs.indexOf(tab()) * 100 + '%' }}>
-          {tabs.map((name) => (
-            <button
-              aria-current={tab() === name ? 'page' : undefined}
-              disabled={busy()}
-              onClick={() => {
-                setTab(name)
-                setNotice(undefined)
-                setError('')
-              }}
-            >
-              <svg aria-hidden="true" viewBox="0 0 48 48" width="27" height="27">
-                <use href={name === 'Day' ? '#obj-calendar' : '#obj-' + name.toLowerCase()} />
-              </svg>
-              {name}
-            </button>
-          ))}
-        </nav>
-        <Show when={error() && !focused()}>
-          <div class="notice split" role="alert">
-            {error()}
-            <button onClick={() => setError('')}>Dismiss</button>
-          </div>
-        </Show>
-        <Show when={!error() && notice()}>
-          {(notification) => (
-            <div class="notice split" role="status">
-              <span>{notification().message}</span>
-              <Show when={notification().entry}>
-                {(entry) => (
-                  <button disabled={busy()} onClick={() => undo(entry())}>
-                    Undo
-                  </button>
-                )}
-              </Show>
+              <p class="status">{status()}</p>
+            </Calendar>
+          </Show>
+          <nav aria-label="Main" style={{ '--tab': tabs.indexOf(tab()) * 100 + '%' }}>
+            {tabs.map((name) => (
+              <button
+                aria-current={tab() === name ? 'page' : undefined}
+                disabled={busy()}
+                onClick={() => {
+                  setTab(name)
+                  setNotice(undefined)
+                  setError('')
+                }}
+              >
+                <svg aria-hidden="true" viewBox="0 0 48 48" width="27" height="27">
+                  <use href={name === 'Day' ? '#obj-calendar' : '#obj-' + name.toLowerCase()} />
+                </svg>
+                {name}
+              </button>
+            ))}
+          </nav>
+          <Show when={error() && !focused()}>
+            <div class="notice split" role="alert">
+              {error()}
+              <button onClick={() => setError('')}>Dismiss</button>
             </div>
-          )}
-        </Show>
-      </div>
+          </Show>
+          <Show when={!error() && notice()}>
+            {(notification) => (
+              <div class="notice split" role="status">
+                <span>{notification().message}</span>
+                <Show when={notification().entry}>
+                  {(entry) => (
+                    <button disabled={busy()} onClick={() => undo(entry())}>
+                      Undo
+                    </button>
+                  )}
+                </Show>
+              </div>
+            )}
+          </Show>
+        </div>
+      </Show>
       <Show when={building()}>
         <GoalForm
           {...formProps}

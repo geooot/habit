@@ -68,6 +68,8 @@ test(
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
     await page.goto(server.url)
+    await button('Start fresh').click()
+    await button('Skip and set up manually').click()
     await button('Create goal').click()
     await page.evaluate(async () => {
       await navigator.serviceWorker.ready
@@ -197,14 +199,22 @@ test(
     )
     const [a, b] = pages
     const click = (p: Page, name: string) => p.getByRole('button', { name, exact: true }).click()
+    await click(a, 'Start fresh')
+    await click(a, 'Skip and set up manually')
     await click(a, 'Create goal')
     await a.getByLabel('Goal name').fill('Walk')
     await click(a, 'Create goal')
     await click(a, 'Add one to Walk')
     await a.getByText('1 of 1 · Done').waitFor()
-    await Promise.all(pages.map((p) => click(p, 'Settings')))
-    await click(b, 'Join an existing account')
+    await click(a, 'Settings')
+    assert.equal(await a.getByText('Join an existing account').count(), 0)
+    await b.setViewportSize({ width: 820, height: 1024 })
+    await click(b, 'Sync an existing setup')
+    const cancelled = await b.locator('code').textContent()
+    await click(b, 'Cancel')
+    await click(b, 'Try again')
     const code = await b.locator('code').textContent()
+    assert.notEqual(code, cancelled)
     await a.getByLabel('Device code').fill(code!)
     await click(a, 'Review device')
     const comparisons = await Promise.all(
@@ -214,6 +224,9 @@ test(
     await Promise.all(pages.map((p) => click(p, 'Match and approve')))
     await a.getByText('Device paired and synced').waitFor()
     await b.getByText('Joined and synced').waitFor()
+    await click(b, 'Continue to Habit')
+    await b.getByText('1 of 1 · Done').waitFor()
+    await b.reload()
     await Promise.all(
       pages.map(async (p, i) => {
         await click(p, 'Day')

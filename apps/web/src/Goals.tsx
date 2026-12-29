@@ -28,7 +28,7 @@ export function Goals(props: {
           fallback={
             <>
               <p class="message">No goals yet</p>
-              <button class="primary wide" onClick={props.newGoal}>
+              <button class="primary wide goals-empty" onClick={props.newGoal}>
                 Create goal
               </button>
             </>
@@ -48,7 +48,7 @@ export function Goals(props: {
               return (
                 <Show when={list().length}>
                   <h2 class="section">{name}</h2>
-                  <div class="block">
+                  <div class="goal-list block">
                     <For each={list()}>
                       {(goal) => (
                         <div class="row">

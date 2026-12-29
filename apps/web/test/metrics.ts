@@ -49,6 +49,8 @@ test(
     await page.goto(server.resolvedUrls!.local[0])
     const click = (name: string) => button(page, name).click()
     const text = (value: string) => page.getByText(value, { exact: true }).waitFor()
+    await click('Start fresh')
+    await click('Skip and set up manually')
     await click('Create goal')
     await page.getByLabel('Goal name').fill('Read')
     await page.getByLabel('Repeat').selectOption('week')

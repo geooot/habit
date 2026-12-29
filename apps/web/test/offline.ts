@@ -39,11 +39,17 @@ test(
     function button(page: Page, name: string) {
       return page.getByRole('button', { name, exact: true })
     }
-    const page = await open(false)
-    await button(page, 'Create goal').click()
-    await page.evaluate(async () => {
+    const first = await open(false)
+    await button(first, 'Start fresh').click()
+    await button(first, 'Skip and set up manually').click()
+    await button(first, 'Dismiss tip').waitFor()
+    await first.evaluate(async () => {
       await navigator.serviceWorker.ready
     })
+    await first.context().close()
+    const page = await open(true)
+    await button(page, 'Dismiss tip').waitFor()
+    await button(page, 'Create goal').click()
     await page.getByLabel('Goal name').fill('Brush teeth')
     await page.getByLabel('Target').fill('2')
     await button(page, 'Choose icon').click()
@@ -54,6 +60,7 @@ test(
     await stale.clock.setFixedTime(new Date('2027-01-06T23:30:00-08:00'))
     await stale.goto(url)
     await button(stale, 'Add one to Brush teeth').waitFor()
+    assert.equal(await button(stale, 'Dismiss tip').count(), 0)
     await page.context().setOffline(true)
     await button(page, 'Add one to Brush teeth').click()
     await page.getByText('1 of 2', { exact: true }).waitFor()
@@ -194,3 +201,157 @@ test(
     assert.equal(await page.getByRole('button', { name: 'Create goal' }).count(), 0)
   },
 )
+
+test('first-run choices, offline dismissal and responsive layouts', { timeout: 45000 }, async (t) => {
+  const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
+  t.after(() => server.close())
+  const url = server.resolvedUrls!.local[0]
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROME,
+    channel: process.env.CHROME ? undefined : 'chrome',
+  })
+  t.after(() => browser.close())
+  const page = await browser.newPage({
+    viewport: { width: 320, height: 568 },
+    isMobile: true,
+    hasTouch: true,
+    colorScheme: 'dark',
+    reducedMotion: 'reduce',
+  })
+  page.setDefaultTimeout(4500)
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  await page.goto(url)
+  await page.getByRole('heading', { name: 'Welcome to Habit' }).waitFor()
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready
+  })
+  await page.context().setOffline(true)
+  await page.reload()
+  await click('Start fresh')
+  await click('Back')
+  await click('Start fresh')
+  await click('Skip and set up manually')
+  const tip = page.getByRole('button', { name: 'Dismiss tip' })
+  await tip.waitFor()
+  await page.reload()
+  await tip.waitFor()
+  async function resize(width: number, height: number) {
+    await page.setViewportSize({ width, height })
+    await page.waitForFunction(
+      ({ width, height }) =>
+        document.querySelector('#habit')?.clientHeight === height && innerWidth === width,
+      { width, height },
+    )
+    assert.deepEqual(
+      await page
+        .locator('main, .panes, .panel, nav')
+        .evaluateAll((nodes) =>
+          nodes.filter((n) => n.clientWidth && n.scrollWidth > n.clientWidth + 1).map((n) => n.className),
+        ),
+      [],
+      width + 'x' + height,
+    )
+  }
+  for (const [width, height] of [
+    [320, 568],
+    [390, 844],
+    [540, 720],
+    [568, 320],
+    [667, 375],
+    [768, 1024],
+    [844, 390],
+    [1024, 768],
+    [1366, 912],
+  ]) {
+    await resize(width, height)
+    const aligned = await page.evaluate(() => {
+      const box = (s: string) => document.querySelector(s)!.getBoundingClientRect()
+      const tip = box('.goal-tip'),
+        create = box('.welcome .primary'),
+        nav = box('nav')
+      return (
+        tip.top > create.bottom &&
+        tip.bottom < nav.top &&
+        create.top >= 0 &&
+        Math.abs(tip.left + tip.width / 2 - create.left - create.width / 2) < 1 &&
+        nav.bottom <= innerHeight &&
+        nav.width <= 480 &&
+        (innerWidth < 700 || box('.mast').right < create.left)
+      )
+    })
+    assert.ok(aligned, width + 'x' + height)
+  }
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width: 740,
+    height: 720,
+    screenWidth: 740,
+    screenHeight: 720,
+    mobile: true,
+    deviceScaleFactor: 1,
+    displayFeature: { orientation: 'vertical', offset: 350, maskLength: 40 },
+  })
+  await page.waitForFunction(() => matchMedia('(horizontal-viewport-segments: 2)').matches)
+  assert.ok(
+    await page.evaluate(() => {
+      const box = (s: string) => document.querySelector(s)!.getBoundingClientRect()
+      return (
+        box('.mast').right <= 350 &&
+        box('.goal-tip').left >= 390 &&
+        box('nav').left >= 390 &&
+        box('nav').right <= 740
+      )
+    }),
+  )
+  await cdp.send('Emulation.clearDeviceMetricsOverride')
+  await resize(568, 320)
+  await click('Show month')
+  await page.locator('.track[data-month] .week:last-child .day').nth(3).click()
+  await page.getByRole('button', { name: 'Show month' }).waitFor()
+  await click('Dismiss tip')
+  await tip.waitFor({ state: 'hidden' })
+  await page.reload()
+  await page.getByRole('navigation').waitFor()
+  assert.equal(await tip.count(), 0)
+  await click('Show month')
+  await page.locator('.track[data-month]').waitFor()
+  await click('Close month')
+  await click('Create goal')
+  await resize(844, 390)
+  await click('Choose icon')
+  await click('📚')
+  await page.getByLabel('Goal name').fill('Read')
+  await resize(768, 1024)
+  await page.locator('main .goal-preview').scrollIntoViewIfNeeded()
+  const save = await page.locator('footer button').boundingBox()
+  assert.ok(save && save.y + save.height <= 1024 && save.y > 900)
+  await click('Create goal')
+  await click('Add one to Read')
+  await click('Read')
+  await resize(1024, 768)
+  await page.getByRole('heading', { name: 'Check-ins' }).waitFor()
+  await click('Day')
+  for (const tab of ['Progress', 'Goals', 'Settings']) {
+    await click(tab)
+    await resize(820, 1180)
+    await resize(375, 650)
+    await resize(1180, 820)
+  }
+  assert.deepEqual(errors, [])
+  const agent = await browser.newPage({ permissions: ['clipboard-write', 'clipboard-read'] })
+  agent.setDefaultTimeout(4500)
+  await agent.goto(url)
+  await agent.getByRole('button', { name: 'Start fresh' }).click()
+  const prompt = await agent.getByLabel('Setup prompt').inputValue()
+  assert.match(prompt, /CLI cannot create goals/)
+  await agent.getByRole('button', { name: 'Copy setup prompt' }).click()
+  await agent.getByText('Prompt copied').waitFor()
+  assert.equal(await agent.evaluate(() => navigator.clipboard.readText()), prompt)
+  await agent.getByRole('button', { name: 'Continue to Habit' }).click()
+  await agent.getByRole('navigation').waitFor()
+  await agent.reload()
+  await agent.getByRole('navigation').waitFor()
+  assert.equal(await agent.locator('.goal-tip').count(), 0)
+})

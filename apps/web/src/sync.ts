@@ -233,6 +233,8 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   schedule()
   return {
     initial: snapshot,
+    introduction: store.introduction,
+    remember: store.remember,
     save,
     status,
     current,

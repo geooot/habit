@@ -102,155 +102,165 @@ export function Progress(props: { snapshot: Snapshot; today: string; edit: (entr
       </div>
       <div class="pad">
         <Show when={selected()} fallback={<p class="message">Create a goal to see your check-ins here.</p>}>
-          <label>
-            Goal
-            <select
-              value={selected().itemId}
-              onChange={(e) => {
-                setItemId(e.currentTarget.value)
-                setMetricId('')
-              }}
-            >
-              <For each={choices()}>{(option) => <option value={option.itemId}>{option.label}</option>}</For>
-            </select>
-          </label>
-          <label>
-            Metric
-            <select
-              value={metricId()}
-              onChange={(e) => {
-                setMetricId(e.currentTarget.value)
-                setShowPoints(false)
-              }}
-            >
-              <option value="">Check-ins</option>
-              <For each={metrics()}>
-                {(m) => (
-                  <option value={m.metricId}>
-                    {m.label}
-                    {m.unit ? ' (' + m.unit + ')' : ''}
-                  </option>
-                )}
-              </For>
-            </select>
-          </label>
-          <Show when={metric()?.valueType === 'number'}>
-            <div class="rating" role="group" aria-label="Chart type">
-              <button aria-pressed={points() ? 'false' : 'true'} onClick={() => setShowPoints(false)}>
-                Daily totals
-              </button>
-              <button aria-pressed={points() ? 'true' : 'false'} onClick={() => setShowPoints(true)}>
-                Readings
-              </button>
-            </div>
-          </Show>
-          <div class="section">
-            <button
-              class="action"
-              aria-label="Previous seven days"
-              onClick={() => setEnd(addDays(days()[6], -7))}
-            >
-              <Icon name="back" />
-            </button>
-            <h2>
-              {short(days()[0])} – {short(days()[6])}
-            </h2>
-            <button
-              class="action"
-              aria-label="Next seven days"
-              disabled={days()[6] >= props.today}
-              onClick={() => {
-                const next = addDays(days()[6], 7)
-                setEnd(next > props.today ? props.today : next)
-              }}
-            >
-              <Icon name="next" />
-            </button>
-          </div>
-          <div class="block box">
-            <h2>
-              {metric()?.valueType === 'number'
-                ? (points() ? 'Readings · ' : 'Daily total · ') + (metric()?.unit || metric()?.label)
-                : metric()
-                  ? 'Values recorded'
-                  : 'Daily check-ins'}
-            </h2>
-            <p class="sub">
-              {days()[6] === props.today ? 'Today is still in progress. ' : ''}A dash means no record.
-              {points() ? ' Labels show the last reading each day.' : ''}
-            </p>
-            <div class="chart" role="list" aria-label="Daily values">
-              <For each={days()}>
-                {(date, i) => {
-                  const value = () => amounts()[i()]
-                  return (
-                    <div
-                      role="listitem"
-                      class="bar"
-                      aria-label={
-                        displayDate(date) +
-                        ', ' +
-                        (points() && readings(date).length
-                          ? readings(date)
-                              .map((s) => s.value)
-                              .join(', ')
-                          : (value() ?? 'No record'))
-                      }
-                    >
-                      <small>{value() ?? '—'}</small>
-                      <span class="column">
-                        <Show
-                          when={points()}
-                          fallback={
-                            <i
-                              style={{
-                                bottom:
-                                  range().baseline + (Math.min(0, value() ?? 0) * 100) / range().span + '%',
-                                height: (Math.abs(value() ?? 0) * 100) / range().span + '%',
-                                'min-height': value() === null ? '0' : '3px',
-                              }}
-                            />
-                          }
-                        >
-                          <For each={readings(date)}>
-                            {(sample) => (
-                              <span
-                                class="reading"
-                                style={{
-                                  bottom:
-                                    (range().span
-                                      ? ((Number(sample.value) - range().low) / range().span) * 90 + 5
-                                      : 50) + '%',
-                                }}
-                              />
-                            )}
-                          </For>
-                        </Show>
-                      </span>
-                      <small>{displayDate(date, { weekday: 'short' })}</small>
-                    </div>
-                  )
-                }}
-              </For>
-            </div>
-          </div>
-          <h2 class="section">Source entries</h2>
-          <div class="block">
-            <For each={entries()} fallback={<p class="message">No entries in this period.</p>}>
-              {(entry) => (
-                <div class="row">
-                  <button class="body" onClick={() => props.edit(entry)}>
-                    <span class="copy">
-                      {label(entry)}
-                      <small>{displayDate(entry.activityDate)}</small>
-                    </span>
-                    <span class="chevron">
-                      <Icon name="next" size={18} />
-                    </span>
+          <div class="panes">
+            <div>
+              <label>
+                Goal
+                <select
+                  value={selected().itemId}
+                  onChange={(e) => {
+                    setItemId(e.currentTarget.value)
+                    setMetricId('')
+                  }}
+                >
+                  <For each={choices()}>
+                    {(option) => <option value={option.itemId}>{option.label}</option>}
+                  </For>
+                </select>
+              </label>
+              <label>
+                Metric
+                <select
+                  value={metricId()}
+                  onChange={(e) => {
+                    setMetricId(e.currentTarget.value)
+                    setShowPoints(false)
+                  }}
+                >
+                  <option value="">Check-ins</option>
+                  <For each={metrics()}>
+                    {(m) => (
+                      <option value={m.metricId}>
+                        {m.label}
+                        {m.unit ? ' (' + m.unit + ')' : ''}
+                      </option>
+                    )}
+                  </For>
+                </select>
+              </label>
+              <Show when={metric()?.valueType === 'number'}>
+                <div class="rating" role="group" aria-label="Chart type">
+                  <button aria-pressed={points() ? 'false' : 'true'} onClick={() => setShowPoints(false)}>
+                    Daily totals
+                  </button>
+                  <button aria-pressed={points() ? 'true' : 'false'} onClick={() => setShowPoints(true)}>
+                    Readings
                   </button>
                 </div>
-              )}
-            </For>
+              </Show>
+              <div class="section">
+                <button
+                  class="action"
+                  aria-label="Previous seven days"
+                  onClick={() => setEnd(addDays(days()[6], -7))}
+                >
+                  <Icon name="back" />
+                </button>
+                <h2>
+                  {short(days()[0])} – {short(days()[6])}
+                </h2>
+                <button
+                  class="action"
+                  aria-label="Next seven days"
+                  disabled={days()[6] >= props.today}
+                  onClick={() => {
+                    const next = addDays(days()[6], 7)
+                    setEnd(next > props.today ? props.today : next)
+                  }}
+                >
+                  <Icon name="next" />
+                </button>
+              </div>
+              <div class="block box">
+                <h2>
+                  {metric()?.valueType === 'number'
+                    ? (points() ? 'Readings · ' : 'Daily total · ') + (metric()?.unit || metric()?.label)
+                    : metric()
+                      ? 'Values recorded'
+                      : 'Daily check-ins'}
+                </h2>
+                <p class="sub">
+                  {days()[6] === props.today ? 'Today is still in progress. ' : ''}A dash means no record.
+                  {points() ? ' Labels show the last reading each day.' : ''}
+                </p>
+                <div class="chart" role="list" aria-label="Daily values">
+                  <For each={days()}>
+                    {(date, i) => {
+                      const value = () => amounts()[i()]
+                      return (
+                        <div
+                          role="listitem"
+                          class="bar"
+                          aria-label={
+                            displayDate(date) +
+                            ', ' +
+                            (points() && readings(date).length
+                              ? readings(date)
+                                  .map((s) => s.value)
+                                  .join(', ')
+                              : (value() ?? 'No record'))
+                          }
+                        >
+                          <small>{value() ?? '—'}</small>
+                          <span class="column">
+                            <Show
+                              when={points()}
+                              fallback={
+                                <i
+                                  style={{
+                                    bottom:
+                                      range().baseline +
+                                      (Math.min(0, value() ?? 0) * 100) / range().span +
+                                      '%',
+                                    height: (Math.abs(value() ?? 0) * 100) / range().span + '%',
+                                    'min-height': value() === null ? '0' : '3px',
+                                  }}
+                                />
+                              }
+                            >
+                              <For each={readings(date)}>
+                                {(sample) => (
+                                  <span
+                                    class="reading"
+                                    style={{
+                                      bottom:
+                                        (range().span
+                                          ? ((Number(sample.value) - range().low) / range().span) * 90 + 5
+                                          : 50) + '%',
+                                    }}
+                                  />
+                                )}
+                              </For>
+                            </Show>
+                          </span>
+                          <small>{displayDate(date, { weekday: 'short' })}</small>
+                        </div>
+                      )
+                    }}
+                  </For>
+                </div>
+              </div>
+            </div>
+            <div>
+              <h2 class="section">Source entries</h2>
+              <div class="block">
+                <For each={entries()} fallback={<p class="message">No entries in this period.</p>}>
+                  {(entry) => (
+                    <div class="row">
+                      <button class="body" onClick={() => props.edit(entry)}>
+                        <span class="copy">
+                          {label(entry)}
+                          <small>{displayDate(entry.activityDate)}</small>
+                        </span>
+                        <span class="chevron">
+                          <Icon name="next" size={18} />
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </div>
           </div>
         </Show>
       </div>

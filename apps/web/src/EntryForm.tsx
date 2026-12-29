@@ -213,114 +213,120 @@ function EntryEditor(props: EntryProps & { edit: (entry: Entry) => void }) {
       <p class="sub hint">
         {displayDate(date())} · {totalLabel(props.snapshot, props.task)}
       </p>
-      <Show when={!readOnly()}>
-        <div onInput={() => setChanged(true)}>
-          <Fields snapshot={props.snapshot} fields={item.fields} prefix="" initial={previous?.values} />
-          <For each={item.groups}>
-            {(group) => (
-              <RowEditor
-                snapshot={props.snapshot}
-                group={group}
-                rows={rows()[group.groupId]}
-                update={(next) => {
-                  setChanged(true)
-                  setRows((current) => ({ ...current, [group.groupId]: next }))
-                }}
-              />
-            )}
-          </For>
-          <Show when={item.target.requireConfirmation}>
-            <label class="toggle">
-              <input type="checkbox" name="confirmed" checked={previous?.confirmed ?? false} />
-              Confirm final total
+      <div class="panes">
+        <Show when={!readOnly()}>
+          <div onInput={() => setChanged(true)}>
+            <Fields snapshot={props.snapshot} fields={item.fields} prefix="" initial={previous?.values} />
+            <For each={item.groups}>
+              {(group) => (
+                <RowEditor
+                  snapshot={props.snapshot}
+                  group={group}
+                  rows={rows()[group.groupId]}
+                  update={(next) => {
+                    setChanged(true)
+                    setRows((current) => ({ ...current, [group.groupId]: next }))
+                  }}
+                />
+              )}
+            </For>
+            <Show when={item.target.requireConfirmation}>
+              <label class="toggle">
+                <input type="checkbox" name="confirmed" checked={previous?.confirmed ?? false} />
+                Confirm final total
+              </label>
+              <p class="sub">
+                Saving a different total reopens it. Check the new value before confirming again.
+              </p>
+            </Show>
+            <h2 class="section">How hard was it?</h2>
+            <div class="rating" role="group" aria-label="Difficulty, optional">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button
+                  type="button"
+                  aria-pressed={difficulty() === n ? 'true' : 'false'}
+                  onClick={() => {
+                    setDifficulty(difficulty() === n ? undefined : n)
+                    setChanged(true)
+                  }}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+            <div class="split sub">
+              <span>Easy</span>
+              <span>Hard</span>
+            </div>
+            <label>
+              Notes (optional)
+              <textarea rows={3} name="note" value={String(previous?.values.note ?? '')} />
             </label>
-            <p class="sub">
-              Saving a different total reopens it. Check the new value before confirming again.
-            </p>
-          </Show>
-          <h2 class="section">How hard was it?</h2>
-          <div class="rating" role="group" aria-label="Difficulty, optional">
-            {[1, 2, 3, 4, 5].map((n) => (
-              <button
-                type="button"
-                aria-pressed={difficulty() === n ? 'true' : 'false'}
-                onClick={() => {
-                  setDifficulty(difficulty() === n ? undefined : n)
-                  setChanged(true)
-                }}
-              >
-                {n}
-              </button>
-            ))}
           </div>
-          <div class="split sub">
-            <span>Easy</span>
-            <span>Hard</span>
-          </div>
-          <label>
-            Notes (optional)
-            <textarea rows={3} name="note" value={String(previous?.values.note ?? '')} />
-          </label>
-        </div>
-      </Show>
-      <Show when={props.task.entries.length}>
-        <h2 class="section">Check-ins</h2>
-        <div class="block">
-          <For each={props.task.entries}>
-            {(entry) => (
-              <div class="row history">
-                <div class="copy">
-                  {displayDate(entry.activityDate)}
-                  <Show when={summary(entry.values, item.fields)}>{(text) => <small>{text()}</small>}</Show>
-                  <For each={item.groups}>
-                    {(group) => (
-                      <For each={entry.rows[group.groupId]}>
-                        {(row, i) => (
-                          <small>
-                            {group.label} {i() + 1} · {summary(row.values, group.fields)}
-                          </small>
+        </Show>
+        <Show when={props.task.entries.length}>
+          <div>
+            <h2 class="section">Check-ins</h2>
+            <div class="block">
+              <For each={props.task.entries}>
+                {(entry) => (
+                  <div class="row history">
+                    <div class="copy">
+                      {displayDate(entry.activityDate)}
+                      <Show when={summary(entry.values, item.fields)}>
+                        {(text) => <small>{text()}</small>}
+                      </Show>
+                      <For each={item.groups}>
+                        {(group) => (
+                          <For each={entry.rows[group.groupId]}>
+                            {(row, i) => (
+                              <small>
+                                {group.label} {i() + 1} · {summary(row.values, group.fields)}
+                              </small>
+                            )}
+                          </For>
                         )}
                       </For>
-                    )}
-                  </For>
-                  <Show when={entry.values.difficulty}>
-                    <small>Difficulty {entry.values.difficulty} of 5</small>
-                  </Show>
-                  <Show when={entry.values.note}>
-                    <small>{entry.values.note}</small>
-                  </Show>
-                </div>
-                <Show when={!props.preview}>
-                  <div class="history-actions">
-                    <Show when={entry.entryId !== previous?.entryId}>
-                      <button
-                        type="button"
-                        class="link"
-                        disabled={props.busy}
-                        onClick={() => {
-                          if (canDiscard()) props.edit(entry)
-                        }}
-                      >
-                        Edit
-                      </button>
+                      <Show when={entry.values.difficulty}>
+                        <small>Difficulty {entry.values.difficulty} of 5</small>
+                      </Show>
+                      <Show when={entry.values.note}>
+                        <small>{entry.values.note}</small>
+                      </Show>
+                    </div>
+                    <Show when={!props.preview}>
+                      <div class="history-actions">
+                        <Show when={entry.entryId !== previous?.entryId}>
+                          <button
+                            type="button"
+                            class="link"
+                            disabled={props.busy}
+                            onClick={() => {
+                              if (canDiscard()) props.edit(entry)
+                            }}
+                          >
+                            Edit
+                          </button>
+                        </Show>
+                        <button
+                          type="button"
+                          class="link"
+                          disabled={props.busy}
+                          onClick={() => {
+                            if (canDiscard()) props.undo(entry)
+                          }}
+                        >
+                          Undo
+                        </button>
+                      </div>
                     </Show>
-                    <button
-                      type="button"
-                      class="link"
-                      disabled={props.busy}
-                      onClick={() => {
-                        if (canDiscard()) props.undo(entry)
-                      }}
-                    >
-                      Undo
-                    </button>
                   </div>
-                </Show>
-              </div>
-            )}
-          </For>
-        </div>
-      </Show>
+                )}
+              </For>
+            </div>
+          </div>
+        </Show>
+      </div>
     </Form>
   )
 }

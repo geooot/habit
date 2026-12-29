@@ -144,6 +144,48 @@ function Conflict(props: { sync: SyncController; item: ReviewItem; snapshot: Sna
   )
 }
 
+export function SyncActivity(props: { sync: SyncController }) {
+  const sync = props.sync
+  return (
+    <>
+      <Show when={sync.busy()}>
+        <div class="block box sync-action" role="status">
+          <div class="split">
+            <strong>{sync.busy()}</strong>
+            <Show when={['Listening', 'Syncing', 'Pairing', 'Waiting for owner'].includes(sync.busy())}>
+              <button class="link" onClick={sync.cancel}>
+                Cancel
+              </button>
+            </Show>
+          </div>
+          <Show when={sync.code() && !sync.approval()}>
+            <p>On the owner device, open Settings and enter this code under Pair a device.</p>
+            <code>{sync.code()}</code>
+          </Show>
+          <Show when={sync.approval()}>
+            {(details) => (
+              <>
+                <h2>{sync.code() ? 'Join account' : details().label}</h2>
+                <p>{access[details().access]}</p>
+                <p>Only approve if both devices show this exact text.</p>
+                <code aria-label="Verification">{details().comparison}</code>
+                <button class="primary wide" onClick={() => sync.decide(true)}>
+                  Match and approve
+                </button>
+              </>
+            )}
+          </Show>
+        </div>
+      </Show>
+      <Show when={sync.message()}>
+        <p role="status" class="sync-message">
+          {sync.message()}
+        </p>
+      </Show>
+    </>
+  )
+}
+
 export function Settings(props: { snapshot: Snapshot; sync: SyncController }) {
   const sync = props.sync
   const [input, setInput] = createSignal('')
@@ -202,139 +244,106 @@ export function Settings(props: { snapshot: Snapshot; sync: SyncController }) {
       <div class="head">
         <h1>Settings</h1>
       </div>
-      <div class="pad">
-        <div class="block box sync-status">
-          <h2>Device sync</h2>
-          <p>{sync.status()}</p>
-          <small>{profile() ? 'End-to-end encrypted' : 'Encrypted locally on this device'}</small>
-          <Show when={profile()}>
-            <label class="split">
-              Automatic sync
-              <input
-                type="checkbox"
-                role="switch"
-                checked={!!sync.current()?.automatic}
-                disabled={!!sync.busy()}
-                onChange={(e) => void sync.automatic(e.currentTarget.checked)}
-              />
-            </label>
-            <small>Check sync-only devices after edits and when reopening Habit.</small>
+      <div class="pad panes">
+        <div>
+          <div class="block box sync-status">
+            <h2>Device sync</h2>
+            <p>{sync.status()}</p>
+            <small>{profile() ? 'End-to-end encrypted' : 'Encrypted locally on this device'}</small>
+            <Show when={profile()}>
+              <label class="split">
+                Automatic sync
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={!!sync.current()?.automatic}
+                  disabled={!!sync.busy()}
+                  onChange={(e) => void sync.automatic(e.currentTarget.checked)}
+                />
+              </label>
+              <small>Check sync-only devices after edits and when reopening Habit.</small>
+            </Show>
+          </div>
+          <SyncActivity sync={sync} />
+          <Show when={sync.review().length || sync.unreadable()}>
+            <h2 class="section">Needs review</h2>
+            <div class="block box">
+              <Show when={sync.unreadable()}>
+                <p>{sync.unreadable()} updates could not be verified and are excluded from progress.</p>
+              </Show>
+              <For each={sync.review()}>
+                {(item) => <Conflict item={item} snapshot={props.snapshot} sync={sync} />}
+              </For>
+            </div>
           </Show>
         </div>
-        <Show when={sync.busy()}>
-          <div class="block box sync-action" role="status">
-            <div class="split">
-              <strong>{sync.busy()}</strong>
-              <Show when={['Listening', 'Syncing', 'Pairing', 'Waiting for owner'].includes(sync.busy())}>
-                <button class="link" onClick={sync.cancel}>
-                  Cancel
-                </button>
-              </Show>
-            </div>
-            <Show when={sync.code()}>
-              <Show when={!sync.approval()}>
-                <p>Enter this code on the owner device.</p>
-              </Show>
-              <Show when={!sync.approval()}>
-                <code>{sync.code()}</code>
-              </Show>
-            </Show>
-            <Show when={sync.approval()}>
-              {(details) => (
-                <>
-                  <h2>{sync.code() ? 'Join account' : details().label}</h2>
-                  <p>{access[details().access]}</p>
-                  <p>Only approve if both devices show this exact text.</p>
-                  <code aria-label="Verification">{details().comparison}</code>
-                  <button class="primary wide" onClick={() => sync.decide(true)}>
-                    Match and approve
-                  </button>
-                </>
-              )}
-            </Show>
-          </div>
-        </Show>
-        <Show when={sync.message()}>
-          <p role="status" class="sync-message">
-            {sync.message()}
-          </p>
-        </Show>
-        <Show when={sync.review().length || sync.unreadable()}>
-          <h2 class="section">Needs review</h2>
-          <div class="block box">
-            <Show when={sync.unreadable()}>
-              <p>{sync.unreadable()} updates could not be verified and are excluded from progress.</p>
-            </Show>
-            <For each={sync.review()}>
-              {(item) => <Conflict item={item} snapshot={props.snapshot} sync={sync} />}
-            </For>
-          </div>
-        </Show>
-        <Show when={owner()}>
-          <h2 class="section">Pair a device</h2>
-          <form
-            class="block box"
-            onSubmit={(e) => {
-              e.preventDefault()
-              void sync.pair(input()).then(() => {
-                if (sync.message() === 'Device paired and synced') setInput('')
-              })
-            }}
-          >
-            <label>
-              Device code
-              <input
-                autocapitalize="off"
-                autocomplete="off"
-                spellcheck={false}
-                required
-                placeholder="Code from the other device"
-                value={input()}
-                onInput={(e) => setInput(e.currentTarget.value)}
-              />
-            </label>
-            <button class="primary wide" disabled={!!sync.busy() || !input().trim()}>
-              Review device
-            </button>
-            <Show when={!profile() && !sync.localCount()}>
-              <button
-                class="link wide"
-                disabled={!!sync.busy()}
-                type="button"
-                onClick={() => void sync.request()}
-              >
-                Join an existing account
+        <div>
+          <Show when={owner()}>
+            <h2 class="section">Pair a device</h2>
+            <form
+              class="block box"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void sync.pair(input()).then(() => {
+                  if (sync.message() === 'Device paired and synced') setInput('')
+                })
+              }}
+            >
+              <label>
+                Device code
+                <input
+                  autocapitalize="off"
+                  autocomplete="off"
+                  spellcheck={false}
+                  required
+                  placeholder="Code from the other device"
+                  value={input()}
+                  onInput={(e) => setInput(e.currentTarget.value)}
+                />
+              </label>
+              <button class="primary wide" disabled={!!sync.busy() || !input().trim()}>
+                Review device
               </button>
-            </Show>
-          </form>
-        </Show>
-        <Show when={profile()}>
-          {(p) => (
-            <>
-              <h2 class="section">Paired devices</h2>
-              <div class="block box">
-                <strong>This device</strong>
-                <small>
-                  {owner() ? 'Owner' : 'Can edit goals and entries'} · {p().deviceId}
-                </small>
-                <button class="link" disabled={!!sync.busy()} onClick={() => void sync.listen()}>
-                  Listen for a connection
+              <Show when={!profile() && !sync.localCount()}>
+                <button
+                  class="link wide"
+                  disabled={!!sync.busy()}
+                  type="button"
+                  onClick={() => void sync.request()}
+                >
+                  Join an existing account
                 </button>
-                <For each={group(true)}>{row}</For>
-              </div>
-              <Show when={group(false).length}>
-                <h2 class="section">Sync only</h2>
-                <div class="block box">
-                  <small>These devices can store encrypted changes. They can’t read your habits.</small>
-                  <For each={group(false)}>{row}</For>
-                </div>
               </Show>
-            </>
-          )}
-        </Show>
-        <p class="sub hint">
-          Experimental sync · Keep a trusted copy. Clearing site data removes this browser’s keys.
-        </p>
+            </form>
+          </Show>
+          <Show when={profile()}>
+            {(p) => (
+              <>
+                <h2 class="section">Paired devices</h2>
+                <div class="block box">
+                  <strong>This device</strong>
+                  <small>
+                    {owner() ? 'Owner' : 'Can edit goals and entries'} · {p().deviceId}
+                  </small>
+                  <button class="link" disabled={!!sync.busy()} onClick={() => void sync.listen()}>
+                    Listen for a connection
+                  </button>
+                  <For each={group(true)}>{row}</For>
+                </div>
+                <Show when={group(false).length}>
+                  <h2 class="section">Sync only</h2>
+                  <div class="block box">
+                    <small>These devices can store encrypted changes. They can’t read your habits.</small>
+                    <For each={group(false)}>{row}</For>
+                  </div>
+                </Show>
+              </>
+            )}
+          </Show>
+          <p class="sub hint">
+            Experimental sync · Keep a trusted copy. Clearing site data removes this browser’s keys.
+          </p>
+        </div>
       </div>
     </main>
   )
