@@ -2,34 +2,36 @@
 
 **Draft for review.** A goal describes an intention. A task is what the calendar asks for during a particular day or period. An entry records what actually happened. The phone, CLI and MCP server should all be able to answer “what’s left today?” from their local copy of those facts.
 
-## Model at a glance
+## Goal builder
 
-| Concept | Example | Stored? |
-| --- | --- | --- |
-| Goal | Brush teeth | Stable ID |
-| Goal revision | Starting Jan 4, aim for two brushes per day | Yes, keep history |
-| Task | Brush teeth on Jan 6, target 2 | Derived from the schedule |
-| Entry | Brushed once at 8 am, difficulty 2/5 | Yes, one per action |
-| Progress | 1 of 2, still on the list | Derived from entries |
-| Metric | Number of brushes per day over time | Derived, grouped by stable ID and unit |
+**Choose when a task is due, what to record, and what counts as success.** These are independent choices. A saved entry can contain several metrics, and the goal can use just one of them to determine completion.
 
-Generate tasks **even when there are no entries**. Never pre-create an endless series of rows, sync ring percentages, or reset a counter at midnight. All clients generate the same task key from a goal and a calendar window. A local cache can always be rebuilt.
+1. **Schedule** the goal on selected days, at an interval or across a week.
+2. **Name the task.** Start with a single item named after the goal. Add independently completable items when needed. Each inherits the schedule.
+3. **Add fields.** Pick existing metrics or create new ones with a name, value type and optional unit, then set field constraints. Mark fields required or optional. Group fields into repeatable rows for things like sets, intervals or practice attempts.
+4. **Choose a target per item.** Count entries, count rows, record any value, or compare an aggregate against a target. Extra metrics remain available for history and charts. Choose between logging multiple events and maintaining one editable reading per window.
+5. **Preview** an empty window, a sample log, credit earned and the next due dates. Save an immutable revision. Simple checks can skip field setup entirely.
+
+Templates prefill the same builder. Users can duplicate a template, remove fields or select another metric as the target. No template name participates in validation, scoring or sync.
 
 ## How the example goals fit
 
-| Goal | When | What to record | Done when |
+| Goal | Schedule | Data per entry | Target per item |
 | --- | --- | --- | --- |
-| Shower | Daily | Check | At least one check |
-| Brush teeth | Daily | Count, default +1 | Sum reaches 2, configurable |
-| Make bed | Daily | Check | At least one check |
-| Laundry | Every 14 days from a chosen first date | Check | Checked on the due date |
-| Groceries | Sundays | Check | Checked on Sunday |
-| Cardio | Each week | Duration per activity | Total reaches 120 minutes |
-| Full body | Each week | One entry per exercise performance with sets, reps and exertion | Each [exercise](#workouts) reaches two independently |
-| Calories | Daily | Daily total in kcal | Day confirmed and total at or below the chosen limit |
-| Weigh in | Wednesdays, morning preferred | Weight and display unit | A measurement is recorded |
+| Shower or make bed | Daily, separate goals | No required fields | At least 1 entry |
+| Brush teeth | Daily | One tap per brushing | At least 2 entries |
+| Laundry | Every 14 days from a chosen anchor | One check | At least 1 entry |
+| Groceries | Sundays | One check | At least 1 entry |
+| Cardio | Weekly | Duration, optional distance and effort | Sum of duration ≥ 120 min |
+| Full body | Weekly | One item per exercise, [repeatable sets](#worked-examples) | At least 2 entries for each item |
+| Calories | Daily | One editable total in kcal | Confirm latest total ≤ chosen limit |
+| Weigh in | Wednesday mornings | Body weight | Any recorded weight |
+| Read | Weekly | Pages, book title, focus rating | Sum of pages ≥ 100 |
+| Piano | Daily | Repeat attempts with tempo, piece and accuracy | Maximum tempo ≥ 90 bpm |
 
-These are examples for goal creation, not built-in goal types. The user chooses the calorie limit, routine, laundry anchor and other targets. Morning is a scheduling hint. A late weigh-in still counts on Wednesday.
+Morning is a hint. A late Wednesday weigh-in still counts. The user chooses targets and units. A `pages` metric or a custom `bpm` unit needs no database migration.
+
+Generate tasks even when there are no entries. Store goal definitions and entries. Derive due lists, scores, rings and time series locally from the same records on every client.
 
 ## Records and ownership
 
@@ -38,10 +40,10 @@ Every synced domain record belongs to one account. Use client-generated UUIDs fo
 | Record | Key | Fields and rules |
 | --- | --- | --- |
 | Account | accountId | Anonymous owner of one private dataset. No email or profile required. |
-| Calendar | accountId | Home time zone and preferred weight unit. Propose device zone at setup and ISO weeks starting Monday. |
+| Calendar | accountId | Home time zone and unit preferences. Propose device zone at setup and ISO weeks starting Monday. |
 | Goal | goalId | Account owner, createdAt. Stable across renames, schedule changes and archival. |
-| GoalRevision | revisionId | goalId, effectiveFrom, title, schedule, rule, optional preferred time, state (active or archived). Immutable snapshot. |
-| Exercise | exerciseId | Account owner, display name, optional archivedAt. Reuse across routines to chart history. |
+| GoalRevision | revisionId | goalId, effectiveFrom, title, schedule, ordered items, optional preferred time, state (active or archived). Immutable snapshot. |
+| Metric | metricId | Reusable definition with stable value type and canonical unit, label and optional archivedAt. |
 | Entry | entryId | One logged action or observation, detailed below. |
 | Device | deviceId | Account owner, client kind, label, credential reference, pairedAt, optional revokedAt. Server controls access. |
 | Passkey | credentialId | Account owner, public credential data and lifecycle state. Multiple per account. Server only. |
@@ -67,75 +69,124 @@ type LocalDate = string // validated YYYY-MM-DD
 - Day and interval tasks cover one local day. Week tasks cover one calendar week. Use half-open windows `[start, end)` and calendar addition so daylight saving changes are safe.
 - A new weekly goal can start today. Use the containing week's start for its key, show it from the activation date and use the full target for that first partial week. Allow choosing next week at creation.
 
-A task key is `(goalId, windowStart, itemId?)` within an account. Resolve the governing revision for that window and retain its ID on entries. Changing schedule kinds must start on a boundary that avoids overlapping old and new windows. A task is never copied for each day it is visible.
+A task key is `(goalId, windowStart, itemId)` within an account. Resolve the governing revision for that window and retain its ID on entries. Changing schedule kinds must start on a boundary that avoids overlapping old and new windows. A task is never copied for each day it is visible.
 
-### Rules and entries
+## Metrics, fields and targets
 
-Pair each rule with exactly one compatible payload. Reject incompatible entries at the shared validation boundary. Treat a change of measurement kind as a new goal so charts never mix unrelated values.
-In the first release, workouts require weekly schedules and calorie limits require day windows. A rule with a weekly schedule accumulates across the whole week. Validate these combinations when a goal is saved.
+A **metric** gives a value its meaning. A **field** places that metric on an entry form. A **target** says which observations earn credit. For example, a reading log can chart focus and minutes while using only pages for its weekly target.
 
 ```ts
-type Rule =
-  | { kind: "check" }
-  | { kind: "count"; target: number }
-  | { kind: "duration"; targetSeconds: number }
-  | { kind: "measurement"; unit: "g" }
-  | { kind: "limit"; maxKcal: number }
-  | { kind: "workout"; items: RoutineItem[] }
+type Metric = {
+  metricId: string
+  label: string
+  valueType: "number" | "boolean" | "text" | "choice" | "date" | "time"
+  unit?: string
+  choices?: { id: string; label: string }[]
+}
 
+type Field = {
+  fieldId: string
+  metricId: string
+  label: string
+  required: boolean
+  min?: number
+  max?: number
+  step?: number
+  displayUnit?: string
+}
+type Group = { groupId: string; label: string; minRows: number; fields: Field[] }
+
+type Measure =
+  | { op: "entries" }
+  | { op: "rows"; groupId: string }
+  | { op: "present"; fieldId: string }
+  | { op: "sum" | "mean" | "min" | "max" | "latest"; fieldId: string }
+
+type Test =
+  | { op: "atLeast" | "atMost"; value: number }
+  | { op: "between"; low: number; high: number }
+  | { op: "equals"; value: string | number | boolean }
+
+type Item = {
+  itemId: string
+  label: string
+  fields: Field[]
+  groups: Group[]
+  mode: "events" | "onePerWindow"
+  target: { measure: Measure; test: Test; requireConfirmation: boolean }
+}
+```
+
+- Use stable item IDs across edits. Field IDs are unique within the item, including groups. Never reuse an ID for a different meaning. Snapshot field labels, bounds, choice labels and display settings with each revision. Archive metrics without deleting historical definitions. Incompatible type or canonical unit changes create a new metric.
+- Numbers support fractions, durations, ratings and user-defined units. Store canonical values and targets in the same unit. For known conversions use fixed precision at the boundary (e.g. minutes to seconds). Treat unknown units as opaque. Do not implicitly combine distinct units. Validate finite numbers, bounds and step. Store choice IDs, ISO dates and local clock times as strings.
+- Count entries or rows against positive integer minimums. Presence works for any type and pairs with equality to true. Numeric aggregates require numeric fields. Latest supports equality for every type. Require compatible operands, ordered bounds and a reachable target. Reject missing references, such as removing the field used by a target. Offer to change the target first.
+- Every field, including a repeated one, can be selected for credit or charted independently. Default charts to the current item and metric. Combine across items only on explicit selection using the same metric ID. A log earns credit for its own task only.
+- Include optional difficulty (1 easy to 5 very hard) and notes on every form as standard fields with reserved IDs. A missing difficulty is unanswered. Keep the effort involved in starting a task distinct from an optional exertion rating during it.
+
+### Entries
+
+```ts
+type Values = Record<string, string | number | boolean> // field ID → typed value
 type Entry = {
-  accountId: string
   entryId: string
+  accountId: string
   goalId: string
   revisionId: string
-  itemId?: string // required for exercise tasks only
+  itemId: string
   windowStart: LocalDate
   activityDate: LocalDate
   occurredAt?: string
   recordedAt: string
-  difficulty?: 1 | 2 | 3 | 4 | 5
-  note?: string
-  source: { kind: "manual" } | { kind: "import"; connectionId: string; externalKey: string }
-  payload: Payload
+  values: Values
+  rows: Record<string, { rowId: string; values: Values }[]> // group ID → ordered rows
+  confirmed: boolean
+  origin?: { sourceId: string; externalKey: string }
 }
-
-type Payload =
-  | { kind: "check" }
-  | { kind: "count"; amount: number }
-  | { kind: "duration"; seconds: number }
-  | { kind: "measurement"; grams: number }
-  | { kind: "limit"; kcal: number; confirmed: boolean }
-  | { kind: "workout"; sets: ExerciseSet[]; sessionId?: string }
 ```
 
-`activityDate` is the intended calendar day inside the window. It defaults to the selected day, including when backfilling. `occurredAt` is optional when the time is unknown. `recordedAt` is when the user entered it. Never use upload time to assign credit. The referenced goal, revision, window and account must agree.
+Validate against the referenced revision, item and account before saving. Reject unknown fields, missing required values and too few rows. Use the selected local day for activityDate, including backfills. It must fall inside the active window. Keep recordedAt for audit and optional occurredAt for the actual time. Upload order has no effect on credit.
 
-- Use positive integers for counts, seconds, grams and targets. Convert display units at the edges. Keep actual totals above target in metric history.
-- Difficulty answers “How hard was it to get this done?” from 1 (easy) to 5 (very hard). Leave unanswered values missing. Offer it on every log, including simple checks.
-- A second check still gives one completion. Count and duration entries add independently. Undo retracts the chosen entry. A correction replaces that entry's value without adding another action.
-- Weight completion measures whether a value was recorded. Keep all distinct observations for the chart, including multiple readings on one day.
-- Calories describe one **daily total** per task. Editing 1,200 to 1,850 leaves 1,850. Missing and explicit zero are different. An unconfirmed total shows intake and remaining allowance without awarding completion. A confirmed over-limit day is settled with a visible “over” result and zero goal credit. Reopening or updating intake requires reconfirmation.
+In events mode each new log gets its own ID. A correction keeps that ID and undo retracts just that log. In onePerWindow mode enforce one live entry per task key across clients. A replacement edits that entry. Allow confirmation only in this mode and clear it when the measured value changes. A confirmed result outside the target settles the task with zero credit and the visible result. The user can reopen it.
 
-### Workouts
+### Evaluation
 
-A full-body goal is an ordered group of weekly tasks. **Each exercise has its own target of two performances per week.** There is no requirement to do the exercises together. A session ID can group entries in the history without affecting credit.
+1. Select live entries for the task. Read the target field from each entry or flatten its group's rows. Each observed row contributes once. Missing values are excluded. Zero and false are observations.
+2. Count, check presence or aggregate as specified. For latest, order by activity date, then occurrence time (fall back to recording time), entry ID and row position. No samples means no credit, even for an upper bound.
+3. Apply the test. A pending confirmation earns no credit. For nonnegative counts or sums with a positive minimum target, award partial credit as `min(actual / target, 1)`. Other tests score 0 or 1. Preserve uncapped values in charts.
+4. Average item scores equally within a goal. The goal succeeds when every item succeeds. Settle each successful item independently. A later edit or new observation can reopen an item. Average goal scores equally within the day or week. This avoids adding minutes to pages or letting extra completions cover a different item.
+
+### Worked examples
+
+**Full body.** Create Squat, Row and Press as three ordinary items. Give each an entries target of two and a repeatable group labeled Sets with at least one row. Each row has required reps (whole number ≥ 1), optional exertion (1–10) and optional load. One entry with three rows gives one performance, three sets and three rep samples. Two distinct performances on the same day count twice by default. Editing a set changes the measurements without earning another performance.
+
+Three squat entries, one row entry and two press entries yield item scores 1, ½ and 1. The weekly cell shows 5/6 credited performances. Only Row remains on the list. Adding another row performance completes the goal. For a different goal, the same form could target total reps or number of sets.
+
+**Reading.** Define Pages as a whole number, Book as text and Focus as an optional 1–5 rating. Two entries of 35 and 40 pages earn 75% toward 100. A missing second focus rating leaves one focus sample. Add Minutes next week and switch the target to 150 minutes without rewriting past page goals.
+
+For example, after creating the three metric definitions, the reading item can be represented entirely as data.
 
 ```ts
-type RoutineItem = { itemId: string; exerciseId: string; label: string; target: number }
-type ExerciseSet = { reps: number; rpe?: number; loadGrams?: number }
+const reading: Item = {
+  itemId: "reading",
+  label: "Read",
+  mode: "events",
+  fields: [
+    { fieldId: "p", metricId: "pages", label: "Pages", required: true, min: 1, step: 1 },
+    { fieldId: "b", metricId: "book", label: "Book", required: true },
+    { fieldId: "f", metricId: "focus", label: "Focus", required: false, min: 1, max: 5, step: 1 }
+  ],
+  groups: [],
+  target: {
+    measure: { op: "sum", fieldId: "p" },
+    test: { op: "atLeast", value: 100 },
+    requireConfirmation: false
+  }
+}
 ```
 
-A workout revision holds a nonempty list of items. Keep item IDs stable for unchanged items. Snapshot labels for history. Use exerciseId to chart the same exercise across different goals. Adding or removing an exercise takes effect next week.
+The example abbreviates IDs for readability. The same field IDs drive the web form, CLI inputs and MCP tool schema.
 
-One saved performance of one exercise earns one unit, even with five sets. Require at least one set with positive whole reps, optional exertion from 1 to 10 (RPE) and optional nonnegative load. Set count is the array length. Set exertion and perceived difficulty of doing the exercise are separate questions. Editing a set preserves the entry ID. By default, two distinct performances on one day count twice.
-
-| Weekly item | Logged performances | Remaining | Credit |
-| --- | --- | --- | --- |
-| Squat | Monday, Thursday, Friday | 0 | 2/2 |
-| Row | Tuesday | 1 | 1/2 |
-| Press | Wednesday, Saturday | 0 | 2/2 |
-
-The routine shows 5/6 credited performances and one row remaining. The extra squat stays in history. Logging another row completes the goal. Undoing it reopens only the row.
+**Daily limit.** Choose one entry per window, a numeric Intake field, latest value at most 2,000 kcal and confirmation required. Updating 1,200 to 1,850 gives 1,850, with credit pending confirmation. The same setup works for a spending ceiling in cents.
 
 ## Calendar and task list
 
@@ -143,43 +194,27 @@ Use one shared projection for the week strip, expanded month, CLI and MCP. Input
 
 **Week strip.** Start the row with the ISO week number and weekly progress indicators. Follow it with seven dated day rings, Monday to Sunday. Select today on launch. For example, in the week starting January 4, 2027, the leading cell says **W01**. With 90 minutes of cardio and the routine above, its two indicators show 75% and 83%. Tapping W01 reveals “Cardio 90/120 min” and “Full body 5/6 · 1 row left”. For many weekly goals, show an aggregate ring and a completed count, with the breakdown one tap away. Use the ISO week-year in labels across New Year. Key windows by start date, since week numbers repeat.
 
-**Day rings.** Only tasks due that day contribute. A check or measurement scores 0 or 1. Counts and durations score `min(actual / target, 1)`. Limits score 1 only for a confirmed total within the limit. Average the scores of the due goals with equal weight. A shower and one of two brushes yield 75% if those are the only two goals. An empty day has a neutral ring, distinct from zero progress. Future dates show scheduled work without a missed status.
+**Day rings.** Only goals due that day contribute. Use the item and goal scores above. A shower and one of two brushes yield 75% if those are the only two goals. An empty day has a neutral ring, distinct from zero progress. Future dates show scheduled work without a missed status.
 
-**Weekly progress.** Sum capped exercise counts and divide by total required performances for a routine. A single weekly goal contributes one indicator regardless of its number of exercises. If combining indicators, average by goal. Never add weekly goals to daily denominators. Week cells show the whole week's result, even when viewing a past day. Attribute activity and charts to the day each entry occurred.
+**Weekly progress.** A weekly goal contributes one indicator regardless of its number of items. If combining indicators, average by goal. Never add weekly goals to daily denominators. Week cells show the whole week's result, even when viewing a past day. Attribute activity and charts to the day each entry occurred.
 
 **Selected day.** Show remaining day tasks and a “This week” group with outstanding weekly tasks, including individual exercises. A weekly action logged from Wednesday is dated Wednesday. Show completed items and confirmed over-limit results at the bottom with their outcomes. Preserve an activity history for partial logs. In closed windows, label unmet targets as missed or partial and allow backfill. A missed day does not silently roll into the next day.
 
 **Check-off.** A simple check or +1 can save immediately with Undo and an optional difficulty action. When fields are needed, open a dedicated entry page prefilled with date, task and units. Cancel writes nothing. On save, return to the same selected date and recompute ordering. A partial log leaves the task available.
 
-**Month and metrics.** Swipe up or tap to expand the calendar into week rows with the same leading week cells and daily rings. Count a week spanning two months only once in summaries, using its start date. Goal management previews the next due dates before saving. Charts expose actual values, target history, difficulty, exercise volume and RPE. Exclude missing samples from averages and distinguish unrecorded days from measured zeros.
+**Month and metrics.** Swipe up or tap to expand the calendar into week rows with the same leading week cells and daily rings. Count a week spanning two months only once in summaries, using its start date. Goal management previews the next due dates before saving. Charts expose recorded metrics, aggregate values, target history and difficulty. Exclude missing samples from averages and distinguish unrecorded days from measured zeros.
 
-## Offline writes and synchronization
+## Storage and clients
 
-A fresh install creates a local account ID and device ID, so first use works offline. Save records to a durable local database and read views from it. The first authenticated registration binds the dataset to an anonymous server account. Another device can join that account through approval or a registered passkey. If it already has local data, keep the datasets separate until the user explicitly chooses an import.
-
-| Record | Purpose |
-| --- | --- |
-| Mutation | Client-generated mutationId, accountId, deviceId, schemaVersion, entity type and ID, base version, operation and payload. Persist with the local change in one transaction. |
-| Change | Server-assigned increasing sequence within the account, originating mutationId and accepted record version or deletion marker. |
-| Replica state | Local only. Last fully applied pull cursor per account, pending mutations, rejected edits and unresolved conflicts. |
-| Pairing request | Server only. Short-lived request bound to the requesting client, verification code, expiration, approval device and consumed status. |
-
-1. Apply writes locally. Keep the same mutation ID across retries, including CLI and MCP retries with a caller-supplied idempotency key.
-2. Push pending changes in dependency order. Check authenticated device membership, account ownership and domain constraints. Deduplicate by account and mutation ID. Return the original result for a repeated request.
-3. Pull changes after the saved cursor. Apply a batch and advance its cursor atomically. Replay pending local changes over the accepted state without counting acknowledged entries twice. A new client starts from a consistent snapshot and its cursor.
-4. Merge independent entries by ID. Two offline +1 logs make two. Duplicate boolean checks still score once. Corrections and deletions reference an entry ID and base version. Retain deletion markers to prevent resurrection by stale clients.
-5. For incompatible edits to the same entry, two daily calorie totals, or concurrent changes to one goal's revision timeline, preserve the accepted version and present the other edit for resolution. Use a unique task key for the single daily total. Keep conflicting edits locally until resolved. If a schedule change invalidates an offline log, offer reassignment while retaining its original date and data. Never discard it or silently credit a different task.
-
-Pairing requires connectivity. The new client displays a short-lived, single-use code. A trusted client enters the code, verifies the device label and approves access. Rate-limit attempts, bind redemption to the initiating client and issue separate revocable credentials. Passkeys are optional and can authorize a new device without a paired device present. Keep secrets and passkey registration data out of domain replication. Revocation blocks future server access and cannot erase offline copies. Losing all devices without an enrolled recovery method can mean losing access.
-
-### Optional Lose It! connector
-
-Keep manual weight and calorie logging usable without an integration. First verify available authorized access, supported operations and a stable source identifier. Treat a provider's daily calorie total as a replacement for that date and each weight observation as a distinct measurement. Deduplicate by account, connection, data type and external key. Preserve source dates and convert units once. Flag collisions with manual daily totals for review. Do not assume write-back support or store provider tokens in synced entries.
+See the [sync plan](02-sync.md) for account ownership, device approval, replication and conflict handling. Each app uses the same definition and entry API. A connector discovers user-selected field IDs and supplies ordinary entries with optional source identifiers. The domain has no provider-specific record types.
 
 ## Acceptance cases for the first implementation
 
 | Scenario | Expected result |
 | --- | --- |
+| Add a custom humidity percentage and a text room name | Latest humidity between 40 and 60 can be targeted and charted without adding a new rule type. |
+| Three piano attempts record 75, 80 and 92 bpm | Max tempo passes a 90 bpm target. Correcting 92 to 85 reopens it. |
+| A boolean field is false | Presence succeeds, equality to true fails, and an absent field satisfies neither. |
 | No app opens on a scheduled Sunday | Reopening Monday shows Sunday's missed groceries in history, with no duplicate Monday task. |
 | Laundry anchored March 1, 2027 in Los Angeles | Due March 1, 15 and 29 despite the clock change and a missed March 15. |
 | Tuesday cardio 40 minutes, Friday 80 | One weekly task reaches 120/120. Both day rings are unchanged. The next Monday starts at zero. |
