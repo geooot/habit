@@ -1,10 +1,10 @@
 # 04 · Habit API and authentication
 
-**Proposed encrypted relay contract.** A fresh installation can log a week offline. A trusted client handles [domain operations](01-data-model.md) and [key agreement](02-sync.md#keys-and-pairing). The service handles authentication, limited routing metadata, durable ciphertext delivery and receipts. The examples abbreviate opaque IDs and protocol bytes. Plaintext habit examples below are client-side fixtures only.
+**Proposed P2P contract.** Clients pair and exchange [encrypted changes](02-sync.md) over WebRTC. The signaling service only introduces peers. An optional identity service provides account login, passkeys and rendezvous authorization. An independently optional storage peer holds encrypted history. Neither service assigns a global write order. The examples abbreviate public identifiers and protocol bytes. Plaintext habit examples below are client-side fixtures only.
 
 ## Trust and transport
 
-Serve JSON under `/v1` on the configured [tailnet HTTPS origin](../nix/README.md). Examples omit the prefix. Require `Content-Type: application/json` on bodies, reject unknown properties and duplicate keys, and return `Cache-Control: no-store`. Exclude API traffic from service worker caches. Allow only the configured web origin, reject foreign Origin headers and use no ambient cookie authentication. Native clients may omit Origin. Never forward credentials on redirects.
+For deployments with the identity service, serve enrollment JSON under `/v1` on the configured [tailnet HTTPS origin](../nix/README.md). Examples omit the prefix. Require `Content-Type: application/json` on bodies, reject unknown properties and duplicate keys, and return `Cache-Control: no-store`. Exclude API traffic from service worker caches. Allow only the configured web origin, reject foreign Origin headers and use no ambient cookie authentication. Native clients may omit Origin. Never forward credentials on redirects.
 
 A device creates a random UUID and a 32-byte cryptographically random secret before enrollment. Persist both before sending anything. Never reuse a device ID across enrollment attempts, except to retry the same request. Enforce uniqueness across enrollment routes, including revoked identities. The API credential is `Authorization: Bearer <deviceId>.<base64url-secret>`. Store only a verifier of the secret on the server and compare in constant time. A device ID, account ID, network location or user code alone grants no access. Look up the active device, account and grants on **every** protected request, including retries. Serialize revocation with the final authorization check at write commit, enrollment and token issuance.
 
@@ -18,9 +18,9 @@ A device creates a random UUID and a 32-byte cryptographically random secret bef
 
 All devices get `read`. An owner gets `read,entries,goals,manage`. Only an owner can grant owner access, with explicit confirmation. Offer CLI and MCP `read,entries` by default, or just `read`. An importer gets exactly `read,import` with a source binding. Check grants independently of the self-reported client kind. Reject combinations outside these profiles, except that an interactive CLI can also request `goals` with `read,entries`. Treat owner access as full control, including the ability to add another owner.
 
-**Read access covers the whole account**, including notes and health records. Show that scope when approving an importer or agent. A trusted client enforces the grants above using the verified membership history. The relay enforces device revocation, account isolation, management routes and coarse read versus upload access. It cannot tell whether a decrypted payload is a permitted entry, goal or import. Other clients must reject operations outside the sender's verified grant, even if the relay stored them. A read-only device still needs access to the protocol messages required to maintain membership.
+**Read access covers the whole account**, including notes and health records. Show that scope when approving an importer or agent. A trusted client enforces the grants above using the verified membership history. The identity service enforces management permissions and rendezvous eligibility. Each peer authenticates its connections independently. It cannot tell whether a decrypted payload is a permitted entry, goal or import. Other clients must reject operations outside the sender's verified grant, even if a storage peer retained them. A read-only device still needs access to the protocol messages required to maintain membership.
 
-Only expose opaque routing IDs, public key material and grant classes to the relay. Keep user-supplied labels and importer source bindings in protected client data. An approved client can retain a copy of everything it has read.
+Only expose opaque routing IDs, public key material and grant classes to the identity service. Keep user-supplied labels and importer source bindings in protected client data. An approved client can retain a copy of everything it has read.
 
 Keep secrets outside replicated tables, domain exports, shell arguments, tool results and logs. Use OS credential storage on Node, or a private owner-only file outside the project. Isolate browser credentials in origin-private storage. A script running in that origin can act as the device. Use a restrictive CSP and avoid third-party scripts. Log request ID, action, outcome and internal device reference only. Redact headers, codes, request bodies and provider data at the proxy too.
 
@@ -39,12 +39,12 @@ Keep secrets outside replicated tables, domain exports, shell arguments, tool re
 {"accountId":"a1","deviceId":"d1","grants":["read","entries","goals","manage"],"epoch":1}
 ```
 
-Return `201` on creation. An identical retry with proof of the same active device secret returns the binding. A collision returns `409 binding_unavailable`. Never attach by ID alone or resurrect revoked credentials. The relay receives a transport credential over TLS. Device private keys remain local. Only protocol-protected key material passes through the relay. Upload the calendar and original records through encrypted sync.
+Return `201` on creation. An identical retry with proof of the same active device secret returns the binding. A collision returns `409 binding_unavailable`. Never attach by ID alone or resurrect revoked credentials. The optional identity service receives a transport credential over TLS. Device private keys remain local. Send the protected invitation directly to the verified peer. Upload the calendar and original records through encrypted sync.
 
 3. To join another account use a fresh identity and separate store. Preserve the old store and queue. Never retarget operations. A user-directed import must validate references and allocate new IDs.
-4. `GET /session` authenticates the bearer and returns the binding. Check it against the local profile and verified group identity. A relay session alone cannot grant membership. A signed-in device awaiting key agreement shows “Waiting for a trusted device” and cannot upload data.
+4. `GET /session` authenticates the bearer and returns the binding. Check it against the local profile and verified group identity. An authenticated session alone cannot grant membership. A signed-in device awaiting key agreement shows “Waiting for a trusted device” and cannot upload data.
 
-Another owner can enroll a replacement. A passkey restores only the login. Warn before removing the last trusted device. Offer an encrypted offline export with separate user-held recovery material. Recovery into a fresh group confers no authority over the original account. A relay restore must invalidate pending enrollments, reconcile revocations and compare trusted client checkpoints before accepting more writes. Never restore stale encryption state to a live device.
+Another owner can enroll a replacement. A passkey restores only the login. Warn before removing the last trusted device. Offer an encrypted offline export with separate user-held recovery material. Recovery into a fresh group confers no authority over the original account. An identity service restore must invalidate pending enrollments, reconcile revocations and compare trusted client checkpoints before accepting more writes. Never restore stale encryption state to a live device.
 
 ## Pair a device
 
@@ -62,17 +62,17 @@ Use the polling model of [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628.html#
 
 Use an eight-character random base32 user code and an independent 32-byte random device code. Store verifiers and immutable request details. Only display the user code and verification address interactively. Never put codes in URLs, logs or MCP tools. The ten-minute deadline covers approval and redemption.
 
-**Review on an owner device.** Authenticated `POST /pairings/lookup` takes the user code and returns the exact pending request without secrets. The code locates the request. It cannot authenticate a public key against substitution by the relay. Complete the [independent device verification](02-sync.md#keys-and-pairing) before authorizing a join. Show the account, requested privileges and full read scope. Confirm importer binding inside the verified exchange.
+**Review on an owner device.** Authenticated `POST /pairings/lookup` takes the user code and returns the exact pending request without secrets. The code locates the request. It cannot authenticate a public key against substitution by the signaling service. Complete the [independent device verification](02-sync.md#keys-and-pairing) before authorizing a join. Show the account, requested privileges and full read scope. Confirm importer binding inside the verified exchange.
 
 **Decide and redeem.** `POST /pairings/p1/decision` binds the approved request, public join package and grants to the authenticated owner. First decision wins. Changing the request requires a new pairing. The requester polls `POST /pairings/redeem` with the pairing ID, device code, device ID and device secret. Check both private proofs. Return `202` while pending, `429` for early polls with backoff, `404` for mismatches, `403` for denial and `410` for expiry. A successful redemption consumes the code once and reserves the verified device for admission. Recover a lost response via session lookup.
 
-**Admit the member.** Recheck the approving owner, reservation and current epoch. The owner uses the chosen protocol to add the verified member. Atomically record the membership transition and encrypted welcome at the expected epoch. Reject a competing transition and let the owner refresh and re-evaluate. Require authenticated membership policy changes originating from an authorized owner. No relay-only grant can authorize a group change. The requester verifies the welcome and sponsor, installs the authenticated history snapshot and catches up before reporting sync complete. Persist protocol state and delivery acknowledgements durably. Never leave an expired or denied pairing with access to group secrets.
+**Admit the member.** Recheck the approving owner, reservation and verified membership history. Use the direct authenticated channel for the protected invitation, signed permissions and initial history. Neither the signaling server nor the storage peer receives an invitation for itself. Commit membership and local key state before reporting success. If the session breaks, reconcile the approved identities and membership before retrying. Pause conflicting membership changes for owner review. In deployments without hosted accounts, verify both devices directly and skip the HTTP account routes.
 
 Limit bootstrap and pairing starts to five per minute per source address, lookup and decision failures to five per ten minutes per owner and address, and invalid redemptions per address and request. Apply a deployment-wide cap too. Use server time and return `429` with seconds to wait. Expire abandoned reservations. Never let an unauthenticated failure revoke a working device.
 
 ### Revoke a device
 
-An owner lists opaque device IDs, public identities, pairing dates, grants and revocations through `GET /devices`. Resolve labels from encrypted records. `DELETE /devices/d2` is idempotent for this account. Return `404` for unknown or foreign IDs. Block the removed credential and its unredeemed approvals immediately. Freeze application uploads until the owner-authenticated removal and key rotation are committed. A disconnected owner must catch up before completing removal. Display “Rotation pending” until remaining clients can verify the transition. A stale stream can expose old ciphertext during its token lifetime. No subsequent data may be protected with the old group state. Keep historical records and warn that prior copies cannot be erased. Review passkeys separately.
+An owner reviews trusted identities and grants from authenticated membership history. Resolve labels locally. With hosted accounts, also revoke access through idempotent `DELETE /devices/d2`. Deny new signaling and storage sessions for that credential. Follow the [client rotation procedure](02-sync.md#keys-and-pairing), disconnect existing peers and review passkeys separately. Show removal as pending until the new epoch is installed. Disconnected devices may still communicate under stale membership until they learn about the removal.
 
 ## Optional passkeys
 
@@ -83,7 +83,7 @@ Use a maintained [WebAuthn](https://www.w3.org/TR/webauthn-3/) verifier at the s
 | `/passkeys/register/options` | Owner bearer and `{}` | `200` with ceremony ID and creation options |
 | `/passkeys/register/finish` | Same owner device and creation result | `201 {"credentialId":"k1"}` |
 | `/passkeys/login/options` | Anonymous `{"deviceId":"d3","secret":"S3","kind":"web"}` | `200` with ceremony ID and request options |
-| `/passkeys/login/finish` | Assertion and proof of the pending device secret | `201` with a pending relay session for `d3` |
+| `/passkeys/login/finish` | Assertion and proof of the pending device secret | `201` with a pending login session for `d3` |
 
 Example login options followed by the finish body. Encode binary fields as unpadded base64url.
 
@@ -99,27 +99,17 @@ Registration uses the same outer `ceremonyId` and `credential` fields with a cre
 
 Bind a fresh random challenge to purpose, pending device or owner session, origin and RP ID for two minutes. Consume once atomically. Verify ceremony type, challenge, exact origin, RP ID hash, presence, verification and attestation or assertion as appropriate. Reject cross-origin ceremonies, duplicate registration and revoked credentials. Store only public credential material and lifecycle metadata server-side. Rate limit options and finishes. Return generic `401 ceremony_failed` on failed proof, expiry or replay. After a lost login response check the new session. `GET /passkeys` lists credential IDs and creation dates for owners. Owner `DELETE /passkeys/k1` returns `204` and prevents future logins without revoking existing devices.
 
-## Downloads and authorization
+## Signaling and peer authorization
 
-Allow an active device to download its account's ordered encrypted envelopes and authorized membership messages only. Derive account scope from authentication at every boundary. Restrict an unadmitted device to its own enrollment exchange. Never replicate bearer verifiers, passkey records or other devices' welcome material in the application stream.
+Use a short-lived, two-party rendezvous on WSS. Restrict signaling to WebRTC offers, answers and ICE candidates. Bound message sizes, rate-limit attempts, expire rooms and discard setup data. Authenticate the intended endpoints independently of signaling. Bind the verified identity to the live connection. The [local spike](../prototypes/p2p/README.md) uses loopback rooms with pre-pinned test identities. Production authorization and channel binding remain release gates.
 
-If a separate replication service is selected, issue a scoped download token via `POST /sync/token`. Pin its endpoint, audience, issuer, verification keys and allowed algorithm. Limit the lifetime to 300 seconds including clock tolerance. Test that an open stream also stops. Reject download tokens as API credentials. Never send device bearers to a replication host. The adapter owns delivery checkpoints. A client additionally tracks the highest contiguous verified application sequence.
+Trusted installations can exchange membership proofs and encrypted history. A storage-only peer can exchange encrypted replica updates for an authorized namespace. Never distribute a decryption key to this role. Keep enrollment secrets and passkey records outside replicated documents. Verify distinct accounts, read-only roles, revoked clients and expired sessions at each peer.
 
 ## One atomic write contract
 
-`POST /writes` carries an authenticated encrypted transaction. An illustrative transport envelope follows. Use the chosen protocol's encoding and authenticated metadata binding for the final wire format.
+The local client commits the operation and pending status together. Peers exchange state vectors, missing updates and acknowledgements over an ordered reliable data channel. Each encrypted envelope binds its author, account, version, membership epoch, causal context, operation ID and complete transaction. Keep all domain identifiers inside encryption. No HTTP write endpoint or server counter is required.
 
-```json
-{"protocol":1,"deviceId":"d2","epoch":4,"operationId":"op2","message":"BASE64URL_PROTECTED_MESSAGE"}
-```
-
-Bind deployment, account, sender, epoch, operation ID and protocol version to the protected message. Check the sender against the authenticated installation. Reject unknown envelope fields, unsupported versions, excessive size, unauthorized senders and out-of-date epochs. Limit application envelopes to 1 MiB. After authorization, check for an existing receipt before rejecting a stale epoch. Atomically append the immutable bytes and assign the next account sequence.
-
-```json
-{"operationId":"op2","status":"stored","sequence":42}
-```
-
-A receipt records durable storage only. A client verifies the protected message and sender's historical grants, decrypts, and validates the ordered changes against its domain state. The entire transaction applies or none of it does. Limit the decoded transaction to 100 changes. All versions, expected versions, activity dates, provider keys, error paths and domain records below are **inside the ciphertext**.
+A receipt says what a specific peer received or durably stored. A trusted client independently validates each complete transaction after decryption. Apply the whole transaction or preserve it for review. The spike exchanges one change per operation. Multi-change transactions, durable client acknowledgements and bounded snapshot transfer still need testing.
 
 ### Client transaction examples
 
@@ -181,19 +171,17 @@ Validate against account-owned state including earlier changes in the transactio
 
 ### Receipts and conflicts
 
-Deduplicate on `(accountId,operationId)`. Return the original receipt for an identical authenticated envelope. A changed sender or different protected bytes yield `409 operation_reused`. Retain receipts while offline retries are unbounded. Retry the exact persisted bytes after timeouts. After a verified epoch change, first establish that a pending old envelope was never committed and cannot be accepted under the old epoch. Only then protect the intent again using the new group state. Never rewind the library's state.
+Deduplicate across every delivery path by account and operation ID. Preserve exact protected bytes across retries. A changed payload under the same ID is a review error. If the previous delivery outcome is unknown, exchange missing state and reconcile before attempting to reissue the intent for a new epoch. Keep the semantic identity stable across a verified rewrap.
 
-Replay by contiguous sequence, never by arrival time. Preserve the first valid result and keep competing changes as local proposals. Every trusted client derives the same rejection and proposal identifier from the originating operation. For example, a stale correction yields `version_conflict` locally. Other local results include `window_occupied`, `revision_changed`, `origin_exists` and `manual_change`. There are no plaintext conflict routes.
+Compute the same dependency order and deterministic tie-break on every client regardless of arrival order. Preserve the first valid result and keep competing changes as local proposals. Every trusted client derives the same rejection and proposal identifier from the originating operation. For example, a stale correction yields `version_conflict` locally. Other local results include `window_occupied`, `revision_changed`, `origin_exists` and `manual_change`. There are no plaintext conflict routes.
 
 Save the proposal, dependent edits and checkpoint atomically. Continue with unrelated work. An owner can dismiss a proposal or submit a replacement with a fresh operation ID, `resolves` reference and expected current version, all encrypted. Check grants again during replay. Preserve the original activity date on reassignment. Never count a rejected proposal.
 
 ### Error handling
 
-- Malformed envelopes and size errors return `400` or `413`. Preserve the intent for local review.
-- Invalid credentials or coarse permissions return `401` or `403`. Pause delivery and retain local work.
-- A membership change returns `409 epoch_changed`. Refresh verified membership and reconcile receipts before retrying. Treat conflicting operation IDs as errors.
-- Rate limits, outages and unknown commit outcomes require backoff and exact replay. Keep decrypted data out of logs, errors and diagnostics. Return only explicitly requested fields to authorized tools.
-- An invalid application payload is a local review decision. A missing or unverifiable protocol transition pauses the stream for repair.
+- Reject unexpected messages, oversized frames, missing authorization and unverifiable identities. Preserve local work on interruption.
+- Reconcile verified membership before retrying a stale operation. Pause if membership history is incomplete. Quarantine invalid changes without blocking unrelated work.
+- Back off after timeouts and retry via state vectors. Keep decrypted data out of logs and diagnostics. Return only requested fields to authorized tools.
 
 ## CLI and stdio MCP
 
@@ -259,10 +247,4 @@ Only an importer can attach a new origin. A correction must keep the same source
 
 ## Contract tests before release
 
-Run the [encrypted sync exit checks](02-sync.md#prototype-exit-checks) against two synthetic accounts in browser and Node. Inject crashes before and after every durable boundary.
-
-- Drop bootstrap and pairing responses, substitute join packages, change grants, race decisions, deny or expire requests, and replay passkey challenges. Verify that no unauthorized member receives keys.
-- Attempt cross-account reads and uploads. Verify throttling, revocation, rotation, receipt isolation and the stream expiry bound. An authenticated session without group access cannot read content.
-- Retry a committed envelope after losing its receipt. Change the bytes under the same ID. Verify one stored copy, rejection of changed bytes and no duplicate credit.
-- Queue an invalid domain transaction from an enrolled client followed by a valid one. Check the relay can store both and every trusted client rejects the first without partial application.
-- Test CLI and MCP restart, connector replay and manual edits. Check that credentials, key material and provider identifiers never appear in routing fields or logs.
+Run the [P2P exit checks](02-sync.md#prototype-exit-checks) on browser and Node with two unrelated accounts. Drop signaling after connection setup. Repeat with storage disabled and with storage restarted. Inject failures at every durable boundary. Exercise grant changes, wrong identities, duplicate and stale edits, missing history, revoked members, connector replay and signed conflict resolution. Verify no plaintext or content keys enter signaling, storage, logs or backups.

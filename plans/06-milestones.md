@@ -34,21 +34,13 @@ Start with daily entry counts, then add weekday, anchored interval and weekly wi
 
 ## M2 · Decide how to persist and replicate
 
-Extend the [existing PowerSync prototype](05-sync-prototype.md) and run the remaining device and deployment checks. Keep the disposable Vite shell and short-lived Node command on the same client operations. Use test identities, synthetic records and a relay that only accepts opaque encrypted messages. Evaluate a maintained group key agreement library for browser and Node, including authenticated admission, history transfer, member removal and offline queues. Check Solid 2 and the chosen shadcn components on the target iPhone before expanding the UI. Compare the operational cost of PowerSync and Postgres with a lightweight relay. Keep the storage engine replaceable.
+Continue the [P2P experiment](../prototypes/p2p/README.md) and run the [exit checks](02-sync.md#prototype-exit-checks). The storage peer must remain optional. The signaling service handles connection setup only. Keep the [PowerSync findings](05-sync-prototype.md) for comparison.
 
-Run **all** [prototype exit checks](02-sync.md#prototype-exit-checks). Record the device and software versions, reproduction steps, observed results, stale-token interval, services to operate and restore procedure for each candidate.
-
-- Force-quit the installed app offline before and after a shell update. Suspend between edits. Exit Node immediately after saving. Reopen both, lose an acknowledgement and reconnect in both orders. Expect all committed edits exactly once.
-- Race corrections and deletion against editing. Follow an invalid write with a valid one. Expect a reviewable proposal and continued progress. Replay and change a fake daily total, then race a manual edit.
-- Check upload and download isolation across accounts, revoke a device and measure remaining download access. Restore into a fresh deployment and reconnect a stale client without duplicating or resurrecting records.
-
-| Evidence | Decision |
-| --- | --- |
-| All checks pass and the homelab can operate and restore the services | PowerSync qualifies only if it can relay ordered ciphertext with safe local key state, account isolation and durable receipts. Avoid a second outbox. |
-| A required check still fails or operating the stack is impractical | Run the identical suite with PouchDB and CouchDB. Adopt that stack only if it passes, including encrypted replay, client validation, account isolation, competing revisions and operational checks. |
-| Neither candidate qualifies | Keep the selection open. Document the unmet guarantees and evaluate custom replication against the same suite before proceeding. |
-
-Until selection, defer production database layout, migrations, queue ownership, replication credentials and backend provisioning. Continue domain tests, fixture-driven screens and client contract tests. Every choice must commit the edit and pending change atomically and distinguish local save, relay storage and verified client application.
+- Prove direct WebRTC pairing, incremental sync, concurrent edits and undo without storage. Repeat with the signaling socket closed during transfer.
+- With storage enabled, exit Node after a durable acknowledgement, restart storage and deliver to a later phone session. Disable storage and verify that undelivered changes remain pending across a CLI restart.
+- Verify independent device identities, author grants, rekeying, account isolation, recovery and deterministic conflict decisions. Exercise lost acknowledgements, large histories and untrusted updates.
+- Test a physical iPhone on the tailnet and mobile data, including ICE failure, TURN fallback, force-quit, offline launch and a service worker update. Check Solid 2 and the selected shadcn components on device.
+- Record versions, failure behavior, storage and network costs and backup procedures. Select production libraries only after these tests. No Postgres provisioning is required for this path.
 
 ## M3 · Install and use the day view offline
 
@@ -69,20 +61,20 @@ Expose the generic builder, emoji sheet, typed metrics linked to “What counts?
 
 ## M5 · Pair devices and reconcile writes
 
-Connect the [Settings tab](03-ui-ux.md#settings) to the [API and authentication contract](04-api-auth.md). Implement anonymous registration, trusted-device approval, optional passkey enrollment and revocation in `apps/server` and the shared client. The relay authenticates devices and persists opaque envelopes with receipts. Verify membership, grants, ownership, versions and domain rules on clients. Show pending, stored, verified and review states on the phone.
+Connect the [Settings tab](03-ui-ux.md#settings) to the [API and authentication contract](04-api-auth.md). Implement anonymous registration, trusted-device approval, optional passkey enrollment and revocation in `apps/server` and the shared client. Authenticate peers and verify membership, grants, versions and domain rules on trusted clients. Keep signaling independent of the optional storage peer. Distinguish pending, received, durably stored and review states.
 
 - Register a populated offline store. Pair a second installation by one-use approval, independent identity verification, client key agreement and encrypted history transfer. Reject expired, replayed and wrong-device codes. Joining a different account preserves the original unsynced store separately.
 - Log a brush on each disconnected client. With automatic sync on, trigger sync by foregrounding or reconnecting. With it off, verify the pending count and use Sync now without changing the preference. In either order expect 2/2, then 1/2 after one undo. Retry a lost response and reject changed content under the same operation ID.
 - Race two weight corrections. Show one chart point and both proposals, resolve against the current version and verify agreement after restart. Preserve a log displaced by a schedule edit for reassignment.
-- Repeat M2 isolation tests. Revocation blocks writes and renewal immediately. Verify downloads stop within the documented token lifetime and pending writes survive authorization failure. Prove key rotation excludes the revoked device from new data. Explain that existing offline copies remain.
+- Repeat M2 isolation tests. Check known peers disconnect on revocation. Verify key rotation, pending edits and the exposure window between stale offline peers. Explain that existing offline copies remain.
 
 ## M6 · Deploy and prove recovery on the homelab
 
-Follow the [NixOS guide](../nix/README.md). Package the foreground server and built PWA as `packages.<system>.default` with `meta.mainProgram`. Exercise the existing module with the real package. Provision the selected storage, replication services and backups separately. Keep secrets outside the Nix store and host routing in the homelab configuration.
+Follow the [NixOS guide](../nix/README.md). Package the foreground server and built PWA as `packages.<system>.default` with `meta.mainProgram`. Exercise the existing module with the real package. Offer a separate opt-in storage peer with private persistent state and backups. Test signaling independently. Keep secrets outside the Nix store and host routing in the homelab configuration.
 
 - Build the package, run `nix flake check` and restart the service. Verify loopback binding on port 8787, persistent state and a stable Caddy HTTPS origin reachable only over Tailscale. An unpaired tailnet client cannot read account data.
 - Install from that origin and enroll a passkey. Confirm a replacement device can sign in but cannot decrypt history until a trusted client approves it. Revoke the lost device. Separately test recovery into a new group from a protected export without access to the old clients.
-- Upgrade with an offline phone holding pending edits. Rehearse restoring a relay backup without rolling back client encryption state. Restore to a clean instance and reconnect the stale phone. Verify accepted history, receipts, revocations and pending edits against the expected snapshot.
+- Upgrade with an offline phone holding pending edits. Rehearse restoring a storage peer backup without rolling back client encryption state. Restore to a clean instance and reconnect the stale phone. Verify accepted history, receipts, revocations and pending edits against the expected snapshot.
 
 ## M7 · Ship CLI, then stdio MCP
 

@@ -22,11 +22,12 @@ This preview encrypts the local profile and change journal in IndexedDB. It upgr
 ## Development
 
 - `pnpm dev` runs the Solid 2 app with Vite hot reload. The service worker is only registered in production builds.
-- `pnpm check` checks formatting, lint, types and unit tests, then builds all three packages. Run `pnpm format` to apply formatting.
+- `pnpm check` checks formatting, lint, types and unit tests, then builds the workspace. Run `pnpm format` to apply formatting.
 - `CHROME="$(command -v google-chrome)" pnpm test:offline` builds the app and runs a mobile viewport test in a temporary Chrome profile. It stops the server, restarts Chrome offline and crosses local midnight.
+- `CHROME="$(command -v google-chrome)" pnpm test:peers` runs the [isolated P2P experiment](prototypes/p2p/README.md) with two Chrome clients, a short-lived Node sender and an optional storage peer.
 - `packages/domain` validates revisions and entries, generates calendar windows and computes tasks, scores and metric histories. `packages/client` creates local operations and replays them. `apps/web` contains the mobile UI and disposable storage adapter.
 
-The builder currently exposes daily and weekly check-in counts. The shared model also supports selected weekdays, intervals, typed metrics, repeated rows and aggregate targets. The [sync design](plans/02-sync.md) calls for end-to-end encryption with client-managed keys. No cross-device key exchange or relay is implemented yet. The earlier plaintext [PowerSync experiment](prototypes/sync/) remains a separate workspace pending [device and recovery trials](plans/05-sync-prototype.md#remaining-gates).
+The builder currently exposes daily and weekly check-in counts. The shared model also supports selected weekdays, intervals, typed metrics, repeated rows and aggregate targets. The [sync design](plans/02-sync.md) uses direct WebRTC with an optional encrypted storage peer for asynchronous delivery. Tests use synthetic records. Pairing and sync are not yet connected to the web preview.
 
 ## Nix
 

@@ -11,7 +11,7 @@
 - [05 · PowerSync findings](05-sync-prototype.md) documents the [isolated sync prototype](../prototypes/sync/), completed local trials and remaining checks.
 - [06 · Implementation milestones](06-milestones.md) defines the build order, dependencies and acceptance criteria.
 
-The [workspace and shared domain](../README.md) implement M0 and the local M1 rules. The web app exercises the first count-goal flow using an encrypted local preview journal. The separate PowerSync trials inform M2. Keep the production backend decision open until the [remaining checks](05-sync-prototype.md#remaining-gates), including an installed iPhone test, are complete.
+The [workspace and shared domain](../README.md) implement M0 and the local M1 rules. The web app exercises the first count-goal flow using an encrypted local preview journal. The [P2P prototype](../prototypes/p2p/README.md) demonstrates direct and asynchronous delivery. Complete the [remaining checks](02-sync.md#prototype-exit-checks), including an installed iPhone trial, before production use.
 
 ## Package boundaries
 
@@ -20,7 +20,7 @@ Use a pnpm workspace with TypeScript, Oxlint and Oxfmt at the root.
 - `packages/domain` owns versioned records, validation, schedules, scoring and metric extraction. It takes an explicit date, time zone and data snapshot. No browser or network dependency.
 - `packages/client` owns local reads, mutations, key agreement, protected storage, pairing, conflict resolution and replication for browser and Node. A saved edit and its outgoing change commit together.
 - `apps/web` owns the installable PWA, local database adapter, cached app shell and touch interactions. Keep unsynced data visible and retry on launch, foreground and reconnect. Correctness must survive a suspended app.
-- `apps/server` authenticates devices and relays encrypted membership messages, ordered ciphertext and receipts. It cannot read or validate habit content. Package the server and built PWA as the default flake package for the Habit module. Plan a stable HTTPS origin reachable over Tailscale for installation and passkeys. Network access alone grants no account access.
+- `apps/server` introduces peers over WSS. Keep optional identity services separate from signaling. An independently enabled storage peer can hold encrypted replicas for devices that are never online together. It cannot decrypt habit content. Package the server and built PWA as the default flake package for the Habit module. Plan a stable HTTPS origin reachable over Tailscale for installation and passkeys. Network access alone grants no account access.
 - `apps/cli` and `apps/mcp` expose the same domain operations. Give each installation its own revocable identity by default. Keep credentials outside agent prompts and tool output.
 - `apps/loseit` is an optional paired client that maps provider observations onto user-selected metrics through the same API.
 

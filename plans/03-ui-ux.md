@@ -64,7 +64,7 @@ Choose a metric and scope before drawing a chart. Show its unit, period, current
 
 Keep sync and account management in the fourth tab. Surface a pending count or a problem on Day only when it needs attention.
 
-- **Sync** distinguishes saved locally, stored on the relay, verified on this device and needs review. Show pending count, last verified update and connection errors. Automatic sync is per device. Sync now sends a batch without changing that preference.
+- **Sync** distinguishes saved locally, received by a peer, durably stored and needs review. List the optional storage peer separately from trusted devices and show when a direct-only device is waiting for another peer. Show pending count, last verified update and connection errors. Automatic sync is per device. Sync now sends a batch without changing that preference.
 - **Paired devices** lists clients and capabilities. Pair using a short-lived code followed by independent QR or comparison verification and explicit approval. Disclose that paired clients can read all history. Show when key rotation is pending after revocation and explain that downloaded copies remain.
 - **Account & data** offers passkey sign-in and encrypted offline export. Explain that a new device needs approval from a trusted client or a separately protected export for recovery. Show the last export date and warn before removing the last trusted device. Exclude private keys and credentials.
 
@@ -75,7 +75,7 @@ The [prototype](habit.html) models sync, pairing, revocation and passkeys in mem
 | Situation | Experience |
 | --- | --- |
 | First open | Offer Create goal and Pair device. Allow offline creation without an account prompt. |
-| Offline with pending edits | Keep logging available. Show a quiet “Saved on this device” status with a pending count. Never show a server confirmation before acknowledgement. |
+| Offline with pending edits | Keep logging available. Show a quiet “Saved on this device” status with a pending count. Never imply durable transfer before a peer confirms it. |
 | Conflicting edits | Link to both values, sources and dates. Let the user keep one or enter a correction. Preserve unrelated edits. |
 | Device access | Place device settings outside the main logging flow. Offer pairing, passkey enrollment, revocation and export. Keep secrets out of previews. |
 

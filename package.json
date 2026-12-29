@@ -8,11 +8,12 @@
     "test:offline": "pnpm build && pnpm --filter @habit/web test:offline",
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck",
-    "lint": "oxlint packages apps",
-    "format": "oxfmt --write packages apps package.json tsconfig.base.json pnpm-workspace.yaml",
-    "format:check": "oxfmt --check packages apps package.json tsconfig.base.json pnpm-workspace.yaml",
+    "lint": "oxlint packages apps prototypes/p2p",
+    "format": "oxfmt --write packages apps prototypes/p2p package.json tsconfig.base.json pnpm-workspace.yaml",
+    "format:check": "oxfmt --check packages apps prototypes/p2p package.json tsconfig.base.json pnpm-workspace.yaml",
     "test": "pnpm -r run test",
-    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build",
+    "test:peers": "pnpm --filter @habit/p2p-spike test:peers"
   },
   "devDependencies": {
     "@types/node": "24.19.5",
