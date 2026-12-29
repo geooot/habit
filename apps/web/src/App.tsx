@@ -10,7 +10,7 @@ import {
   type Snapshot,
   type Task,
 } from '@habit/client'
-import { createSignal, createMemo, For, Show, onSettled } from 'solid-js'
+import { createEffect, createSignal, createMemo, For, Show, onSettled } from 'solid-js'
 import { Introduction } from './Introduction'
 import { Calendar } from './Calendar'
 import { EntryForm } from './EntryForm'
@@ -24,6 +24,8 @@ import { Icon, TabArt } from './Icon'
 type Notice = { message: string; entry?: Entry }
 const tabs = ['Day', 'Goals', 'Progress', 'Settings'] as const
 type Tab = (typeof tabs)[number]
+
+const settledRows = new WeakMap<Task, HTMLDivElement>()
 
 function TaskList(props: {
   tasks: Task[]
@@ -46,7 +48,12 @@ function TaskList(props: {
             )
           }
           return (
-            <div class={['row', { settled: task.settled }]}>
+            <div
+              class={['row', { settled: task.settled }]}
+              ref={(el) => {
+                if (task.settled) settledRows.set(task, el)
+              }}
+            >
               <button
                 class="body"
                 disabled={props.busy}
@@ -162,6 +169,26 @@ export function App(props: {
   const done = createMemo(() => [...view().daily, ...view().weekly].filter((task) => task.settled))
   const empty = () => !goals().length
   const status = () => props.sync.status()
+
+  // Compare consecutive views of the same day, including changes arriving via sync.
+  // A rerender, tab switch or initial load should never celebrate an old check-in.
+  createEffect(
+    () => ({ day: day(), pending: [...remaining(), ...weekly()], settled: done() }),
+    (current, previous) => {
+      if (!previous || current.day !== previous.day) return
+      for (const task of current.settled) {
+        if (
+          previous.pending.some(
+            (before) =>
+              before.goalId === task.goalId &&
+              before.itemId === task.itemId &&
+              before.windowStart === task.windowStart,
+          )
+        )
+          settledRows.get(task)?.classList.add('just-settled')
+      }
+    },
+  )
 
   function refreshDate(zone = snapshot().timeZone) {
     const date = now(zone)

@@ -316,7 +316,6 @@ dialog[open] {
   display: flex;
   align-items: end;
   background: #05040c66;
-  border-radius: inherit;
 }
 dialog::backdrop {
   background: transparent;
@@ -324,6 +323,8 @@ dialog::backdrop {
 .panel {
   background: var(--paper);
   border-radius: 28px 28px 0 0;
+  border: 1px solid light-dark(#29194035, #e3dbff4d);
+  border-bottom: 0;
   max-height: calc(100% - var(--safe-top) - 12px);
   width: 100%;
   padding: 8px calc(18px + var(--safe-right)) var(--nav-gap) calc(18px + var(--safe-left));
@@ -1165,5 +1166,71 @@ footer button,
   }
   .panes > :only-child {
     grid-column: 1;
+  }
+}
+
+/* Native modal dialogs stay in the top layer while the screen behind recedes. */
+@media (prefers-reduced-motion: no-preference) {
+  #habit:has(dialog[open]) {
+    background-color: light-dark(#4d495b, #201e2c);
+  }
+  #habit > :is(.focused, .intro) {
+    background-color: var(--paper);
+    transition:
+      transform 300ms cubic-bezier(0.22, 0.8, 0.25, 1),
+      border-radius 300ms ease;
+  }
+  #habit:has(dialog[open]) > :is(.focused, .intro) {
+    transform: translateY(8px) scale(0.945);
+    border-radius: 28px;
+  }
+  dialog[open] {
+    animation: dim-screen 250ms ease-out;
+  }
+  dialog[open] > .panel {
+    animation: sheet-in 370ms cubic-bezier(0.2, 0.85, 0.24, 1);
+  }
+  .just-settled {
+    animation: settle-row 520ms ease-out;
+  }
+  .just-settled .circle {
+    animation: settle-badge 400ms 60ms ease-out backwards;
+  }
+}
+@keyframes dim-screen {
+  from {
+    background-color: transparent;
+  }
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes settle-row {
+  from {
+    opacity: 0.45;
+    transform: translateY(-10px);
+    background-color: var(--tint);
+  }
+  45% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+@keyframes settle-badge {
+  from {
+    transform: scale(0.5);
+    opacity: 0;
+  }
+  55% {
+    transform: scale(1.16);
+    opacity: 1;
+  }
+  80% {
+    transform: scale(0.96);
   }
 }

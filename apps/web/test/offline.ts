@@ -53,6 +53,12 @@ test(
     await page.getByLabel('Goal name').fill('Brush teeth')
     await page.getByLabel('Target').fill('2')
     await button(page, 'Choose icon').click()
+    const sheet = page.locator('dialog[open] .panel')
+    assert.equal(await sheet.evaluate((el) => getComputedStyle(el).animationName), 'sheet-in')
+    assert.equal(await sheet.evaluate((el) => getComputedStyle(el).borderTopWidth), '1px')
+    await page.waitForFunction(
+      () => document.querySelector('.focused')!.getBoundingClientRect().width < innerWidth * 0.96,
+    )
     await button(page, '🪥').click()
     await button(page, 'Create goal').click()
     await button(page, 'Add one to Brush teeth').waitFor()
@@ -62,8 +68,15 @@ test(
     await button(stale, 'Add one to Brush teeth').waitFor()
     assert.equal(await button(stale, 'Dismiss tip').count(), 0)
     await page.context().setOffline(true)
+    await page.evaluate(() => {
+      document.addEventListener('animationstart', (event) => {
+        if (event.animationName === 'settle-row')
+          document.body.dataset.settlements = String(Number(document.body.dataset.settlements ?? 0) + 1)
+      })
+    })
     await button(page, 'Add one to Brush teeth').click()
     await page.getByText('1 of 2', { exact: true }).waitFor()
+    assert.equal(await page.locator('.just-settled').count(), 0)
     await button(stale, 'Add one to Brush teeth').click()
     await stale
       .getByRole('alert')
@@ -78,6 +91,11 @@ test(
     await page.getByLabel(/Notes/).fill('After dinner')
     await button(page, 'Save check-in').click()
     await page.getByText('2 of 2 · Done').waitFor()
+    await page.locator('body[data-settlements="1"]').waitFor({ state: 'attached' })
+    assert.equal(
+      await page.locator('.settled .circle').evaluate((el) => getComputedStyle(el).animationName),
+      'settle-badge',
+    )
     await button(page, 'Undo').click()
     await page.getByText('1 of 2', { exact: true }).waitFor()
     await button(page, 'Goals').click()
@@ -87,6 +105,11 @@ test(
     await button(page, 'Create goal').click()
     await button(page, 'Add one to Walk').click()
     await page.getByText('1 of 1 · Done').waitFor()
+    await page.locator('body[data-settlements="2"]').waitFor({ state: 'attached' })
+    await button(page, 'Goals').click()
+    await button(page, 'Day').click()
+    await page.getByText('1 of 1 · Done').waitFor()
+    assert.equal(await page.locator('.just-settled').count(), 0)
     await page.context().close()
     await server.close()
 
@@ -321,6 +344,11 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
   await click('Create goal')
   await resize(844, 390)
   await click('Choose icon')
+  assert.equal(
+    await page.locator('dialog[open] .panel').evaluate((el) => getComputedStyle(el).animationName),
+    'none',
+  )
+  assert.equal(await page.locator('.focused').evaluate((el) => getComputedStyle(el).transform), 'none')
   await click('📚')
   await page.getByLabel('Goal name').fill('Read')
   await resize(768, 1024)
@@ -329,6 +357,7 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
   assert.ok(save && save.y + save.height <= 1024 && save.y > 900)
   await click('Create goal')
   await click('Add one to Read')
+  assert.equal(await page.locator('.settled').evaluate((el) => getComputedStyle(el).animationName), 'none')
   await click('Read')
   await resize(1024, 768)
   await page.getByRole('heading', { name: 'Check-ins' }).waitFor()
@@ -419,6 +448,9 @@ test('home screen setup is optional, uses each browser prompt once and hides in 
   await install.click()
   const guide = page.getByRole('dialog')
   await guide.getByText('iPhone or iPad').waitFor()
+  await guide.locator('.panel').evaluate(async (panel) => {
+    await Promise.all(panel.getAnimations().map((animation) => animation.finished))
+  })
   await page.setViewportSize({ width: 568, height: 320 })
   await page.waitForFunction(() => document.querySelector('dialog[open]')?.clientHeight === 320)
   await guide.locator('.install-steps').evaluate((el) => {
