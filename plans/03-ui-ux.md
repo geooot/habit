@@ -8,7 +8,7 @@ The prototype uses Wednesday, June 17, 2026 as a fixed sample day. Changes live 
 
 ## Appearance and navigation
 
-Dark mode pairs a near-black canvas with charcoal task groups. Keep violet for progress, selection and actions. Use small illustrated objects with highlights, shading and a soft contact shadow for tasks and tab destinations. Leave action glyphs simple and pair each illustration with text.
+Dark mode pairs a near-black canvas with charcoal task groups. Keep violet for progress, selection and actions. Use native emoji for goal icons and keep the custom illustrations for tab destinations. Emoji appearance follows the device. Leave action glyphs simple and pair each illustration with text.
 
 Float the three tabs in a translucent capsule with a highlighted rim, background blur and a violet selection that slides between tabs. Use an opaque surface when reduced transparency is requested or blur is unavailable. In standalone mode the viewport fills the device. Respect the top and side safe areas and use the larger of 12 px or the bottom inset below the capsule. Reserve scroll space for the full bar plus clearance so the last row, form buttons and Undo remain reachable.
 
@@ -45,14 +45,14 @@ Save in a local transaction, return to the selected date and announce what chang
 
 ## Goals
 
-Begin with a name and repeat rule. Default to one check each day, so an ordinary habit needs only a name. Offer more detail progressively.
+Tap the icon next to the goal name to choose from suggested emojis or enter one with the device keyboard. Show the selection immediately in the preview. Save it with the goal and use it across Day, Goals, entry details and Progress. Back discards an unsaved selection. Default to one check each day, so an ordinary habit needs only a name. Offer more detail progressively.
 
 1. **Repeat** offers weekdays, an anchored interval or an entire week. Preview the next due dates and explain a partial first week.
 2. **What counts** starts with number of entries. For a metric, select or create a field and choose an aggregation and compatible comparison. Show a sentence like “Read at least 100 pages across the week.”
 3. **Extra fields** capture optional observations. Let a user change their order, type, unit, constraints and required status. Repeatable groups support sets or practice attempts. Add another item when it needs independent credit. Reuse the same form by duplicating an item.
 4. **Preview** shows a sample entry, resulting credit and how the task will appear. Save an immutable revision. Editing shows its effective date and preserves prior windows. Archiving keeps charts and history.
 
-Templates only prefill the builder. The prototype supports a subset covering daily, single-weekday and weekly schedules, counts, sums, optional text fields, renaming and archiving. It demonstrates richer fields through seeded examples. The full schema editor, dated revision changes and arbitrary item groups remain implementation work.
+Templates only prefill the builder. The prototype supports a subset covering daily, single-weekday and weekly schedules, counts, sums, optional text fields, emoji selection, renaming and archiving. It demonstrates richer fields through seeded examples. The full schema editor, dated revision changes and arbitrary item groups remain implementation work.
 
 ## Progress
 

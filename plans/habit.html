@@ -264,9 +264,60 @@
       height: 40px;
       filter: drop-shadow(0 2px 2px light-dark(#17143733, #000b));
     }
-    #habit .symbol svg {
-      width: 100%;
-      height: 100%;
+    #habit .symbol,
+    #habit .emoji-grid button {
+      font:
+        29px/1 'Apple Color Emoji',
+        'Segoe UI Emoji',
+        'Noto Color Emoji',
+        sans-serif;
+    }
+    #habit .goal-heading {
+      display: grid;
+      grid-template-columns: 64px 1fr;
+      gap: 12px;
+      align-items: end;
+    }
+    #habit .emoji-toggle {
+      width: 64px;
+      height: 47px;
+      background: var(--surface);
+      border: 1px solid var(--track);
+      border-radius: 12px;
+      gap: 0;
+      color: var(--sub);
+    }
+    #habit .emoji-toggle[aria-expanded='true'] {
+      border-color: var(--purple);
+    }
+    #habit .emoji-panel {
+      padding: 10px;
+      margin-top: 12px;
+    }
+    #habit .emoji-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+      gap: 3px;
+    }
+    #habit .emoji-grid button {
+      font-size: 25px;
+      border-radius: 12px;
+    }
+    #habit .emoji-grid [aria-pressed='true'] {
+      background: var(--tint);
+      box-shadow: inset 0 0 0 2px var(--purple);
+    }
+    #habit .emoji-panel label {
+      margin: 8px 3px 3px;
+    }
+    #habit .emoji-panel input {
+      padding: 9px;
+    }
+    #habit .goal-preview {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      overflow-wrap: anywhere;
     }
     @media (prefers-color-scheme: dark) {
       #habit .scene {
@@ -709,30 +760,11 @@
           <stop offset=".9" stop-color="#c8d8ea" />
           <stop offset="1" stop-color="#6a7d95" />
         </linearGradient>
-        <linearGradient id="rubber" x2="1" y2=".15">
-          <stop stop-color="#353053" />
-          <stop offset=".25" stop-color="#ac9cff" />
-          <stop offset=".5" stop-color="#8961eb" />
-          <stop offset=".9" stop-color="#442880" />
-          <stop offset="1" stop-color="#231e48" />
-        </linearGradient>
         <radialGradient id="enamel" cx=".33" cy=".15" r=".85">
           <stop stop-color="#fff" />
           <stop offset=".42" stop-color="#f5fbff" />
           <stop offset=".75" stop-color="#c9dbef" />
           <stop offset="1" stop-color="#8095b7" />
-        </radialGradient>
-        <radialGradient id="cherry" cx=".34" cy=".25" r=".77">
-          <stop stop-color="#ffa196" />
-          <stop offset=".3" stop-color="#ff5745" />
-          <stop offset=".74" stop-color="#e11728" />
-          <stop offset="1" stop-color="#941934" />
-        </radialGradient>
-        <radialGradient id="rose" cx=".33" cy=".2" r=".8">
-          <stop stop-color="#ffb1c3" />
-          <stop offset=".34" stop-color="#ff5987" />
-          <stop offset=".76" stop-color="#db225d" />
-          <stop offset="1" stop-color="#790e49" />
         </radialGradient>
         <linearGradient id="fresh" x2=".3" y2="1">
           <stop stop-color="#9ff792" />
@@ -749,116 +781,6 @@
           <stop offset=".48" stop-color="#a278ff" />
           <stop offset="1" stop-color="#5622bd" />
         </linearGradient>
-        <symbol id="obj-shower" viewBox="0 0 48 48">
-          <path d="M5 37V13Q5 3 14 4Q18 4 22 10" stroke="#7a92ac" stroke-width="6" fill="none" />
-          <path d="M4 36V13Q4 3 14 4Q18 4 22 10" stroke="#e7f1ff" stroke-width="2.5" fill="none" />
-          <g transform="rotate(-30 23 14)">
-            <path d="M11 18Q11 8 23 7Q35 8 35 18" fill="url(#steel)" />
-            <rect x="9" y="15" width="28" height="6" rx="3" fill="url(#steel)" />
-            <ellipse cx="23" cy="20" rx="12" ry="2.2" fill="#455775" />
-            <path d="M14 20h18" stroke="#c1d8ee" stroke-width="1.8" stroke-dasharray="1 2" />
-          </g>
-          <path
-            d="M20 27l2 5m2 5 2 5m0-18 3 4m2 5 3 5m-2-17 4 4m3 4 4 4"
-            stroke="url(#water)"
-            stroke-width="3.2"
-            stroke-linecap="round"
-          />
-        </symbol>
-        <symbol id="obj-tooth" viewBox="0 0 48 48">
-          <path
-            fill="url(#enamel)"
-            stroke="#a6b9cf"
-            stroke-width=".7"
-            d="M23 8C10 0 2 9 7 21C11 30 9 41 16 43C22 44 18 26 24 26S26 44 32 42C38 41 37 29 41 18C45 6 35 2 26 7Z"
-          />
-          <path d="M11 15Q12 7 19 10" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" />
-          <path d="M15 7Q24 9 29 14Q26 10 34 6Q23 10 15 7" fill="#8da6c9" opacity=".52" />
-          <path
-            d="m36 1 1.7 6.3L44 9l-6.3 1.7L36 17l-1.7-6.3L28 9l6.3-1.7Z"
-            fill="#fff"
-            stroke="#99cdff"
-            stroke-width=".8"
-          />
-        </symbol>
-        <symbol id="obj-apple" viewBox="0 0 48 48">
-          <path d="M24 17Q25 7 19 4" stroke="#83542d" stroke-width="3.8" stroke-linecap="round" fill="none" />
-          <path d="M25 11Q26 1 39 2Q37 12 25 11" fill="url(#fresh)" />
-          <path
-            d="M24 14Q10 6 6 19C2 31 12 47 20 43Q24 41 28 43C38 47 47 25 41 16Q36 8 24 14"
-            fill="url(#cherry)"
-          />
-          <path
-            d="M11 24Q11 16 17 16"
-            fill="none"
-            stroke="#ffede1"
-            stroke-width="3.8"
-            opacity=".75"
-            stroke-linecap="round"
-          />
-          <path d="M18 13Q24 17 31 13Q25 19 18 13" fill="#981228" opacity=".6" />
-          <path d="M31 40Q37 37 39 28" fill="none" stroke="#ff704b" stroke-width="1.5" />
-        </symbol>
-        <symbol id="obj-heart" viewBox="0 0 48 48">
-          <path d="M24 43C14 36 1 26 3 15C5 4 17 2 24 12C32 1 44 6 45 16Q47 27 24 43" fill="url(#rose)" />
-          <path
-            d="M8 16Q10 9 16 10"
-            fill="none"
-            stroke="#ffe0ea"
-            stroke-width="3.7"
-            stroke-linecap="round"
-            opacity=".8"
-          />
-          <path
-            d="M6 24H15L19 17L24 31L29 21L32 24H42"
-            fill="none"
-            stroke="#fff"
-            stroke-linejoin="round"
-            stroke-width="2.5"
-          />
-        </symbol>
-        <symbol id="obj-gym" viewBox="0 0 48 48">
-          <g transform="rotate(-36 24 24)">
-            <rect x="1" y="20" width="46" height="8" rx="2" fill="url(#steel)" />
-            <path d="M18 23h12" stroke="#667487" stroke-dasharray="1 1" />
-            <g id="plates">
-              <rect x="5" y="13" width="7" height="22" rx="3" fill="url(#rubber)" />
-              <rect x="10" y="9" width="8" height="30" rx="3" fill="url(#rubber)" />
-              <path d="M11 12Q12 8 16 11M6 16Q6 13 9 14" stroke="#d8cfff" stroke-width="1.5" fill="none" />
-            </g>
-            <use href="#plates" transform="translate(48 0) scale(-1 1)" />
-          </g>
-        </symbol>
-        <symbol id="obj-bed" viewBox="0 0 48 48">
-          <rect x="3" y="9" width="42" height="28" rx="5" fill="#9b6447" />
-          <path d="M5 39V15Q5 11 9 11H40Q43 11 43 15V39" stroke="#df9b65" stroke-width="3" fill="none" />
-          <rect x="7" y="15" width="16" height="11" rx="4" fill="url(#enamel)" />
-          <rect x="25" y="15" width="16" height="11" rx="4" fill="url(#enamel)" />
-          <path d="M6 22H42L46 33V37H2V33Z" fill="url(#fresh)" />
-          <path d="M6 23H42" stroke="#b1ffe1" stroke-width="3" />
-          <rect x="2" y="34" width="44" height="5" rx="2" fill="#96634b" />
-          <path d="M3 35H45" stroke="#ffc086" stroke-width="2" />
-        </symbol>
-        <symbol id="obj-scale" viewBox="0 0 48 48">
-          <rect x="5" y="6" width="38" height="38" rx="9" fill="#626f99" />
-          <rect x="5" y="4" width="38" height="37" rx="9" fill="url(#enamel)" />
-          <path d="M12 13Q24 4 36 13L31 21H17Z" fill="#3c4258" />
-          <path d="M24 19L29 11" stroke="#ff6383" stroke-width="2" />
-          <path d="M14 26v9m20-9v9" stroke="#8296be" stroke-width="6" stroke-linecap="round" />
-        </symbol>
-        <symbol id="obj-sun" viewBox="0 0 48 48">
-          <circle
-            cx="24"
-            cy="24"
-            r="19"
-            stroke="#ffb536"
-            stroke-width="6"
-            fill="none"
-            stroke-dasharray="3 5.53"
-          />
-          <circle cx="24" cy="24" r="14" fill="#ffb329" />
-          <circle cx="21" cy="21" r="10" fill="#ffe988" />
-        </symbol>
         <symbol id="obj-calendar" viewBox="0 0 48 48">
           <rect x="5" y="8" width="38" height="36" rx="8" fill="url(#steel)" />
           <rect x="5" y="6" width="38" height="35" rx="7" fill="url(#enamel)" />
@@ -978,19 +900,25 @@
         metric = 5,
         selected = 0
       const range = (n) => Array.from({ length: n }, (_, i) => i)
+      const defaultEmoji = '🎯'
+      const suggestedEmoji =
+        '🎯 ⭐️ 🌱 📚 ✍️ 🎨 🎸 🎹 💻 🧠 🧘 💤 🛏️ 🚿 🦷 🧺 🧹 🛒 🥗 🍎 💧 ☕ 💊 ⚖️ ❤️ 🏋️ 🏃 🚴 🏊 🥾'.split(' ')
+      const segments = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+      const validEmoji = (value) =>
+        [...segments.segment(value)].length === 1 &&
+        /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u.test(value)
       const tasks = [
-        ['Shower', 'shower', 'blue', 1],
-        ['Brush teeth', 'tooth', 'purple', 2],
-        ['Calories', 'apple', 'orange', 2100, 'kcal', 'limit'],
-        ['Make bed', 'bed', 'green', 1],
-        ['Weigh in', 'scale', 'pink', 1, 'lb', 'reading', 'Wed'],
-        ['Cardio', 'heart', 'pink', 120, 'min', 'sum', 'Weekly'],
-        ...['Squat', 'Row', 'Press'].map((n) => [n, 'gym', 'purple', 2, '', 'sets', 'Weekly']),
-      ].map(([name, pic, tone, target, unit = '', kind = 'count', schedule = 'Daily'], id) => ({
+        ['Shower', '🚿', 1],
+        ['Brush teeth', '🦷', 2],
+        ['Calories', '🍎', 2100, 'kcal', 'limit'],
+        ['Make bed', '🛏️', 1],
+        ['Weigh in', '⚖️', 1, 'lb', 'reading', 'Wed'],
+        ['Cardio', '❤️', 120, 'min', 'sum', 'Weekly'],
+        ...['Squat', 'Row', 'Press'].map((n) => [n, '🏋️', 2, '', 'sets', 'Weekly']),
+      ].map(([name, emoji, target, unit = '', kind = 'count', schedule = 'Daily'], id) => ({
         id,
         name,
-        pic,
-        tone,
+        emoji,
         target,
         unit,
         kind,
@@ -1083,7 +1011,7 @@
    })
    .join('')}</div>`
       }
-      const symbol = (t) => `<span class="symbol">${icon(t.pic)}</span>`
+      const symbol = (t) => `<span class="symbol" aria-hidden="true">${esc(t.emoji || defaultEmoji)}</span>`
       function summary(t, d) {
         const { v, last, settled, score } = state(t, d)
         if (t.kind === 'reading') return last ? num(last.v) + ' ' + esc(t.unit) : 'Morning'
@@ -1123,7 +1051,7 @@
         if (!list.length) return ''
         const n = list.reduce((a, t) => a + Math.min(t.target, total(t, day)), 0),
           target = list.reduce((a, t) => a + t.target, 0)
-        return `<div class="row">${button('gym', 'Full body exercises', symbol(list[0]) + `<span class="copy">Full body<small>${n} of ${target} exercises</small></span>`, 'body')}${button('gym', showGym ? 'Hide exercises' : 'Show exercises', icon(showGym ? 'up' : 'down', 19), 'action')}</div>${
+        return `<div class="row">${button('gym', 'Full body exercises', symbol({ emoji: '🏋️' }) + `<span class="copy">Full body<small>${n} of ${target} exercises</small></span>`, 'body')}${button('gym', showGym ? 'Hide exercises' : 'Show exercises', icon(showGym ? 'up' : 'down', 19), 'action')}</div>${
           showGym
             ? list
                 .filter((t) => !state(t, day).settled)
@@ -1266,7 +1194,18 @@
         return (
           back('Goals', 'Goals') +
           `<form class="form" id="build"><h1>${edit ? 'Manage goal' : 'New goal'}</h1>
- ${input('name', 'Goal name', draft.name, 'required maxlength="42" placeholder="e.g. Read" pattern=".*[^ ].*"')}
+ <div class="goal-heading">
+   <div><label for="emoji-toggle">Icon</label>
+     <button type="button" class="emoji-toggle" id="emoji-toggle" data-a="picker" aria-controls="emoji-panel" aria-expanded="false" aria-label="Choose goal emoji">${symbol(draft)}${icon('down', 15)}</button>
+   </div>
+   ${input('name', 'Goal name', draft.name, 'required maxlength="42" placeholder="e.g. Read" pattern=".*[^ ].*"')}
+ </div>
+ <div id="emoji-panel" class="block emoji-panel" hidden>
+   <div class="emoji-grid" role="group" aria-label="Suggested emojis">
+    ${suggestedEmoji.map((emoji, i) => `<button type="button" data-a="emoji:${i}" aria-pressed="${draft.emoji === emoji}">${emoji}</button>`).join('')}
+   </div>
+   ${input('customEmoji', 'Or enter an emoji', '', 'placeholder="Use your emoji keyboard" autocomplete="off" maxlength="64"')}
+ </div>
  ${
    edit
      ? `<p class="sub" style="margin-top:12px">${scheduleText(draft)} · ${esc(description(draft))}</p>`
@@ -1294,7 +1233,7 @@
  ${title('Extra fields', '<small>Optional</small>')}
  <div id="extras">${draft.fields.map((f, i) => input('extra', 'Field ' + (i + 1), f, 'maxlength="24"')).join('')}</div>
  ${button('field', 'Add field', icon('plus', 17) + 'Add field', 'link')}
- <div class="block box"><h2>Preview</h2><p class="sub" id="summary"></p></div>
+ <div class="block box goal-preview">${symbol(draft)}<div><h2>Preview</h2><p class="sub" id="summary"></p></div></div>
  <button class="primary wide">${edit ? 'Save changes' : 'Create goal'}</button>
  ${edit ? button('archive', 'Archive goal', 'Archive goal', 'link wide') : ''}</form>`
         )
@@ -1303,6 +1242,16 @@
         const form = main.querySelector('#build'),
           fd = new FormData(form),
           sum = fd.get('kind') === 'sum'
+        const custom = form.elements.customEmoji
+        const value = custom.value.trim()
+        const emoji = value || draft.emoji
+        custom.setCustomValidity(validEmoji(emoji) ? '' : 'Enter one emoji or choose one above.')
+        if (custom.validity.valid) {
+          form.querySelectorAll('.symbol').forEach((el) => (el.textContent = emoji))
+          form
+            .querySelectorAll('.emoji-grid button')
+            .forEach((el) => el.setAttribute('aria-pressed', el.textContent === emoji))
+        }
         if (draft.id == null) {
           form.querySelector('#unit').hidden = !sum
           form.elements.unit.required = sum
@@ -1332,7 +1281,7 @@
           `<div class="pad">${select(
             'metric',
             'Metric',
-            tasks.map((t) => [t.id, t.name + (t.unit ? ' · ' + t.unit : ' · entries')]),
+            tasks.map((t) => [t.id, t.emoji + ' ' + t.name + (t.unit ? ' · ' + t.unit : ' · entries')]),
             metric,
           )}
  ${title(w ? 'Last 7 weeks' : 'Last 7 days')}
@@ -1500,9 +1449,25 @@
             break
           case 'create':
           case 'edit':
-            draft = a === 'create' ? { name: '', fields: [] } : tasks[i]
+            draft = a === 'create' ? { name: '', fields: [], emoji: defaultEmoji } : { ...tasks[i] }
             page = 'Build'
             break
+          case 'picker':
+          case 'emoji': {
+            const panel = main.querySelector('#emoji-panel')
+            const toggle = main.querySelector('#emoji-toggle')
+            const custom = main.querySelector('[name=customEmoji]')
+            if (a === 'emoji' || !panel.hidden) {
+              if (a === 'emoji') draft.emoji = suggestedEmoji[i]
+              else if (custom.value.trim() && custom.validity.valid) draft.emoji = custom.value.trim()
+              custom.value = ''
+              preview()
+              toggle.focus({ preventScroll: true })
+            }
+            panel.hidden = !panel.hidden
+            toggle.setAttribute('aria-expanded', !panel.hidden)
+            return
+          }
           case 'field': {
             const extras = main.querySelector('#extras')
             extras.insertAdjacentHTML(
@@ -1518,7 +1483,7 @@
             return
           }
           case 'archive': {
-            const t = draft
+            const t = tasks[draft.id]
             t.end = today
             page = 'Goals'
             render()
@@ -1562,6 +1527,7 @@
           .getAll('extra')
           .map((v) => v.trim())
           .filter(Boolean)
+        const emoji = get('customEmoji').trim() || draft.emoji
         const name = get('name').trim()
         if (!name) {
           toast('Name your goal')
@@ -1572,7 +1538,7 @@
           return
         }
         if (draft.id != null) {
-          Object.assign(draft, { name, fields })
+          Object.assign(tasks[draft.id], { name, fields, emoji })
           page = 'Goals'
           render()
           toast('Goal updated')
@@ -1587,8 +1553,7 @@
             kind: get('kind'),
             unit: get('kind') === 'sum' ? get('unit').trim() : '',
             start: today,
-            pic: 'sun',
-            tone: 'green',
+            emoji,
           })
           day = today
           dayY = 0

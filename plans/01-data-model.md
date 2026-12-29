@@ -7,7 +7,7 @@
 **Choose when a task is due, what to record, and what counts as success.** These are independent choices. A saved entry can contain several metrics, and the goal can use just one of them to determine completion.
 
 1. **Schedule** the goal on selected days, at an interval or across a week.
-2. **Name the task.** Start with a single item named after the goal. Add independently completable items when needed. Each inherits the schedule.
+2. **Name the task.** Choose an emoji or keep the default 🎯. Start with a single item named after the goal. Add independently completable items when needed. Each inherits the schedule.
 3. **Add fields.** Pick existing metrics or create new ones with a name, value type and optional unit, then set field constraints. Mark fields required or optional. Group fields into repeatable rows for things like sets, intervals or practice attempts.
 4. **Choose a target per item.** Count entries, count rows, record any value, or compare an aggregate against a target. Extra metrics remain available for history and charts. Choose between logging multiple events and maintaining one editable reading per window.
 5. **Preview** an empty window, a sample log, credit earned and the next due dates. Save an immutable revision. Simple checks can skip field setup entirely.
@@ -42,11 +42,13 @@ Every synced domain record belongs to one account. Use client-generated UUIDs fo
 | Account | accountId | Anonymous owner of one private dataset. No email or profile required. |
 | Calendar | accountId | Home time zone and unit preferences. Propose device zone at setup and ISO weeks starting Monday. |
 | Goal | goalId | Account owner, createdAt. Stable across renames, schedule changes and archival. |
-| GoalRevision | revisionId | goalId, effectiveFrom, title, schedule, ordered items, optional preferred time, state (active or archived). Immutable snapshot. |
+| GoalRevision | revisionId | goalId, effectiveFrom, title, emoji, schedule, ordered items, optional preferred time, state (active or archived). Immutable snapshot. |
 | Metric | metricId | Reusable definition with stable value type and canonical unit, label and optional archivedAt. |
 | Entry | entryId | One logged action or observation, detailed below. |
 | Device | deviceId | Account owner, client kind, label, credential reference, pairedAt, optional revokedAt. Server controls access. |
 | Passkey | credentialId | Account owner, public credential data and lifecycle state. Multiple per account. Server only. |
+
+Store the goal icon as a Unicode emoji string. Accept one grapheme cluster, including sequences such as 👩🏽‍💻. Fall back to 🎯 for older records without an icon. Keep the goal ID and metric history stable when the emoji changes.
 
 A revision applies from its effective date up to the next revision, exclusive. Archive with a dated revision to stop future tasks and keep earlier logs. Schedule and target changes default to the next unopened window. For a weekly goal edited on Wednesday, the current week retains its target and the change starts next week. Keep calendar boundaries fixed for existing goals in the first release. Travel changes the displayed clock without moving past entries between days.
 
