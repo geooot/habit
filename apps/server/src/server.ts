@@ -169,11 +169,12 @@ export async function listen({
     }
     if (++attempts > attemptsPerMinute) return reject('429 Too Many Requests')
     const id = /^\/signal\/([A-Za-z0-9_-]{16,128})$/.exec(req.url ?? '')?.[1]
-    if (req.url === '/signal/agent') {
+    const resume = req.url === '/signal/agent/resume'
+    if (req.url === '/signal/agent' || resume) {
       if (!req.headers.origin || !browserOrigins(req.headers.host, origin).includes(req.headers.origin))
         return reject('403 Forbidden')
-      if (agents.full()) return reject('503 Service Unavailable')
-      sockets.handleUpgrade(req, socket, head, (ws) => void agents.attach(ws).catch(() => ws.terminate()))
+      if (!resume && agents.full()) return reject('503 Service Unavailable')
+      sockets.handleUpgrade(req, socket, head, (ws) => agents.attach(ws, resume))
       return
     }
     if (!id) return reject('404 Not Found')
@@ -231,6 +232,7 @@ export async function listen({
     async close() {
       for (const room of rooms.values()) clearTimeout(room.timer)
       rooms.clear()
+      agents.close()
       for (const peer of sockets.clients) peer.terminate()
       sockets.close()
       await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())))

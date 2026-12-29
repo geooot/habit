@@ -125,7 +125,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     }
     return snapshot
   }
-  const agent = agentSession((name, args, active) =>
+  const agent = agentSession(store, (name, args, active) =>
     enqueue(async () => {
       // Recheck inside the same queue as user edits and peer commits.
       if (!active() || (state && state.profile.deviceId !== state.profile.ownerId))
@@ -387,6 +387,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   }
   async function replace(restore?: Restore) {
     if (controller) throw new Error('Wait for sync to finish or cancel it first.')
+    agent.stop()
     clearTimeout(timer)
     live.update(undefined)
     try {

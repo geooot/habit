@@ -9,6 +9,7 @@ import {
 } from '@habit/client'
 import { createStorageKey, seal, unseal, type Sealed } from './local-crypto'
 
+export type AgentCredential = { secret: string; approved: boolean; expires: number }
 type Introduction = 'welcome' | 'hint' | 'done'
 type Profile = { accountId: string; timeZone: string; introduction?: Introduction; recoveryKey?: string }
 interface Preview extends DBSchema {
@@ -147,6 +148,27 @@ export async function openPreview(onBlocked: () => void) {
   }
   if (!profile.recoveryKey) await remember(introduction)
 
+  // Only the browser resume credential is durable. Keep it out of backups
+  // and clear it with the rest of the installation on reset or replacement.
+  const agentRecord = await db.get('profile', 'agent')
+  const agentCredential =
+    agentRecord && 'format' in agentRecord
+      ? await unseal<AgentCredential>(key, 'agent', agentRecord).catch(() => undefined)
+      : undefined
+  let agentStamp = agentRecord && 'format' in agentRecord ? agentRecord.iv.join() : undefined
+  async function rememberAgent(credential?: AgentCredential) {
+    const record = credential ? await seal(key, 'agent', credential) : undefined
+    const tx = db.transaction('profile', 'readwrite')
+    const current = await tx.store.get('agent')
+    if ((current && 'format' in current ? current.iv.join() : undefined) !== agentStamp) throw stale()
+    if (record) {
+      checkHome(await tx.store.get('home'))
+      await tx.store.put(record, 'agent')
+    } else await tx.store.delete('agent')
+    await tx.done
+    agentStamp = record?.iv.join()
+  }
+
   // Install the new key and all replacement data in one transaction. An
   // abort (including quota failure) leaves the entire old installation usable.
   const tabs = typeof BroadcastChannel === 'function' ? new BroadcastChannel('habit-installation') : undefined
@@ -199,5 +221,16 @@ export async function openPreview(onBlocked: () => void) {
     tabs?.postMessage('replaced')
     reopenHome()
   }
-  return { initial, operations, state, write, introduction, remember, replace, recoveryKey }
+  return {
+    initial,
+    operations,
+    state,
+    write,
+    introduction,
+    remember,
+    replace,
+    recoveryKey,
+    agentCredential,
+    rememberAgent,
+  }
 }

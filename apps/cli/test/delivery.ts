@@ -601,7 +601,7 @@ test(
 )
 
 test(
-  'browser MCP isolates sessions, requires approval and saves to the open store',
+  'browser MCP isolates sessions, resumes pairing and applies queued writes after approval',
   { timeout: 45000 },
   async (t) => {
     const server = await listen()
@@ -617,11 +617,16 @@ test(
       await server.close()
     })
     async function start() {
-      const page = await browser.newPage({
+      const context = await browser.newContext({
         viewport: { width: 390, height: 844 },
         permissions: ['clipboard-read', 'clipboard-write'],
       })
-      page.setDefaultTimeout(6000)
+      context.setDefaultTimeout(6000)
+      let page = await context.newPage()
+      async function reopen() {
+        page = await context.newPage()
+        await page.goto(server.url)
+      }
       const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
       await page.goto(server.url)
       await click('Start fresh')
@@ -641,7 +646,12 @@ test(
       const transport = new StreamableHTTPClientTransport(new URL(address), { requestInit: { headers } })
       const client = new Client({ name: 'Test agent', version: '1' })
       clients.push(client)
+      await page.reload()
+      assert.equal(await page.getByLabel('Setup prompt').inputValue(), prompt)
+      await page.close()
       await client.connect(transport)
+      await reopen()
+      await page.getByRole('dialog', { name: 'Allow this agent?' }).waitFor()
       await page.getByText('Test agent', { exact: true }).waitFor()
       assert.equal(await page.getByLabel('Setup prompt').count(), 0)
       const call = async (name: string, args: Record<string, unknown> = {}) => {
@@ -649,7 +659,17 @@ test(
         assert.ok(!reply.isError, JSON.stringify(reply.content))
         return reply.structuredContent as Record<string, unknown>
       }
-      return { click, page, headers, transport, client, call }
+      return {
+        click,
+        get page() {
+          return page
+        },
+        reopen,
+        headers,
+        transport,
+        client,
+        call,
+      }
     }
     const a = await start()
     const b = await start()
@@ -670,6 +690,13 @@ test(
     await a.click('Approve agent')
     await a.page.getByText('Agent connected').waitFor()
     assert.deepEqual((await a.call('habit_goals')).goals, [])
+    await a.page.close()
+    const queued = await a.call('habit_create_goal', goal)
+    assert.deepEqual(queued, { queued: true, saved: false })
+    await a.reopen()
+    await a.page.getByText('Agent connected').waitFor()
+    const restored = await a.call('habit_goals')
+    assert.equal((restored.goals as unknown[]).length, 1)
     const saved = await a.call('habit_create_goal', goal)
     assert.deepEqual(await a.call('habit_create_goal', goal), saved)
     await a.call('habit_log', { itemId: saved.itemId, key: 'walk-am' })
@@ -730,6 +757,24 @@ test(
     await a.page.getByText('Get pairing code').waitFor()
     await a.click('Day')
     await a.page.getByText('2 of 3', { exact: true }).waitFor()
+
+    // The approval sheet follows the session even after leaving Settings.
+    await a.click('Settings')
+    await a.click('Get pairing code')
+    const prompt = await a.page.getByLabel('Setup prompt').inputValue()
+    const authorization = /^Authorization: (Bearer [\w-]{32})$/m.exec(prompt)?.[1]
+    assert.ok(authorization)
+    await a.click('Day')
+    const denied = new Client({ name: 'Unexpected client', version: '1' })
+    clients.push(denied)
+    const headers = { Authorization: authorization }
+    await denied.connect(new StreamableHTTPClientTransport(endpoint, { requestInit: { headers } }))
+    const dialog = a.page.getByRole('dialog', { name: 'Allow this agent?' })
+    await dialog.getByText('Unexpected client').waitFor()
+    assert.ok(await dialog.evaluate((el) => el.matches(':modal')))
+    await a.click('Deny access')
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal((await fetch(endpoint, { headers })).status, 401)
     assert.equal(
       (
         await fetch(endpoint, {
