@@ -373,6 +373,34 @@ test('home screen setup is optional, uses each browser prompt once and hides in 
   const install = page.getByRole('button', { name: 'Add to Home Screen' })
   await page.goto(server.resolvedUrls!.local[0])
   await install.waitFor()
+  async function checkPinned(width: number, height: number) {
+    await page.setViewportSize({ width, height })
+    await page.waitForFunction((h) => document.querySelector('#habit')?.clientHeight === h, height)
+    const placement = await page.evaluate(() => {
+      const actions = document.querySelector('.intro-actions')!
+      const scroller = document.querySelector(innerWidth >= 700 ? '.intro-content' : '.intro-body')!
+      const buttons = Array.from(actions.querySelectorAll('button')).filter((b) => b.offsetHeight)
+      const before = buttons[0].getBoundingClientRect().top
+      scroller.scrollTop = scroller.scrollHeight
+      const first = buttons[0].getBoundingClientRect()
+      const last = buttons.at(-1)!.getBoundingClientRect()
+      return {
+        fixed: before === first.top,
+        visible: first.top >= scroller.getBoundingClientRect().bottom && last.bottom <= innerHeight,
+        bottom: innerHeight - last.bottom,
+        pane: innerWidth < 700 || first.left > innerWidth / 2,
+      }
+    })
+    assert.deepEqual(placement, { fixed: true, visible: true, bottom: 24, pane: true }, width + 'x' + height)
+  }
+  for (const [w, h] of [
+    [390, 844],
+    [320, 568],
+    [568, 320],
+    [768, 1024],
+    [1024, 768],
+  ])
+    await checkPinned(w, h)
   // Headless Chrome does not expose the operating system install dialog.
   async function offer(outcome: 'dismissed' | 'accepted') {
     await page.evaluate((outcome) => {
@@ -391,8 +419,17 @@ test('home screen setup is optional, uses each browser prompt once and hides in 
   await install.click()
   const guide = page.getByRole('dialog')
   await guide.getByText('iPhone or iPad').waitFor()
+  await page.setViewportSize({ width: 568, height: 320 })
+  await page.waitForFunction(() => document.querySelector('dialog[open]')?.clientHeight === 320)
+  await guide.locator('.install-steps').evaluate((el) => {
+    el.scrollTop = el.scrollHeight
+  })
+  const done = await guide.getByRole('button', { name: 'Done' }).boundingBox()
+  assert.ok(done && done.y + done.height === 308, JSON.stringify(done))
   await guide.getByRole('button', { name: 'Done' }).click()
   await page.getByRole('button', { name: 'Start fresh' }).click()
+  await checkPinned(568, 320)
+  await checkPinned(1024, 768)
   await page.getByRole('button', { name: 'Back' }).click()
   await offer('accepted')
   await install.click()

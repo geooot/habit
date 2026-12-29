@@ -144,20 +144,31 @@ function Conflict(props: { sync: SyncController; item: ReviewItem; snapshot: Sna
   )
 }
 
-export function SyncActivity(props: { sync: SyncController }) {
+export function SyncActions(props: { sync: SyncController }) {
+  const sync = props.sync
+  return (
+    <>
+      <Show when={sync.approval()}>
+        <button class="primary" onClick={() => sync.decide(true)}>
+          Match and approve
+        </button>
+      </Show>
+      <Show when={['Listening', 'Syncing', 'Pairing', 'Waiting for owner'].includes(sync.busy())}>
+        <button class="link" onClick={sync.cancel}>
+          Cancel
+        </button>
+      </Show>
+    </>
+  )
+}
+
+export function SyncActivity(props: { sync: SyncController; separateActions?: boolean }) {
   const sync = props.sync
   return (
     <>
       <Show when={sync.busy()}>
         <div class="block box sync-action" role="status">
-          <div class="split">
-            <strong>{sync.busy()}</strong>
-            <Show when={['Listening', 'Syncing', 'Pairing', 'Waiting for owner'].includes(sync.busy())}>
-              <button class="link" onClick={sync.cancel}>
-                Cancel
-              </button>
-            </Show>
-          </div>
+          <strong>{sync.busy()}</strong>
           <Show when={sync.code() && !sync.approval()}>
             <p>On the owner device, open Settings and enter this code under Pair a device.</p>
             <code>{sync.code()}</code>
@@ -169,11 +180,11 @@ export function SyncActivity(props: { sync: SyncController }) {
                 <p>{access[details().access]}</p>
                 <p>Only approve if both devices show this exact text.</p>
                 <code aria-label="Verification">{details().comparison}</code>
-                <button class="primary wide" onClick={() => sync.decide(true)}>
-                  Match and approve
-                </button>
               </>
             )}
+          </Show>
+          <Show when={!props.separateActions}>
+            <SyncActions sync={sync} />
           </Show>
         </div>
       </Show>

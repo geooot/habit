@@ -211,6 +211,9 @@ test(
     await b.setViewportSize({ width: 820, height: 1024 })
     await click(b, 'Sync an existing setup')
     const cancelled = await b.locator('code').textContent()
+    const cancel = b.getByRole('button', { name: 'Cancel' })
+    const waiting = await cancel.boundingBox()
+    assert.ok(waiting && waiting.y + waiting.height === 1000)
     await click(b, 'Cancel')
     await click(b, 'Try again')
     const code = await b.locator('code').textContent()
@@ -221,6 +224,8 @@ test(
       pages.map((p) => p.locator('code[aria-label="Verification"]').textContent()),
     )
     assert.equal(comparisons[0], comparisons[1])
+    const approving = await cancel.boundingBox()
+    assert.deepEqual(approving, waiting)
     await Promise.all(pages.map((p) => click(p, 'Match and approve')))
     await a.getByText('Device paired and synced').waitFor()
     await b.getByText('Joined and synced').waitFor()

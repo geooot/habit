@@ -72,18 +72,20 @@ export function HomeScreen() {
       >
         <div class="panel install-guide">
           <div class="handle" />
-          <h2 id="install-title">Add Habit to your Home Screen</h2>
-          <p>Open Habit from its icon to finish setup and use it offline.</p>
-          <h3>iPhone or iPad</h3>
-          <p>
-            In Safari, tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>. If you see{' '}
-            <strong>Open as Web App</strong>, turn it on. Tap <strong>Add</strong>.
-          </p>
-          <h3>Other browsers</h3>
-          <p>
-            Open the browser menu and look for <strong>Install app</strong> or{' '}
-            <strong>Add to Home Screen</strong>. If neither appears, you can keep using Habit here.
-          </p>
+          <div class="install-steps">
+            <h2 id="install-title">Add Habit to your Home Screen</h2>
+            <p>Open Habit from its icon to finish setup and use it offline.</p>
+            <h3>iPhone or iPad</h3>
+            <p>
+              In Safari, tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>. If you see{' '}
+              <strong>Open as Web App</strong>, turn it on. Tap <strong>Add</strong>.
+            </p>
+            <h3>Other browsers</h3>
+            <p>
+              Open the browser menu and look for <strong>Install app</strong> or{' '}
+              <strong>Add to Home Screen</strong>. If neither appears, you can keep using Habit here.
+            </p>
+          </div>
           <button class="primary wide" onClick={() => guide.close()}>
             Done
           </button>

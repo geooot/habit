@@ -1,6 +1,6 @@
 import { HomeScreen } from './HomeScreen'
 import { createSignal, Show } from 'solid-js'
-import { SyncActivity, type SyncController } from './Settings'
+import { SyncActions, SyncActivity, type SyncController } from './Settings'
 import './introduction.css'
 
 const benefits = [
@@ -45,7 +45,7 @@ export function Introduction(props: {
           </h1>
         </header>
         <div class="intro-content">
-          <div class="intro-welcome" hidden={step() !== 'welcome'}>
+          <Show when={step() === 'welcome'}>
             {benefits.map(([id, title, detail]) => (
               <div class="benefit">
                 <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">
@@ -57,16 +57,7 @@ export function Introduction(props: {
                 </div>
               </div>
             ))}
-            <div class="intro-actions">
-              <button class="primary" onClick={() => setStep('agent')}>
-                Start fresh
-              </button>
-              <button class="link" onClick={pair}>
-                Sync an existing setup
-              </button>
-              <HomeScreen />
-            </div>
-          </div>
+          </Show>
           <Show when={step() === 'agent'}>
             <p>
               Paste this prompt into an agent you trust to turn your routine into goals. You’ll add them in
@@ -81,46 +72,57 @@ export function Introduction(props: {
             />
             <p class="sub">No agent is connected. Only the prompt goes to your clipboard.</p>
             <p role="status">{feedback()}</p>
-            <div class="intro-actions">
-              <button class="primary" onClick={() => void copy()}>
-                Copy setup prompt
-              </button>
-              <button class="link" onClick={() => void props.finish(!feedback())}>
-                {feedback() ? 'Continue to Habit' : 'Skip and set up manually'}
-              </button>
-              <button class="link" onClick={() => setStep('welcome')}>
-                Back
-              </button>
-            </div>
           </Show>
           <Show when={step() === 'pair'}>
-            <SyncActivity sync={sync} />
-            <Show when={!sync.busy()}>
-              <div class="intro-actions">
-                <Show
-                  when={sync.current()}
-                  fallback={
-                    <>
-                      <button class="primary" onClick={pair}>
-                        Try again
-                      </button>
-                      <button class="link" onClick={() => setStep('welcome')}>
-                        Back
-                      </button>
-                    </>
-                  }
-                >
-                  <button class="primary" onClick={() => void props.finish(false)}>
-                    Continue to Habit
-                  </button>
-                </Show>
-              </div>
-            </Show>
+            <SyncActivity sync={sync} separateActions />
           </Show>
           <Show when={props.error}>
             <p role="alert">{props.error}</p>
           </Show>
         </div>
+      </div>
+      <div class="intro-actions">
+        <div class="intro-choices" hidden={step() !== 'welcome'}>
+          <button class="primary" onClick={() => setStep('agent')}>
+            Start fresh
+          </button>
+          <button class="link" onClick={pair}>
+            Sync an existing setup
+          </button>
+          <HomeScreen />
+        </div>
+        <Show when={step() === 'agent'}>
+          <button class="primary" onClick={() => void copy()}>
+            Copy setup prompt
+          </button>
+          <button class="link" onClick={() => void props.finish(!feedback())}>
+            {feedback() ? 'Continue to Habit' : 'Skip and set up manually'}
+          </button>
+          <button class="link" onClick={() => setStep('welcome')}>
+            Back
+          </button>
+        </Show>
+        <Show when={step() === 'pair'}>
+          <Show when={!sync.busy()} fallback={<SyncActions sync={sync} />}>
+            <Show
+              when={sync.current()}
+              fallback={
+                <>
+                  <button class="primary" onClick={pair}>
+                    Try again
+                  </button>
+                  <button class="link" onClick={() => setStep('welcome')}>
+                    Back
+                  </button>
+                </>
+              }
+            >
+              <button class="primary" onClick={() => void props.finish(false)}>
+                Continue to Habit
+              </button>
+            </Show>
+          </Show>
+        </Show>
       </div>
     </main>
   )
