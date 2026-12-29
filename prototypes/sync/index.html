@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="data:,">
+<title>Habit sync test</title>
+<style>
+  body { font: 16px system-ui; max-width: 42rem; margin: 2rem auto; padding: 0 1rem }
+  input, button, select { padding: .6rem; font: inherit; max-width: 100%; box-sizing: border-box }
+  form { margin: 1rem 0; display: flex; gap: .4rem; flex-wrap: wrap }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #eee; padding: 1rem }
+</style>
+<h1>Habit sync test</h1>
+<p>Local test data only. Use Sync to upload and refresh.</p>
+<label>Activity date <input type="date" id="day"></label>
+<form id="metric">
+  <input required id="label" placeholder="Metric name" maxlength="80">
+  <button>Create metric</button>
+</form>
+<form id="reading">
+  <select id="metrics" required aria-label="Metric"></select>
+  <input required id="value" type="number" step="any" placeholder="Value">
+  <button>Log value</button>
+</form>
+<button id="brush">Brush +1</button>
+<button id="undo">Undo one brush</button>
+<button id="sync">Sync</button>
+<p role="status">Opening SQLite…</p>
+<pre></pre>
+<script type="module" src="/web.ts"></script>
+</html>
