@@ -498,6 +498,108 @@
     #habit .head h1 {
       font-size: 29px;
     }
+
+    #habit .settings .row {
+      padding-inline: 15px;
+      gap: 12px;
+    }
+    #habit .settings .copy {
+      flex: 1;
+    }
+    #habit .settings .symbol {
+      font-size: 24px;
+      width: 32px;
+    }
+    #habit .settings .body {
+      width: 100%;
+    }
+    #habit .settings .section {
+      margin-top: 24px;
+    }
+    #habit .settings .row + .row:before {
+      left: 58px;
+    }
+    #habit .settings .sync-card {
+      padding: 16px;
+      background: linear-gradient(128deg, var(--tint), var(--surface) 85%);
+    }
+    #habit .sync-card h2 {
+      font-size: 20px;
+    }
+    #habit .sync-card .sub {
+      margin: 3px 0;
+    }
+    #habit .sync-card button {
+      width: 100%;
+      min-height: 44px;
+      margin-top: 13px;
+    }
+    #habit .sync-card button:disabled {
+      opacity: 0.65;
+      cursor: default;
+    }
+    #habit .settings .sync-choice {
+      font-weight: 600;
+      margin: 0;
+      padding-block: 10px;
+    }
+    #habit .sync-choice input[type='checkbox'] {
+      appearance: none;
+      margin: 0;
+      border: none;
+      width: 48px;
+      height: 29px;
+      border-radius: 20px;
+      background: var(--track);
+      padding: 3px;
+      flex: none;
+    }
+    #habit .sync-choice input:checked {
+      background: #7445d8;
+    }
+    #habit .sync-choice input:before {
+      content: '';
+      display: block;
+      background: white;
+      border-radius: 50%;
+      width: 23px;
+      height: 23px;
+      box-shadow: 0 1px 4px #0004;
+    }
+    #habit .sync-choice input:checked:before {
+      transform: translateX(19px);
+    }
+    #habit .settings .pair {
+      width: 100%;
+      font-size: 15px;
+    }
+    #habit .demo-label {
+      font-size: 12px;
+      color: var(--purple);
+      font-weight: 600;
+      background: var(--tint);
+      border-radius: 16px;
+      padding: 5px 11px;
+    }
+    #habit .settings .hint {
+      margin: 8px 3px 16px;
+    }
+    #habit .device-code {
+      letter-spacing: 4px;
+      font: 600 26px monospace;
+      text-align: center;
+      margin: 16px 0;
+      padding: 14px;
+    }
+    #habit .panel .danger {
+      background: light-dark(#be2d41, #a62236);
+    }
+    #habit .settings .status-icon {
+      font-size: 31px;
+    }
+    #habit .settings section {
+      margin-top: 6px;
+    }
     #habit nav {
       position: absolute;
       z-index: 3;
@@ -537,7 +639,7 @@
       left: 5px;
       top: 5px;
       bottom: 5px;
-      width: calc((100% - 10px) / 3);
+      width: calc((100% - 10px) / var(--tab-count));
       border-radius: 36px;
       background: linear-gradient(150deg, #b58cff52, #935af92b);
       box-shadow:
@@ -911,6 +1013,17 @@
           <path d="M22 26L39 9" stroke="#524462" stroke-width="4" />
           <path d="M22 25 39 8" stroke="#ffbf83" stroke-width="2.7" />
           <path d="M32 15V8L40 1V8H47L40 15Z" fill="#ff845a" />
+        </symbol>
+        <symbol id="obj-settings" viewBox="0 0 48 48">
+          <g fill="url(#steel)">
+            <path
+              d="M20 2h8l1 6 4 2 5-3 5 6-4 5 1 3 6 2-1 8-6 1-2 4 2 5-7 4-4-5h-7l-4 5-7-4 2-6-3-3-6-1-1-8 6-2 1-4-4-4 5-6 5 3 4-2z"
+            />
+            <circle cx="24" cy="24" r="16" fill="url(#enamel)" />
+            <circle cx="24" cy="24" r="12" fill="#596781" />
+            <circle cx="24" cy="24" r="9" />
+            <circle cx="24" cy="24" r="6" fill="#38394d" />
+          </g>
         </symbol>
         <symbol id="obj-progress" viewBox="0 0 48 48">
           <rect x="3" y="23" width="12" height="20" rx="3" fill="url(#fresh)" />
@@ -1566,6 +1679,80 @@
  ${group(recent.map((e) => `<div class="row">${button('visit:' + logs.indexOf(e), long(e.d), symbol(t) + `<span class="copy">${fmt(e.d, { weekday: 'short', month: 'short', day: 'numeric' })}<small>${e.sets ? e.sets.length + ' sets' : num(e.v) + ' ' + esc(t.unit || 'entry')}${e.diff ? ' · Difficulty ' + e.diff + '/5' : ''}</small></span>`, 'body')}${icon('next', 17)}</div>`).join('') || '<p class="message">No entries yet</p>')}</div>`
         )
       }
+      // Session-only simulation. No credentials or network requests.
+      const sync = { auto: true, pending: 0, last: Date.now() - 120000, busy: false, passkey: false }
+      const devices = [
+        { name: 'This iPhone', detail: 'Safari · This device', emoji: '📱' },
+        { name: 'Home desktop', detail: 'CLI · Last active today', emoji: '🖥️' },
+        { name: 'Habit assistant', detail: 'MCP · Last active yesterday', emoji: '🤖' },
+      ]
+      function syncStatus() {
+        const elapsed = Math.floor((Date.now() - sync.last) / 60000)
+        const last = elapsed === 0 ? 'just now' : elapsed === 1 ? '1 minute ago' : elapsed + ' minutes ago'
+        const status = sync.busy ? 'Syncing…' : sync.pending ? 'Changes waiting' : 'Up to date'
+        return `<div class="split"><div><h2>${status}</h2>
+          <p class="sub">Last sync ${last}</p></div><span class="status-icon" aria-hidden="true">${sync.busy ? '🔄' : sync.pending ? '⏳' : '☁️'}</span></div>
+          <p class="sub">${sync.pending} pending ${sync.pending === 1 ? 'change' : 'changes'} · Homelab</p>
+          <button type="button" class="primary" data-a="sync" ${sync.busy ? 'disabled' : ''}>${sync.busy ? 'Syncing…' : 'Sync now'}</button>`
+      }
+      function updateSync() {
+        const card = main.querySelector('.sync-card')
+        if (card) card.innerHTML = syncStatus()
+      }
+      function syncNow() {
+        if (sync.busy) return
+        const batch = sync.pending
+        sync.busy = true
+        updateSync()
+        setTimeout(() => {
+          sync.pending -= batch
+          sync.last = Date.now()
+          sync.busy = false
+          if (sync.pending && sync.auto) syncNow()
+          else updateSync()
+        }, 900)
+      }
+      function queueChange() {
+        sync.pending++
+        if (sync.auto) syncNow()
+      }
+      function settingRow(emoji, name, detail, action) {
+        const content =
+          symbol({ emoji }) + `<span class="copy">${esc(name)}<small>${esc(detail)}</small></span>`
+        return `<div class="row">${action ? button(action, name, content + icon('next', 16), 'body') : content}</div>`
+      }
+      function settings() {
+        return (
+          head('Settings', '<span class="demo-label">Sync demo</span>') +
+          `<div class="pad settings">
+          <section class="block sync-card" aria-live="polite">${syncStatus()}</section>
+          <p class="sub hint">Sync and account actions are simulated. Reloading resets the demo.</p>
+          ${group(`<label class="row sync-choice"><span class="copy">Automatic sync<small>${sync.auto ? 'Sync after each change' : 'Use Sync now to send changes'}</small></span><input name="autosync" role="switch" type="checkbox" ${sync.auto ? 'checked' : ''}></label>`)}
+          ${title('Paired devices', `<small>${devices.length} paired</small>`)}
+          ${group(devices.map((d, i) => settingRow(d.emoji, d.name, d.detail, i ? 'device:' + i : null)).join('') + `<div class="row">${button('pair', 'Pair a device', icon('plus', 18) + 'Pair a device', 'link pair')}</div>`)}
+          ${title('Account & data')}
+          ${group(settingRow('🔑', 'Passkey', sync.passkey ? 'Demo passkey added' : 'Recover access on a new device', 'passkey') + settingRow('📦', 'Export data', 'Download goals and entries as JSON', 'export'))}
+        </div>`
+        )
+      }
+      function exportData() {
+        const payload = {
+          prototype: true,
+          goals: tasks,
+          entries: logs.map((e) => ({ ...e, d: date(e.d).toISOString().slice(0, 10) })),
+        }
+        const link = document.createElement('a')
+        link.href = URL.createObjectURL(
+          new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }),
+        )
+        link.download = 'habit-prototype.json'
+        document.body.append(link)
+        link.click()
+        link.remove()
+        setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+      }
+      const tabs = ['Day', 'Goals', 'Progress', 'Settings']
+      nav.style.setProperty('--tab-count', tabs.length)
       const rowHeight = 48
       const motion = matchMedia('(prefers-reduced-motion: reduce)')
       // Offset from the week snap point. Null opens a new month at its first row.
@@ -1612,9 +1799,14 @@
       function render() {
         if (page === 'Day' && dayY !== null && dayY >= 0) month = day
         main.classList.toggle('agenda', page === 'Day')
-        main.innerHTML = { Day: home, Goals: goals, Progress: progress, Detail: detail, Build: builder }[
-          page
-        ]()
+        main.innerHTML = {
+          Day: home,
+          Goals: goals,
+          Progress: progress,
+          Settings: settings,
+          Detail: detail,
+          Build: builder,
+        }[page]()
         const focused = page === 'Build' || page === 'Detail'
         app.classList.toggle('focused', focused)
         nav.hidden = focused
@@ -1634,11 +1826,11 @@
             : button('nav:Day', 'Done', 'Done', 'primary')
         } else footer.replaceChildren()
         const section = page
-        nav.style.setProperty('--tab', ['Day', 'Goals', 'Progress'].indexOf(section) * 100 + '%')
-        nav.innerHTML = ['Day', 'Goals', 'Progress']
+        if (!focused) nav.style.setProperty('--tab', tabs.indexOf(section) * 100 + '%')
+        nav.innerHTML = tabs
           .map(
             (n, i) =>
-              `<button data-a="nav:${n}" ${n === section ? 'aria-current="page"' : ''}>${icon(['calendar', 'goals', 'progress'][i], 26)}${n}</button>`,
+              `<button data-a="nav:${n}" ${n === section ? 'aria-current="page"' : ''}>${icon(i === 0 ? 'calendar' : n.toLowerCase(), 26)}${n}</button>`,
           )
           .join('')
         track = main.querySelector('.track')
@@ -1661,6 +1853,7 @@
         const before = logs.slice()
         if (replace) for (const prev of entries(tasks[e.id], e.d)) logs.splice(logs.indexOf(prev), 1)
         logs.push(e)
+        queueChange()
         page = 'Day'
         render()
         toast(tasks[e.id].name + ' saved', () => logs.splice(0, logs.length, ...before))
@@ -1675,6 +1868,71 @@
           case 'nav':
             page = arg
             break
+          case 'sync':
+            syncNow()
+            return
+          case 'device':
+            openSheet(
+              devices[i].name,
+              `<p>${devices[i].detail}</p>
+              <p class="sub">Revoking access stops future sync. Previously downloaded data stays on this device.</p>
+              ${button('revoke:' + i, 'Revoke access', 'Revoke access', 'primary wide danger')}`,
+              'device-panel',
+            )
+            return
+          case 'revoke':
+            devices.splice(i, 1)
+            dialog.close()
+            render()
+            toast('Demo device removed')
+            return
+          case 'pair':
+            if (devices.some((d) => d.name === 'iPad')) {
+              toast('Demo iPad is already paired')
+              return
+            }
+            openSheet(
+              'Pair a device',
+              `<p>Use the code from the new device, then confirm its name before granting access.</p>
+              <p class="sub">Demo only. Use this sample code.</p>
+              <div class="block device-code">482 719</div>
+              ${button('review-pair', 'Review sample device', 'Use sample code', 'primary wide')}`,
+              'pair-panel',
+            )
+            return
+          case 'review-pair':
+            dialog.close()
+            openSheet(
+              'Allow this device?',
+              `<p>Safari on iPad will be able to read and update your goals and entries.</p>
+              <p class="sub">Demo pairing · No device will connect.</p>
+              ${button('approve-pair', 'Approve pairing', 'Approve pairing', 'primary wide')}`,
+              'approve-panel',
+            )
+            return
+          case 'approve-pair':
+            devices.push({ name: 'iPad', emoji: '📱', detail: 'Safari · Just paired' })
+            dialog.close()
+            render()
+            toast('Demo device paired')
+            return
+          case 'passkey':
+            openSheet(
+              'Passkey',
+              `<p>Use a passkey to sign in if you lose your paired devices.</p>
+              <p class="sub">This demo does not access your device credentials.</p>
+              ${button('demo-key', 'Toggle demo passkey', sync.passkey ? 'Remove demo passkey' : 'Add demo passkey', 'primary wide')}`,
+              'key-panel',
+            )
+            return
+          case 'demo-key':
+            sync.passkey = !sync.passkey
+            dialog.close()
+            render()
+            return
+          case 'export':
+            exportData()
+            return
           case 'toggle':
             scrollCalendar(!expanded)
             return
@@ -1731,13 +1989,17 @@
             return
           case 'remove': {
             const [entry] = logs.splice(i, 1)
+            queueChange()
             page = 'Day'
             render()
             toast('Entry removed', () => logs.splice(i, 0, entry))
             return
           }
           case 'undo':
-            undo?.()
+            if (undo) {
+              undo()
+              queueChange()
+            }
             undo = null
             break
           case 'create':
@@ -1773,6 +2035,7 @@
           case 'archive': {
             const t = tasks[draft.id]
             t.end = today
+            queueChange()
             page = 'Goals'
             render()
             toast('Goal archived', () => delete t.end)
@@ -1785,6 +2048,14 @@
         if (page === 'Build') preview()
       })
       main.addEventListener('change', (ev) => {
+        if (ev.target.name === 'autosync') {
+          sync.auto = ev.target.checked
+          ev.target.previousElementSibling.querySelector('small').textContent = sync.auto
+            ? 'Sync after each change'
+            : 'Use Sync now to send changes'
+          if (sync.auto && sync.pending) syncNow()
+          return
+        }
         if (ev.target.name === 'measure') {
           if (ev.target.value === 'new') {
             ev.target.value = draft.measure ?? ''
@@ -1845,6 +2116,7 @@
         }
         if (draft.id != null) {
           Object.assign(tasks[draft.id], { name, fields, emoji })
+          queueChange()
           page = 'Goals'
           render()
           toast('Goal updated')
@@ -1870,6 +2142,7 @@
           page = 'Day'
           render()
           toast('Goal created')
+          queueChange()
         }
       })
       let touch

@@ -2,7 +2,7 @@
 
 [Try the prototype](habit.html) · [Data model](01-data-model.md) · [Offline behavior](02-sync.md)
 
-**Design question.** Can I see what remains today, record it with one hand, and understand how it changed my week? Use three main destinations. Day opens on today, Goals manages future intentions, and Progress shows recorded history.
+**Design question.** Can I see what remains today, record it with one hand, and understand how it changed my week? Day opens on today, Goals manages future intentions, Progress shows recorded history, and Settings manages sync and account access.
 
 The prototype uses Wednesday, June 17, 2026 as a fixed sample day. Changes live in memory and reset on reload. It runs directly as a file. The screens below describe the intended product, including behaviors beyond this prototype.
 
@@ -10,9 +10,9 @@ The prototype uses Wednesday, June 17, 2026 as a fixed sample day. Changes live 
 
 Dark mode pairs a near-black canvas with charcoal task groups. Keep violet for progress, selection and actions. Use native emoji for goal icons and keep the custom illustrations for tab destinations. Emoji appearance follows the device. Leave action glyphs simple and pair each illustration with text.
 
-Float the three tabs in a translucent capsule with a highlighted rim, background blur and a violet selection that slides between tabs. Use an opaque surface when reduced transparency is requested or blur is unavailable. In standalone mode the viewport fills the device. Respect the top and side safe areas and use the larger of 12 px or the bottom inset below the capsule. Reserve scroll space for the full bar plus clearance so the last row, form buttons and Undo remain reachable.
+Float the four tabs in a translucent capsule with a highlighted rim, background blur and a violet selection that slides between tabs. Use an opaque surface when reduced transparency is requested or blur is unavailable. In standalone mode the viewport fills the device. Respect the top and side safe areas and use the larger of 12 px or the bottom inset below the capsule. Reserve scroll space for the full bar plus clearance so the last row, form buttons and Undo remain reachable.
 
-Show the floating tabs only on Day, Goals and Progress. Goal creation, goal editing and item details each open a focused screen with a back control. Pin the primary button in a separate footer above the bottom safe area. Let the form scroll independently, with its last control fully reachable. On read-only details, offer Done. Fit the screen and open sheets to the visible viewport when the keyboard appears.
+Show the floating tabs only on Day, Goals, Progress and Settings. Goal creation, goal editing and item details each open a focused screen with a back control. Pin the primary button in a separate footer above the bottom safe area. Let the form scroll independently, with its last control fully reachable. On read-only details, offer Done. Fit the screen and open sheets to the visible viewport when the keyboard appears.
 
 ## Day
 
@@ -60,6 +60,16 @@ The prototype supports daily, single-weekday and weekly schedules, counts, sums 
 
 Choose a metric and scope before drawing a chart. Show its unit, period, current value and recent source entries. Use bars for amounts per window and points for individual measurements. Leave missing values as gaps and display measured zeros explicitly. Label the in-progress period. Provide a text alternative and let a user open a source entry, correct it, and return to the same chart. Preserve historical targets across revisions.
 
+## Settings
+
+Keep sync and account management in the fourth tab. Surface a pending count or a problem on Day only when it needs attention.
+
+- **Sync** shows the server, last acknowledged sync and pending changes. Automatic sync is per device. Turning it off keeps changes locally queued. Sync now sends a batch without changing that preference. Show connection failures and link unresolved edits to review.
+- **Paired devices** identifies this device and lists other browsers, CLI clients, agents and connectors with last activity. Pair a device uses a short-lived code from the other client and a separate approval sheet. Require confirmation to revoke access and explain that downloaded copies remain.
+- **Account & data** offers passkey recovery and a local export of goals and entries. Exclude device tokens and credentials.
+
+The [prototype](habit.html) models sync, pairing, revocation and passkeys in memory. It uses a fixed sample code and never requests real credentials. Export data downloads the current sample goals and entries, including edits, as JSON. See the [sync plan](02-sync.md) for the server-backed flow.
+
 ## Installation and offline states
 
 | Situation | Experience |
@@ -75,4 +85,5 @@ Choose a metric and scope before drawing a chart. Show its unit, period, current
 - Log the second brush, undo, then backfill yesterday. Only the intended rings change. Add 30 minutes to cardio and verify that only weekly credit changes.
 - Add an exercise performance with three sets and difficulty 3. Confirm the other exercises are unchanged. Create a weekly reading goal with a custom unit and book title, then find the entry in Progress.
 - Check a partial drag in both directions, a quick flick, a six-row month, and the last task above the floating tabs. Repeat with reduced motion and simulated safe areas.
+- Turn off automatic sync, log an entry and check the pending count in Settings. Sync once and verify that automatic sync stays off. Pair and revoke the sample device.
 - On a real installed iPhone PWA, test a suspended draft, offline cold launch, queued writes after force-quit and reconnection. The mockup does not test persistence, accounts, service workers or sync.
