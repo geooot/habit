@@ -1,0 +1,35 @@
+{
+  "name": "habit-sync-spike",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@powersync/common": "^2.5.1",
+    "@powersync/node": "^1.4.1",
+    "@powersync/shared-internals": "^1.6.1",
+    "@powersync/web": "^2.7.2",
+    "jose": "^6.3.1",
+    "postgres": "^4.4.0",
+    "sirv": "^3.0.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@powersync/lib-services-framework": "^0.10.12",
+    "@powersync/service-core": "^1.32.4",
+    "@powersync/service-module-core": "^0.3.13",
+    "@powersync/service-module-postgres": "^0.23.18",
+    "@powersync/service-module-postgres-storage": "^0.19.18",
+    "@types/node": "^26.6.12",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  },
+  "scripts": {
+    "build": "vite build && node cache.mjs",
+    "check": "tsc",
+    "test": "pnpm check && pnpm build && bash local.sh node test.ts",
+    "start": "pnpm build && bash local.sh node api.ts",
+    "test:expiry": "pnpm build && bash local.sh node expiry.ts",
+    "test:restore": "pnpm build && bash restore.sh",
+    "test:offline": "node offline.ts"
+  }
+}

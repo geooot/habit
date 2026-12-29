@@ -1,0 +1,3 @@
+autoInstallPeers: false
+overrides:
+  "@opentelemetry/api": 1.9.0
