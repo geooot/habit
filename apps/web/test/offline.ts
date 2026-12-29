@@ -1,6 +1,6 @@
 import { createCountGoal, createSnapshot, dayView, logCheck } from '@habit/client'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, readFile } from 'node:fs/promises'
+import { cp, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -690,3 +690,43 @@ test(
     assert.deepEqual(errors, [])
   },
 )
+
+test('an update refreshes open windows and keeps the new shell offline', { timeout: 20000 }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'habit-update-'))
+  t.after(() => rm(dir, { force: true, recursive: true }))
+  await cp('dist', dir, { recursive: true })
+  const server = await preview({
+    build: { outDir: dir },
+    preview: { host: '127.0.0.1', port: 0, open: false },
+  })
+  t.after(() => server.close())
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROME,
+    channel: process.env.CHROME ? undefined : 'chrome',
+  })
+  t.after(() => browser.close())
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  const url = server.resolvedUrls!.local[0]
+  let loads = 0
+  page.on('load', () => loads++)
+  await page.goto(url)
+  await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated')
+  assert.equal(loads, 1)
+  const second = await context.newPage()
+  await second.goto(url)
+  const html = join(dir, 'index.html')
+  const worker = join(dir, 'sw.js')
+  await writeFile(html, (await readFile(html, 'utf8')).replace('<title>Habit', '<title>Updated'))
+  await writeFile(worker, (await readFile(worker, 'utf8')).replace('prefix + ', "prefix + 'updated-' + "))
+  await second.evaluate(() => window.dispatchEvent(new Event('online')))
+  for (const tab of [page, second]) {
+    await tab.waitForFunction(() => document.title === 'Updated', undefined, { timeout: 6000 })
+  }
+  await page.waitForLoadState()
+  assert.equal(loads, 2)
+  await context.setOffline(true)
+  await page.reload()
+  assert.equal(await page.title(), 'Updated')
+  await page.getByRole('button', { name: 'Start fresh' }).waitFor()
+})

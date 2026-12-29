@@ -3,7 +3,13 @@ const version = prefix + '__VERSION__'
 const assets = new Set(/* files */)
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(version).then((cache) => cache.addAll([...assets])))
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(version)
+      await cache.addAll([...assets])
+      await self.skipWaiting()
+    })(),
+  )
 })
 self.addEventListener('activate', (event) => {
   event.waitUntil(
@@ -11,7 +17,11 @@ self.addEventListener('activate', (event) => {
       for (const key of await caches.keys()) {
         if (key.startsWith(prefix) && key !== version) await caches.delete(key)
       }
+      // Only previously controlled windows need the new shell on upgrade.
+      const windows = await self.clients.matchAll({ type: 'window' })
       await self.clients.claim()
+      // Start navigations without awaiting them. Their fetches wait for activation to finish.
+      void Promise.allSettled(windows.map((client) => client.navigate(client.url)))
     })(),
   )
 })
