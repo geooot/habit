@@ -1,4 +1,5 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<!-- Icon adapted with AI from the public-domain Sisyphus after Ribera, Museo del Prado. https://commons.wikimedia.org/wiki/File:S%C3%ADsifo,_copia_del_original_de_Jos%C3%A9_de_Ribera_(Museo_del_Prado).jpg -->
+<img src="apps/web/public/icon-192.png" width="64" height="64" alt="">
 
 # Habit
 
