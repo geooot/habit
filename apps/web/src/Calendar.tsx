@@ -5,6 +5,12 @@ import { Icon } from './Icon'
 
 const rowHeight = 48
 const motion = matchMedia('(prefers-reduced-motion: reduce)')
+// Short screens need a separately scrollable month. Wide screens put tasks beside it.
+const singleColumn = matchMedia(
+  '(height > 600px) and (width < 700px) and (not (horizontal-viewport-segments: 2)) and (prefers-reduced-motion: no-preference)',
+)
+const scrollAnimations =
+  CSS.supports('animation-timeline: scroll(root block)') && CSS.supports('animation-range: 0px 1px')
 const labels = ['WK', 'M', 'T', 'W', 'T', 'F', 'S', 'S']
 export function displayDate(
   day: string,
@@ -95,23 +101,35 @@ export function Calendar(props: CalendarProps) {
   const currentWeek = createMemo(() => isoWeek(props.day))
   const index = () => weeks().indexOf(currentWeek().start)
 
-  // The sticky sheet grows by the same amount its trailing spacer shrinks.
-  // This keeps the native scroll range constant at every point in the gesture.
+  let nativeScroll = false
+  let firstRow = -1
+  let lastRow = -1
   function applyScroll(distance: number, selectedRow: number) {
     const fraction = Math.min(1, Math.max(0, 1 - window.scrollY / distance))
     const open = fraction >= 0.5
     const progress = motion.matches ? Number(open) : fraction
     const shift = selectedRow * rowHeight * (1 - progress)
     const extra = distance * progress
+    if (!nativeScroll) {
+      track.style.setProperty('--progress', String(progress))
+      track.style.setProperty('--open', extra + 'px')
+      track.style.setProperty('--shift', -shift + 'px')
+    }
     track.toggleAttribute('data-month', progress === 1)
-    track.style.setProperty('--progress', String(progress))
-    track.style.setProperty('--open', extra + 'px')
-    track.style.setProperty('--shift', -shift + 'px')
-    track.querySelectorAll<HTMLElement>('.week').forEach((row, i) => {
-      row.inert = i !== selectedRow && (i * rowHeight < shift - 0.5 || i * rowHeight > shift + extra + 0.5)
-      row.ariaHidden = row.inert ? 'true' : null
-    })
     setExpanded(open)
+
+    // Only update focusability when a whole row crosses the visible boundary.
+    const first = Math.min(selectedRow, Math.ceil((shift - 0.5) / rowHeight))
+    const last = Math.max(selectedRow, Math.floor((shift + extra + 0.5) / rowHeight))
+    if (first === firstRow && last === lastRow) return
+    firstRow = first
+    lastRow = last
+    track.querySelectorAll<HTMLElement>('.week').forEach((row, i) => {
+      const hidden = i < first || i > last
+      if (hidden === row.inert) return
+      row.inert = hidden
+      row.ariaHidden = hidden ? 'true' : null
+    })
   }
   const syncScroll = () => {
     if (!track.closest('[inert]')) applyScroll(travel(), index())
@@ -121,13 +139,26 @@ export function Calendar(props: CalendarProps) {
     syncScroll()
   }
   onSettled(() => {
+    function setLayout() {
+      nativeScroll = scrollAnimations && singleColumn.matches
+      track.classList.toggle('scroll-calendar', nativeScroll)
+      syncScroll()
+    }
+    setLayout()
+    singleColumn.addEventListener('change', setLayout)
     if (!track.closest('[inert]')) scroll(false, false)
     window.addEventListener('scroll', syncScroll)
-    return () => window.removeEventListener('scroll', syncScroll)
+    return () => {
+      singleColumn.removeEventListener('change', setLayout)
+      window.removeEventListener('scroll', syncScroll)
+    }
   })
   createEffect(
-    () => ({ distance: travel(), selectedRow: index() }),
-    ({ distance, selectedRow }) => applyScroll(distance, selectedRow),
+    () => ({ distance: travel(), selectedRow: index(), month: month() }),
+    ({ distance, selectedRow }) => {
+      firstRow = -1
+      applyScroll(distance, selectedRow)
+    },
     { defer: true },
   )
   function choose(day: string, showWeek = false, keepOpen = false) {
@@ -152,7 +183,11 @@ export function Calendar(props: CalendarProps) {
         ref={(el) => {
           track = el
         }}
-        style={{ '--travel': travel() + 'px', '--week-height': rowHeight + 'px' }}
+        style={{
+          '--travel': travel() + 'px',
+          '--week-height': rowHeight + 'px',
+          '--remaining': travel() - index() * rowHeight + 'px',
+        }}
       >
         <div class="snap" />
         <div class="snap week-stop" />
@@ -163,42 +198,46 @@ export function Calendar(props: CalendarProps) {
             }}
             onTouchEnd={(event) => swipe(event.changedTouches[0])}
           >
-            <div class="mast">
-              <div class="hero" inert={expanded()}>
-                <div class="scene">
-                  <img alt="" src={landscape} />
+            <div class="header-track">
+              <div class="calendar-header">
+                <div class="mast">
+                  <div class="hero" inert={expanded()}>
+                    <div class="scene">
+                      <img alt="" src={landscape} />
+                    </div>
+                    <h1>{dayTitle(props.day, props.today)}</h1>
+                    <button class="date" onClick={() => scroll(true)}>
+                      {displayDate(props.day)} <Icon name="down" size={15} />
+                    </button>
+                  </div>
+                  <div class="head" inert={!expanded()}>
+                    <h2>{displayDate(month(), { month: 'long', year: 'numeric' })}</h2>
+                    <div>
+                      <button
+                        class="action"
+                        aria-label="Previous month"
+                        onClick={() => choose(monthStart(props.day, -1), false, true)}
+                      >
+                        <Icon name="back" />
+                      </button>
+                      <button
+                        class="action"
+                        aria-label="Next month"
+                        onClick={() => choose(monthStart(props.day, 1), false, true)}
+                      >
+                        <Icon name="next" />
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <h1>{dayTitle(props.day, props.today)}</h1>
-                <button class="date" onClick={() => scroll(true)}>
-                  {displayDate(props.day)} <Icon name="down" size={15} />
-                </button>
-              </div>
-              <div class="head" inert={!expanded()}>
-                <h2>{displayDate(month(), { month: 'long', year: 'numeric' })}</h2>
-                <div>
-                  <button
-                    class="action"
-                    aria-label="Previous month"
-                    onClick={() => choose(monthStart(props.day, -1), false, true)}
-                  >
-                    <Icon name="back" />
-                  </button>
-                  <button
-                    class="action"
-                    aria-label="Next month"
-                    onClick={() => choose(monthStart(props.day, 1), false, true)}
-                  >
-                    <Icon name="next" />
-                  </button>
+                <div class="calendar labels" aria-hidden="true">
+                  {labels.map((label) => (
+                    <span class="dow">{label}</span>
+                  ))}
                 </div>
               </div>
             </div>
             <div class="calendar">
-              <div class="labels" aria-hidden="true">
-                {labels.map((label) => (
-                  <span class="dow">{label}</span>
-                ))}
-              </div>
               <div class="window">
                 <div class="weeks">
                   <For each={weeks()}>

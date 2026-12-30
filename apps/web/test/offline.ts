@@ -440,6 +440,75 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
   await agent.getByRole('navigation').waitFor()
 })
 
+test('phone calendar follows document scroll without resizing the week grid', async (t) => {
+  const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
+  t.after(() => server.close())
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROME,
+    channel: process.env.CHROME ? undefined : 'chrome',
+  })
+  t.after(() => browser.close())
+  const page = await browser.newPage({
+    viewport: { width: 402, height: 874 },
+    isMobile: true,
+    hasTouch: true,
+    reducedMotion: 'no-preference',
+  })
+  page.setDefaultTimeout(4500)
+  await page.clock.setFixedTime(new Date('2026-12-09T12:00:00Z'))
+  await page.goto(server.resolvedUrls!.local[0])
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await click('Start fresh')
+  await click('Skip and set up manually')
+  await page.locator('.scroll-calendar').waitFor()
+  // Stop midway through a gesture without the browser snapping to a week.
+  const style = await page.addStyleTag({ content: 'html { scroll-snap-type: none !important }' })
+  const samples = await page.evaluate(async () => {
+    const track = document.querySelector<HTMLElement>('.track')!
+    const box = (selector: string) => track.querySelector(selector)!.getBoundingClientRect()
+    const frame = () => new Promise(requestAnimationFrame)
+    const samples = []
+    for (const y of [192, 96, 0, 96, 192]) {
+      window.scrollTo(0, y)
+      await frame()
+      await frame()
+      samples.push({
+        mast: box('.mast').top,
+        grid: box('.window').height,
+        selected: box('.day.chosen').top - box('.labels').bottom,
+        rows: track.querySelectorAll('.week:not([inert])').length,
+        grip: box('.grip').top - box('.labels').bottom,
+        inlineProgress: track.style.getPropertyValue('--progress'),
+      })
+    }
+    return samples
+  })
+  assert.deepEqual(
+    samples.map((s) => s.selected),
+    [0, 24, 48, 24, 0],
+  )
+  assert.deepEqual(
+    samples.map((s) => s.grip),
+    [48, 144, 240, 144, 48],
+  )
+  assert.deepEqual(
+    samples.map((s) => s.rows),
+    [1, 2, 5, 2, 1],
+  )
+  assert.ok(samples.every((s) => s.mast === 0 && s.grid === 240 && !s.inlineProgress))
+  await style.evaluate((el) => {
+    el.parentNode?.removeChild(el)
+  })
+  await click('Show month')
+  await page.locator('.track[data-month]').waitFor()
+  await page.getByRole('button', { name: /December 30, 2026,/ }).click()
+  await page.waitForFunction(() => window.scrollY === 192)
+  await page.locator('.week:not([inert]) .chosen').waitFor()
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.locator('.track:not(.scroll-calendar)').waitFor()
+  assert.equal(await page.locator('.window').evaluate((el) => el.clientHeight), 48)
+})
+
 test('the calendar reaches the top edge while controls clear the status bar', async (t) => {
   const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
   t.after(() => server.close())

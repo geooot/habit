@@ -134,7 +134,7 @@ small,
 }
 .calendar {
   background: var(--surface);
-  padding: 10px 13px 0;
+  padding-inline: 13px;
   touch-action: pan-y pinch-zoom;
 }
 .week {
@@ -652,6 +652,7 @@ main.agenda {
   padding-bottom: var(--clearance);
 }
 .labels {
+  padding-top: 10px;
   display: grid;
   grid-template-columns: repeat(8, 1fr);
   gap: 2px;
@@ -717,6 +718,118 @@ main.agenda {
 .grip svg {
   transform: scaleY(calc(1 - 2 * var(--progress)));
 }
+/* The month stays in normal flow. Its header sticks for exactly the distance
+   between month and week, hiding earlier rows as the page scrolls past. */
+.scroll-calendar .sheet {
+  position: static;
+  min-height: calc(var(--screen) + var(--travel));
+}
+.scroll-calendar::after {
+  display: none;
+}
+.scroll-calendar .header-track::after {
+  content: '';
+  display: block;
+  height: var(--travel);
+}
+.scroll-calendar .header-track {
+  margin-bottom: calc(-1 * var(--travel));
+}
+.scroll-calendar .calendar-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.scroll-calendar .window {
+  height: auto;
+}
+.scroll-calendar .weeks {
+  animation-name: follow-week;
+}
+.scroll-calendar .mast .head {
+  animation-name: hide-month;
+}
+.scroll-calendar .mast :is(.hero h1, .date) {
+  animation-name: show-day;
+}
+.scroll-calendar .mast .scene {
+  animation-name: show-sky;
+}
+.scroll-calendar .grip svg {
+  animation-name: flip-grip;
+}
+.scroll-calendar .faint {
+  animation-name: brighten-day;
+}
+.scroll-calendar :is(.weeks, .mast .head, .hero h1, .date, .scene, .grip svg, .faint) {
+  animation-duration: auto;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+  animation-timeline: scroll(root block);
+  animation-range: 0px var(--travel);
+}
+@keyframes follow-week {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(var(--remaining));
+  }
+}
+@keyframes hide-month {
+  from {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  10% {
+    opacity: 1;
+  }
+  60% {
+    opacity: 0;
+  }
+  to {
+    transform: translateY(50%);
+    opacity: 0;
+  }
+}
+@keyframes show-day {
+  from {
+    transform: translateY(-80%);
+    opacity: 0;
+  }
+  44% {
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+@keyframes show-sky {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes flip-grip {
+  from {
+    transform: scaleY(-1);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+@keyframes brighten-day {
+  from {
+    opacity: 0.4;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 .calendar .weekno .ring {
   width: min(36px, 96%);
 }
@@ -1129,7 +1242,7 @@ footer button,
   .mast .head {
     padding-block: 0;
   }
-  .calendar {
+  .labels {
     padding-top: 0;
   }
 }
