@@ -373,7 +373,6 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     })
   }
   async function download() {
-    const key = await recoveryKey()
     return enqueue(async () => {
       const savedAt = new Date().toISOString()
       const archive = state
@@ -384,7 +383,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
             operations: store.operations.slice(),
             savedAt,
           }
-      return exportBackup(key, archive)
+      return exportBackup(archive)
     })
   }
   async function retrieve(id: string, key: string, signal: AbortSignal) {

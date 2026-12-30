@@ -1,5 +1,5 @@
 import { createSignal, For, onSettled, Show } from 'solid-js'
-import { maxBackupBytes, readBackup, type Restore } from '@habit/client'
+import { isEncryptedBackup, maxBackupBytes, readBackup, type Restore } from '@habit/client'
 import type { SyncController } from './sync'
 import { SyncActivity } from './SyncActivity'
 import { Icon } from './Icon'
@@ -53,6 +53,7 @@ export function BackupSheet(props: {
   const [key, setKey] = createSignal('')
   const [peerId, setPeerId] = createSignal('')
   const [file, setFile] = createSignal<File>()
+  const [encrypted, setEncrypted] = createSignal(false)
   const [backup, setBackup] = createSignal<Restore>()
   const [url, setUrl] = createSignal('')
   const [error, setError] = createSignal('')
@@ -84,13 +85,13 @@ export function BackupSheet(props: {
     dialog.showModal()
     if (props.initial === 'key' || props.initial === 'export')
       void run(async () => {
-        const secret = await sync.recoveryKey()
-        if (controller.signal.aborted) return
-        setKey(secret)
-        if (props.initial === 'export') {
+        if (props.initial === 'key') {
+          const secret = await sync.recoveryKey()
+          if (!controller.signal.aborted) setKey(secret)
+        } else {
           const contents = await sync.download()
           if (controller.signal.aborted) return
-          download = URL.createObjectURL(new Blob([contents], { type: 'application/octet-stream' }))
+          download = URL.createObjectURL(new Blob([contents], { type: 'application/json' }))
           setUrl(download)
         }
       })
@@ -114,7 +115,12 @@ export function BackupSheet(props: {
       if (action() === 'file') {
         if (!source || !source.size || source.size > maxBackupBytes)
           throw new Error('Choose a Habit backup file up to 32 MiB.')
-        restored = await readBackup(key(), await source.text())
+        const contents = await source.text()
+        if (isEncryptedBackup(contents) && !key()) {
+          setEncrypted(true)
+          return
+        }
+        restored = await readBackup(contents, key())
       } else {
         restored = await sync.retrieve(peerId().trim(), key(), controller.signal)
       }
@@ -165,7 +171,7 @@ export function BackupSheet(props: {
             >
               Sync an existing setup
             </button>
-            <p>Or restore a backup using your recovery key.</p>
+            <p>Or restore a backup from a file or storage peer.</p>
             <button class="ghost" onClick={() => setAction('file')}>
               {titles.file}
             </button>
@@ -193,11 +199,8 @@ export function BackupSheet(props: {
               </Show>
             </Show>
           </Show>
-          <Show when={action() === 'key' || action() === 'export'}>
-            <p>
-              Save this key in your password manager, separately from your backup. Anyone with both can read
-              your history.
-            </p>
+          <Show when={action() === 'key'}>
+            <p>Save this key in your password manager for storage recovery or older encrypted backups.</p>
             <Show when={key()}>
               <div class="backup-secret">
                 <strong>Recovery key</strong>
@@ -207,62 +210,53 @@ export function BackupSheet(props: {
                 </button>
               </div>
             </Show>
-            <Show when={action() === 'key'}>
-              <Show
-                when={owner()}
-                fallback={
-                  <p>
-                    This key opens your file exports. Only the owner can provide the storage recovery key.
-                  </p>
-                }
-              >
-                <h3>Storage peers</h3>
-                <Show
-                  when={storage().length}
-                  fallback={
-                    <p>
-                      Pair a sync-only device to add online recovery. You can already use this key for file
-                      backups.
-                    </p>
-                  }
-                >
-                  <p>
-                    Save a peer ID with your key. Sync with the peer after enabling recovery. To restore, open
-                    Habit on the same signaling server.
-                  </p>
-                  <For each={storage()}>
-                    {(m) => (
-                      <div class="backup-secret">
-                        <strong>{m.label}</strong>
-                        <code aria-label="Storage peer ID">{m.device.deviceId}</code>
-                        <button class="link" onClick={() => void copy(m.device.deviceId, 'Peer ID')}>
-                          Copy peer ID
-                        </button>
-                        <button
-                          class="ghost"
-                          disabled={!!sync.busy() || working()}
-                          onClick={() => {
-                            setSending(m.device.deviceId)
-                            void sync.sync(m.device.deviceId)
-                          }}
-                        >
-                          Back up now
-                        </button>
-                        <Show when={sending() === m.device.deviceId}>
-                          <p role="status">{sync.busy() || sync.message()}</p>
-                        </Show>
-                      </div>
-                    )}
-                  </For>
-                </Show>
+            <Show
+              when={owner()}
+              fallback={
+                <p>
+                  This key opens older encrypted files from this device. Only the owner can provide the
+                  storage recovery key.
+                </p>
+              }
+            >
+              <h3>Storage peers</h3>
+              <Show when={storage().length} fallback={<p>Pair a sync-only device to add online recovery.</p>}>
+                <p>
+                  Save a peer ID with your key. Sync with the peer after enabling recovery. To restore, open
+                  Habit on the same signaling server.
+                </p>
+                <For each={storage()}>
+                  {(m) => (
+                    <div class="backup-secret">
+                      <strong>{m.label}</strong>
+                      <code aria-label="Storage peer ID">{m.device.deviceId}</code>
+                      <button class="link" onClick={() => void copy(m.device.deviceId, 'Peer ID')}>
+                        Copy peer ID
+                      </button>
+                      <button
+                        class="ghost"
+                        disabled={!!sync.busy() || working()}
+                        onClick={() => {
+                          setSending(m.device.deviceId)
+                          void sync.sync(m.device.deviceId)
+                        }}
+                      >
+                        Back up now
+                      </button>
+                      <Show when={sending() === m.device.deviceId}>
+                        <p role="status">{sync.busy() || sync.message()}</p>
+                      </Show>
+                    </div>
+                  )}
+                </For>
               </Show>
             </Show>
-            <Show when={action() === 'export'}>
-              <p>
-                The encrypted file includes your goals, metrics and check-in history. Paired devices and their
-                credentials stay here.
-              </p>
-            </Show>
+          </Show>
+          <Show when={action() === 'export'}>
+            <p>
+              This JSON file includes your goals, metrics and check-in history. It excludes device keys and
+              pairings.
+            </p>
           </Show>
           <Show when={!backup() && (action() === 'file' || action() === 'peer')}>
             <Show
@@ -292,22 +286,32 @@ export function BackupSheet(props: {
                 <input
                   type="file"
                   disabled={working()}
-                  onChange={(e) => setFile(e.currentTarget.files?.[0])}
+                  onChange={(e) => {
+                    setFile(e.currentTarget.files?.[0])
+                    setEncrypted(false)
+                    setKey('')
+                    setError('')
+                  }}
                 />
               </label>
             </Show>
-            <label>
-              Recovery key
-              <input
-                type="password"
-                autocomplete="off"
-                autocapitalize="off"
-                spellcheck={false}
-                value={key()}
-                disabled={working()}
-                onInput={(e) => setKey(e.currentTarget.value)}
-              />
-            </label>
+            <Show when={encrypted()}>
+              <p>This older backup is encrypted. Enter the key from the device that exported it.</p>
+            </Show>
+            <Show when={action() === 'peer' || encrypted()}>
+              <label>
+                Recovery key
+                <input
+                  type="password"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck={false}
+                  value={key()}
+                  disabled={working()}
+                  onInput={(e) => setKey(e.currentTarget.value)}
+                />
+              </label>
+            </Show>
             <p class="sub">You’ll see what’s in the backup before anything is replaced.</p>
           </Show>
           <Show when={backup()}>
@@ -323,14 +327,7 @@ export function BackupSheet(props: {
                     {new Date(restore().savedAt).toLocaleString()}
                   </p>
                 </div>
-                <p>
-                  This will replace all local data, including unsynced edits and device keys. This device will
-                  own a new account with the restored history.
-                </p>
-                <p>
-                  Other devices keep their own copies. Pair them again and save your new recovery key after
-                  restoring.
-                </p>
+                <p>This will replace all local data, including unsynced edits and device keys.</p>
               </>
             )}
           </Show>
@@ -340,8 +337,8 @@ export function BackupSheet(props: {
               return you to setup.
             </p>
             <p>
-              Other devices and backups keep their copies. Save your key and a backup first, especially if
-              this is the owner device.
+              Other devices and backups keep their copies. Export a backup first, especially if this is the
+              owner device.
             </p>
           </Show>
           <Show when={working()}>
@@ -360,15 +357,20 @@ export function BackupSheet(props: {
           <a
             class="primary"
             href={url()}
-            download={'Habit-' + new Date().toISOString().slice(0, 10) + '.habit'}
+            download={'Habit-' + new Date().toISOString().slice(0, 10) + '.json'}
           >
-            Download encrypted backup
+            Download backup
           </a>
         </Show>
         <Show when={!backup() && (action() === 'file' || action() === 'peer')}>
           <button
             class="primary"
-            disabled={working() || !key().trim() || (action() === 'file' ? !file() : !peerId().trim())}
+            disabled={
+              working() ||
+              (action() === 'file'
+                ? !file() || (encrypted() && !key().trim())
+                : !peerId().trim() || !key().trim())
+            }
             onClick={check}
           >
             Check backup

@@ -6,7 +6,7 @@ import { admit, createOwner, enrollment, member, refresh, revoke } from '../src/
 import { messages, openPeer, savePeer } from '../src/delta.ts'
 import { writer } from '../src/journal.ts'
 import { exportBackup, readBackup, verifiedArchive } from '../src/backup.ts'
-import { newRecoveryKey } from '../src/sealed.ts'
+import { newRecoveryKey, protect } from '../src/sealed.ts'
 import type { Link, Profile } from '../src/protocol.ts'
 import {
   acceptedHistory,
@@ -511,13 +511,16 @@ test('file backups preserve accepted corrections, retractions and the home zone 
   ])
   const archive = await verifiedArchive({ peer, profile: guest }, new Date().toISOString())
   const key = newRecoveryKey()
-  const file = await exportBackup(key, archive)
-  assert.ok(!file.includes('edited') && !file.includes(key))
-  await assert.rejects(readBackup(newRecoveryKey(), file), /unlock/)
-  await assert.rejects(readBackup(key, file.slice(0, -12)), /unlock/)
-  await assert.rejects(readBackup(key, await exportBackup(key, { ...archive, operations: [first] })))
-  await assert.rejects(readBackup(key, await exportBackup(key, { ...archive, operations: [start, start] })))
-  const { state } = await readBackup(key, file)
+  const file = exportBackup(archive)
+  assert.deepEqual(JSON.parse(file), { format: 'habit-backup-v2', ...archive })
+  await assert.rejects(readBackup(file.slice(0, -12)), /Invalid Habit backup/)
+  await assert.rejects(readBackup(JSON.stringify(archive)), /format/)
+  await assert.rejects(readBackup(exportBackup({ ...archive, operations: [first] })))
+  await assert.rejects(readBackup(exportBackup({ ...archive, operations: [start, start] })))
+  const legacy = await protect(key, 'habit-backup-v1', archive)
+  await assert.rejects(readBackup(legacy, newRecoveryKey()), /unlock/)
+  assert.equal((await readBackup(legacy, key)).entryCount, 1)
+  const { state } = await readBackup(file)
   const view = await projectPeer(state.peer, state.profile)
   assert.equal(view.snapshot.timeZone, 'UTC')
   assert.equal(view.snapshot.entries[0].values.note, 'edited')

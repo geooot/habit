@@ -1,4 +1,4 @@
-import { protect, unlock } from './sealed.ts'
+import { maxBackupBytes, unlock } from './sealed.ts'
 import { canonical } from './records.ts'
 import { applyOperation, createSnapshot, type Operation, type Change } from './index.ts'
 import { initialize, type Installation } from './session.ts'
@@ -17,12 +17,36 @@ export async function verifiedArchive(state: Pick<Installation, 'profile' | 'pee
   return { accountId: snapshot.accountId, timeZone: snapshot.timeZone, savedAt, operations }
 }
 
-export async function exportBackup(key: string, archive: Archive) {
-  return protect(key, 'habit-backup-v1', archive)
+const format = 'habit-backup-v2'
+
+function checkSize(file: string) {
+  if (new TextEncoder().encode(file).length > maxBackupBytes)
+    throw new Error('Backup exceeds the 32 MiB limit.')
 }
 
-export async function readBackup(key: string, file: string) {
-  return prepareRestore(await unlock<Archive>(key, 'habit-backup-v1', file.trim()))
+export function exportBackup({ accountId, timeZone, savedAt, operations }: Archive) {
+  const file = JSON.stringify({ format, accountId, timeZone, savedAt, operations }, null, 2)
+  checkSize(file)
+  return file
+}
+
+export function isEncryptedBackup(file: string) {
+  // Legacy exports use compact JWE with an empty encrypted key segment.
+  return /^[\w-]+\.\.[\w-]+\.[\w-]+\.[\w-]+$/.test(file.trim())
+}
+
+export async function readBackup(file: string, key = '') {
+  checkSize(file)
+  if (isEncryptedBackup(file))
+    return prepareRestore(await unlock<Archive>(key, 'habit-backup-v1', file.trim()))
+  let archive
+  try {
+    archive = JSON.parse(file)
+  } catch {
+    throw new Error('Invalid Habit backup.')
+  }
+  if (archive?.format !== format) throw new Error('Unrecognized Habit backup format.')
+  return prepareRestore(archive)
 }
 
 // A restore is an independent account. Keep the accepted history (including
@@ -34,6 +58,7 @@ export async function prepareRestore(archive: Archive) {
     typeof timeZone !== 'string' ||
     typeof savedAt !== 'string' ||
     !Array.isArray(operations) ||
+    operations.some((op) => typeof op?.id !== 'string' || !op.change) ||
     !Number.isFinite(Date.parse(savedAt)) ||
     new Set(operations.map((op) => op.id)).size !== operations.length
   )

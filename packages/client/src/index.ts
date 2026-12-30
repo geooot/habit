@@ -152,7 +152,7 @@ export {
   sameSigningKey,
 } from './pairing.ts'
 export { newRecoveryKey, maxBackupBytes } from './sealed.ts'
-export { exportBackup, readBackup, verifiedArchive, type Restore } from './backup.ts'
+export { exportBackup, isEncryptedBackup, readBackup, verifiedArchive, type Restore } from './backup.ts'
 export { recoveryRoom, serveBackup, recoverBackup } from './recovery.ts'
 export * from './transport.ts'
 export * from './peer.ts'
