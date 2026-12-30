@@ -116,7 +116,7 @@ export function StorageSetup(props: { sync: SyncController; close: (showKey: boo
         if (event.target === dialog) dialog.close()
       }}
     >
-      <div class="panel backup-panel storage-setup">
+      <div class={['panel backup-panel storage-setup', { 'connection-sheet': owner() }]}>
         <div class="handle" />
         <div class="split">
           <h2 id="storage-title">{step() === -1 || hosted() ? 'Storage peers' : 'Set up storage peer'}</h2>
@@ -144,20 +144,20 @@ export function StorageSetup(props: { sync: SyncController; close: (showKey: boo
                 </p>
               }
             >
+              <div class="storage-host">
+                <Icon name="lock" size={42} />
+                <div>
+                  <h3>{location.host}</h3>
+                  <small>Hosted by this site</small>
+                </div>
+              </div>
+              <p>
+                Keep an encrypted copy here so your devices can sync at different times. The storage peer
+                can’t read your habits.
+              </p>
               <Show when={site()} fallback={<p role="status">Checking this site for storage…</p>}>
                 {(result) => (
                   <>
-                    <div class="storage-host">
-                      <Icon name="lock" size={42} />
-                      <div>
-                        <h3>{location.host}</h3>
-                        <small>Hosted by this site</small>
-                      </div>
-                    </div>
-                    <p>
-                      Keep an encrypted copy here so your devices can sync at different times. The storage
-                      peer can’t read your habits.
-                    </p>
                     <Show when={result().status === 'paired' && !existing()}>
                       <p>This site’s storage peer is already in use.</p>
                     </Show>
@@ -291,7 +291,7 @@ export function StorageSetup(props: { sync: SyncController; close: (showKey: boo
           </Show>
           <Show when={step() === 1}>
             <Show
-              when={sync.busy() === 'Pairing'}
+              when={sync.approval()}
               fallback={
                 <>
                   <p>
@@ -305,24 +305,22 @@ export function StorageSetup(props: { sync: SyncController; close: (showKey: boo
                       setPeer(device)
                       go(2)
                     }}
-                    failed={setError}
+                    setError={setError}
                   />
                 </>
               }
             >
-              <Show when={sync.approval()} fallback={<p role="status">Connecting to the peer…</p>}>
-                {(details) => (
-                  <>
-                    <strong>{details().label} · Sync only</strong>
-                    <p>This device can store encrypted changes. It can’t read your habits.</p>
-                    <code aria-label="Verification">{details().comparison}</code>
-                    <p>
-                      Compare this text with the terminal. If both match, type <strong>yes</strong> in the
-                      terminal and approve here.
-                    </p>
-                  </>
-                )}
-              </Show>
+              {(details) => (
+                <>
+                  <strong>{details().label} · Sync only</strong>
+                  <p>This device can store encrypted changes. It can’t read your habits.</p>
+                  <code aria-label="Verification">{details().comparison}</code>
+                  <p>
+                    Compare this text with the terminal. If both match, type <strong>yes</strong> in the
+                    terminal and approve here.
+                  </p>
+                </>
+              )}
             </Show>
           </Show>
           <Show when={step() === 2}>
@@ -381,8 +379,8 @@ export function StorageSetup(props: { sync: SyncController; close: (showKey: boo
         </Show>
         <Show when={step() === 1}>
           <Show when={sync.approval()}>
-            <button class="primary" onClick={() => sync.decide(true)}>
-              Match and approve
+            <button class="primary" disabled={sync.approval()?.approved} onClick={() => sync.decide(true)}>
+              {sync.approval()?.approved ? 'Pairing…' : 'Match and approve'}
             </button>
           </Show>
           <Show

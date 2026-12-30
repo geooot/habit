@@ -1,8 +1,25 @@
 import { createSignal, onSettled, Show } from 'solid-js'
 import type { SyncController } from './sync'
 
-function AgentPrompt(props: { code: string; setup?: boolean }) {
+function AgentPrompt(props: { sync: SyncController; setup?: boolean }) {
+  const agent = props.sync.agent
+  const ready = () => agent.phase() === 'waiting' && !!agent.code()
+  const canStart = () => agent.phase() === 'idle' || agent.phase() === 'ended'
   const [feedback, setFeedback] = createSignal('')
+  function status() {
+    switch (agent.phase()) {
+      case 'idle':
+        return 'Give a trusted MCP agent temporary access to goals and check-ins in this browser.'
+      case 'ended':
+        return 'Connection ended or expired. Check that the Habit server is online.'
+      case 'reconnecting':
+        return 'Reconnecting to the agent session…'
+      case 'review':
+        return 'Waiting for approval…'
+      default:
+        return 'Connecting…'
+    }
+  }
   const request = props.setup
     ? 'Ask about my routine and what I want to achieve. If I’m unsure, suggest up to three achievable goals. If I have specific goals in mind, help me set up as many as I want. Choose a distinct, relevant emoji for each unless I specify otherwise. Show me the plan and wait for my approval before creating goals. Verify them in Habit and ask if I want refinements before disconnecting.'
     : 'Ask how you can help with my goals and check-ins. Get my approval before making changes.'
@@ -10,7 +27,7 @@ function AgentPrompt(props: { code: string; setup?: boolean }) {
     () => `Follow the instructions in ${location.origin}/llms.txt. Connect now to my Habit session via Streamable HTTP MCP using this temporary pairing code.
 
 MCP endpoint: ${location.origin}/mcp
-Authorization: Bearer ${props.code}
+Authorization: Bearer ${agent.code()}
 
 Send this header only to that endpoint. Never repeat the code in replies or save it in files. Start the connection and wait for me to approve it in Habit. ${request}`
   async function copy() {
@@ -18,40 +35,47 @@ Send this header only to that endpoint. Never repeat the code in replies or save
       await navigator.clipboard.writeText(prompt())
       setFeedback('Prompt copied')
     } catch {
-      setFeedback('Select the prompt above and copy it manually.')
+      setFeedback('Select and copy manually')
     }
   }
   return (
     <>
       <p>Paste this prompt into a trusted agent. Return to Habit on this device to approve the connection.</p>
-      <textarea
-        aria-label="Setup prompt"
-        readonly
-        rows={5}
-        spellcheck={false}
-        value={prompt()}
-        onFocus={(e) => e.currentTarget.select()}
-      />
+      <Show
+        when={ready()}
+        fallback={
+          <p class="agent-placeholder" role="status">
+            {status()}
+          </p>
+        }
+      >
+        <textarea
+          aria-label="Setup prompt"
+          readonly
+          rows={5}
+          spellcheck={false}
+          value={prompt()}
+          onFocus={(e) => e.currentTarget.select()}
+        />
+      </Show>
       <small>
         The prompt contains a private pairing code that may stay in chat history. Approve within 30 minutes.
         The code works for one session.
       </small>
-      <button class="primary" onClick={() => void copy()}>
-        Copy setup prompt
+      <button
+        class="primary"
+        aria-live="polite"
+        disabled={!ready() && !canStart()}
+        onClick={() => {
+          if (ready()) void copy()
+          else if (canStart()) {
+            setFeedback('')
+            agent.start()
+          }
+        }}
+      >
+        {ready() ? feedback() || 'Copy setup prompt' : 'Get pairing code'}
       </button>
-      <Show when={feedback()}>
-        <p role="status">{feedback()}</p>
-      </Show>
-      <Show when={!props.setup}>
-        <details>
-          <summary>Manual MCP setup</summary>
-          <code aria-label="MCP endpoint">{location.origin}/mcp</code>
-          <label>
-            Bearer token
-            <input readonly value={props.code} onFocus={(e) => e.currentTarget.select()} />
-          </label>
-        </details>
-      </Show>
     </>
   )
 }
@@ -60,28 +84,8 @@ export function AgentPanel(props: { sync: SyncController; setup?: boolean }) {
   const agent = props.sync.agent
   return (
     <div class="block box agent-panel">
-      <Show when={agent.phase() === 'idle' || agent.phase() === 'ended'}>
-        <Show when={agent.phase() === 'ended'}>
-          <p role="status">Connection ended or expired. Check that the Habit server is online.</p>
-        </Show>
-        <p>Give a trusted MCP agent temporary access to goals and check-ins in this browser.</p>
-        <button
-          class="primary"
-          onClick={() => {
-            agent.start()
-          }}
-        >
-          Get pairing code
-        </button>
-      </Show>
-      <Show when={agent.phase() === 'connecting' || agent.phase() === 'approving'}>
-        <p role="status">Connecting…</p>
-      </Show>
-      <Show when={agent.phase() === 'waiting' && agent.code()}>
-        {(code) => <AgentPrompt code={code()} setup={props.setup} />}
-      </Show>
-      <Show when={agent.phase() === 'reconnecting'}>
-        <p role="status">Reconnecting to the agent session…</p>
+      <Show when={agent.phase() !== 'active' && agent.phase() !== 'elsewhere'}>
+        <AgentPrompt sync={props.sync} setup={props.setup} />
       </Show>
       <Show when={agent.phase() === 'elsewhere'}>
         <p role="status">Agent session open in another tab.</p>
@@ -105,6 +109,16 @@ export function AgentPanel(props: { sync: SyncController; setup?: boolean }) {
         <button class="link" onClick={agent.stop}>
           {agent.phase() === 'active' ? 'Disconnect agent' : 'Cancel'}
         </button>
+      </Show>
+      <Show when={!props.setup && agent.phase() === 'waiting' && agent.code()}>
+        <details>
+          <summary>Manual MCP setup</summary>
+          <code aria-label="MCP endpoint">{location.origin}/mcp</code>
+          <label>
+            Bearer token
+            <input readonly value={agent.code()} onFocus={(e) => e.currentTarget.select()} />
+          </label>
+        </details>
       </Show>
     </div>
   )

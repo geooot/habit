@@ -59,6 +59,7 @@
   flex-shrink: 0;
 }
 .pairing-qr {
+  aspect-ratio: 1;
   display: block;
   width: min(100%, 222px);
   margin: 0 auto;
@@ -230,4 +231,22 @@
   border-radius: 14px;
   background: var(--tint);
   color: var(--purple);
+}
+
+.agent-panel textarea,
+.agent-panel .agent-placeholder {
+  min-height: calc(5lh + 24px);
+  line-height: 1.45;
+  font-size: 16px;
+  margin: 0;
+}
+.agent-placeholder {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 11px;
+  border: 1px solid var(--track);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--sub);
 }

@@ -146,7 +146,7 @@ export function BackupSheet(props: {
         if (e.target === dialog && !replacing()) dialog.close()
       }}
     >
-      <div class="panel backup-panel">
+      <div class={['panel backup-panel', { 'connection-sheet': action() === 'pair' }]}>
         <div class="handle" />
         <div class="split">
           <h2 id="backup-title">{backup() ? 'Restore this backup?' : titles[action()]}</h2>

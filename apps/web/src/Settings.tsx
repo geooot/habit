@@ -32,7 +32,7 @@ function ConnectionSheet(props: { sync: SyncController; pairing: boolean; close:
         if (event.target === dialog) dialog.close()
       }}
     >
-      <div class="panel backup-panel connection-panel">
+      <div class="panel backup-panel connection-panel connection-sheet">
         <div class="handle" />
         <div class="split">
           <h2 id="connection-title">{props.pairing ? 'Pair a device' : 'Agent access'}</h2>
@@ -42,14 +42,17 @@ function ConnectionSheet(props: { sync: SyncController; pairing: boolean; close:
         </div>
         <div class="backup-body">
           <Show when={props.pairing} fallback={<AgentPanel sync={sync} />}>
-            <Show when={!sync.busy()} fallback={<SyncActivity sync={sync} inSheet />}>
+            <Show
+              when={!sync.approval() && sync.busy() !== 'Waiting for owner'}
+              fallback={<SyncActivity sync={sync} inSheet />}
+            >
               <PairDevice
                 sync={sync}
                 paired={() => dialog.close()}
                 joined={() => dialog.close()}
-                failed={setError}
+                setError={setError}
               />
-              <Show when={error()}>
+              <Show when={error() && !sync.busy()}>
                 <p role="alert">{error()}</p>
               </Show>
             </Show>

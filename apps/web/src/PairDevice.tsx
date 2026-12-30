@@ -8,18 +8,19 @@ export function PairDevice(props: {
   storage?: boolean
   paired?: (device: Member) => void
   joined?: () => void
-  failed?: (message: string) => void
+  setError?: (message: string) => void
 }) {
   const sync = props.sync
   const [input, setInput] = createSignal('')
   const [scanning, setScanning] = createSignal(false)
   async function review(code: string) {
+    props.setError?.('')
     setInput(code)
     const device = await sync.pair(code, props.storage)
     if (device) {
       setInput('')
       props.paired?.(device)
-    } else props.failed?.(sync.message())
+    } else props.setError?.(sync.message())
   }
   return (
     <>
@@ -57,14 +58,22 @@ export function PairDevice(props: {
             autocapitalize="off"
             autocomplete="off"
             spellcheck={false}
+            disabled={!!sync.busy()}
             required
             placeholder="Code from the other device"
             value={input()}
-            onInput={(e) => setInput(e.currentTarget.value)}
+            onInput={(e) => {
+              props.setError?.('')
+              setInput(e.currentTarget.value)
+            }}
           />
         </label>
         <button class="primary pair-manual" disabled={!!sync.busy() || !input().trim()}>
-          {props.storage ? 'Review storage peer' : 'Review device'}
+          {sync.busy() === 'Pairing'
+            ? 'Connecting…'
+            : props.storage
+              ? 'Review storage peer'
+              : 'Review device'}
         </button>
 
         <Show when={!props.storage && !sync.current() && !sync.localCount()}>
@@ -74,7 +83,7 @@ export function PairDevice(props: {
             type="button"
             onClick={async () => {
               if (await sync.request()) props.joined?.()
-              else props.failed?.(sync.message())
+              else props.setError?.(sync.message())
             }}
           >
             Join an existing account

@@ -4,6 +4,14 @@
   gap: 8px;
   overflow: hidden;
 }
+/* Keep the title and close control anchored through code, approval and retry.
+   The panel max-height still limits this on short screens. */
+.connection-sheet {
+  height: calc(33rem + var(--nav-gap));
+}
+.connection-sheet .backup-body {
+  align-content: start;
+}
 .backup-panel > * {
   flex: none;
 }

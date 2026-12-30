@@ -34,7 +34,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   const [busy, setBusy] = createSignal('')
   const [message, setMessage] = createSignal('')
   const [code, setCode] = createSignal('')
-  const [approval, setApproval] = createSignal<Parameters<Review>[0]>()
+  const [approval, setApproval] = createSignal<Parameters<Review>[0] & { approved?: boolean }>()
   const [unreadable, setUnreadable] = createSignal(0)
   let decision: ((choice: boolean) => void) | undefined
   let controller: AbortController | undefined
@@ -159,7 +159,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
       decision = (value) => {
         clearTimeout(expire)
         decision = undefined
-        setApproval(undefined)
+        if (value) setApproval({ ...details, approved: true })
         resolve(value)
       }
     })
@@ -176,6 +176,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
       return false
     } finally {
       decision?.(false)
+      setApproval(undefined)
       setCode('')
       setBusy('')
       controller = undefined

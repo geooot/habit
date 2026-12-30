@@ -4,7 +4,7 @@ import { cp, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { chromium, type Page } from 'playwright-core'
+import { chromium, type Page, type WebSocketRoute } from 'playwright-core'
 import { preview } from 'vite'
 
 test(
@@ -445,10 +445,46 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
   await agent.goto(url)
   await agent.context().setOffline(true)
   await agent.getByRole('button', { name: 'Start fresh' }).click()
+  await agent.getByText(/Connection ended or expired/).waitFor()
   await agent.getByRole('button', { name: 'Get pairing code' }).waitFor()
   assert.equal(await agent.getByLabel('Setup prompt').count(), 0)
   await agent.getByRole('button', { name: 'Skip and set up manually' }).click()
   await agent.getByRole('navigation').waitFor()
+
+  await agent.setViewportSize({ width: 390, height: 844 })
+  await agent.emulateMedia({ reducedMotion: 'reduce' })
+  const clickAgent = (name: string) => agent.getByRole('button', { name, exact: true }).click()
+  await clickAgent('Settings')
+  await clickAgent('Pair a device')
+  const sheet = agent.getByRole('dialog')
+  const code = sheet.getByLabel('Device code')
+  await code.fill('incomplete')
+  const field = await code.boundingBox()
+  await clickAgent('Review device')
+  await sheet.getByRole('alert').waitFor()
+  assert.equal(await code.inputValue(), 'incomplete')
+  assert.deepEqual(await code.boundingBox(), field)
+  await clickAgent('Close')
+
+  await agent.context().setOffline(false)
+  const socket = Promise.withResolvers<WebSocketRoute>()
+  await agent.routeWebSocket('**/signal/agent', (ws) => socket.resolve(ws))
+  await clickAgent('Agent access')
+  const action = sheet.locator('.primary')
+  const start = await action.boundingBox()
+  await clickAgent('Get pairing code')
+  await sheet.getByText('Connecting…').waitFor()
+  assert.deepEqual(await action.boundingBox(), start)
+  const cancel = sheet.getByRole('button', { name: 'Cancel' })
+  const pending = await cancel.boundingBox()
+  const ws = await socket.promise
+  ws.send(JSON.stringify({ type: 'code', code: 'a'.repeat(32), secret: 'b'.repeat(43) }))
+  await sheet.getByLabel('Setup prompt').waitFor()
+  assert.deepEqual(await action.boundingBox(), start)
+  assert.deepEqual(await cancel.boundingBox(), pending)
+  await ws.close({ code: 4000 })
+  await sheet.getByText(/Connection ended or expired/).waitFor()
+  assert.deepEqual(await action.boundingBox(), start)
 })
 
 test('phone calendar follows document scroll without resizing the week grid', async (t) => {
@@ -626,9 +662,10 @@ test('home screen setup is optional, uses each browser prompt once and hides in 
       const first = buttons[0].getBoundingClientRect()
       const last = buttons.at(-1)!.getBoundingClientRect()
       return {
-        fixed: before === first.top,
+        // Scroll offsets round to pixels even when line boxes have fractional heights.
+        fixed: Math.abs(before - first.top) < 0.5,
         visible: first.top >= scroller.getBoundingClientRect().bottom && last.bottom <= innerHeight,
-        bottom: innerHeight - last.bottom,
+        bottom: Math.round(innerHeight - last.bottom),
         pane: innerWidth < 700 || first.left > innerWidth / 2,
       }
     })

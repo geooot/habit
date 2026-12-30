@@ -27,8 +27,12 @@ export function SyncActivity(props: { sync: SyncController; inSheet?: boolean })
                 <p>Only approve if both devices show this exact text.</p>
                 <code aria-label="Verification">{details().comparison}</code>
 
-                <button class="primary" onClick={() => sync.decide(true)}>
-                  Match and approve
+                <button
+                  class="primary"
+                  disabled={sync.approval()?.approved}
+                  onClick={() => sync.decide(true)}
+                >
+                  {sync.approval()?.approved ? 'Pairing…' : 'Match and approve'}
                 </button>
               </>
             )}
