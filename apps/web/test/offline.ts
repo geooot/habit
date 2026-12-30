@@ -446,6 +446,48 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
   await agent.getByRole('navigation').waitFor()
 })
 
+test('the calendar reaches the top edge while controls clear the status bar', async (t) => {
+  const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
+  t.after(() => server.close())
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROME,
+    channel: process.env.CHROME ? undefined : 'chrome',
+  })
+  t.after(() => browser.close())
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    reducedMotion: 'reduce',
+  })
+  page.setDefaultTimeout(4500)
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 59, bottom: 34 } })
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  const top = (selector: string) => page.locator(selector).evaluate((el) => el.getBoundingClientRect().top)
+  const theme = () => page.locator('meta[name="theme-color"][media*="dark"]').getAttribute('content')
+  await page.goto(server.resolvedUrls!.local[0])
+  await click('Start fresh')
+  assert.equal(await theme(), '#302447')
+  await click('Skip and set up manually')
+  await page.getByRole('navigation').waitFor()
+  assert.equal(await top('.mast'), 0)
+  assert.equal(await top('.scene'), 0)
+  assert.equal(await top('.hero h1'), 59 + 23)
+  assert.equal(await theme(), '#111115')
+  await click('Show month')
+  await page.locator('.track[data-month]').waitFor()
+  assert.equal(await top('.mast'), 0)
+  assert.ok((await top('.mast h2')) >= 59)
+  await click('Goals')
+  assert.equal(await top('main > .head'), 0)
+  assert.equal(await top('.head h1'), 59 + 22)
+  assert.equal(await theme(), '#050507')
+  await click('Day')
+  await click('Create goal')
+  assert.equal(await top('.form .back'), 59 + 8)
+  assert.equal(await theme(), '#050507')
+})
+
 test('home screen setup is optional, uses each browser prompt once and hides in standalone mode', async (t) => {
   const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
   t.after(() => server.close())

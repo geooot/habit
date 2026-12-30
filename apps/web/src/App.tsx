@@ -168,6 +168,26 @@ export function App(props: {
   const agentConnected = () => props.sync.agent.phase() === 'active'
   let saving = false
   const focused = () => !!detail() || building()
+  // Only the single-column Day view has a calendar flush with the top edge.
+  const wide = matchMedia('(min-width: 700px), (horizontal-viewport-segments: 2)')
+  const topSurface = () =>
+    intro() === 'welcome' ? 'intro' : tab() === 'Day' && !focused() ? 'calendar' : 'paper'
+  function updateTheme() {
+    const surface = topSurface()
+    const [light, dark] =
+      surface === 'intro'
+        ? ['#f0eaff', '#302447']
+        : surface === 'calendar' && !wide.matches
+          ? ['#ffffff', '#111115']
+          : ['#f8f8fc', '#050507']
+    for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'))
+      meta.content = meta.media.includes('dark') ? dark : light
+  }
+  createEffect(topSurface, updateTheme)
+  onSettled(() => {
+    wide.addEventListener('change', updateTheme)
+    return () => wide.removeEventListener('change', updateTheme)
+  })
   const preview = () => day() > today()
   const view = createMemo(() => dayView(snapshot(), day()))
   const goals = createMemo(() => latestGoals(snapshot()))

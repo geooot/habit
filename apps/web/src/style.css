@@ -42,7 +42,7 @@ body {
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
+  padding-inline: var(--safe-left) var(--safe-right);
   background: var(--paper);
 
   overflow: hidden;
@@ -57,6 +57,7 @@ main {
   overscroll-behavior: none;
   scrollbar-width: none;
   min-height: 0;
+  scroll-padding-top: var(--safe-top);
   scroll-padding-bottom: var(--clearance);
   padding-bottom: var(--clearance);
   overflow-anchor: none;
@@ -115,7 +116,7 @@ small,
 }
 .hero {
   position: relative;
-  padding: 23px 21px 0;
+  padding: calc(var(--mast-inset) + 23px) 21px 0;
   isolation: isolate;
   background: var(--surface);
   overflow: hidden;
@@ -126,7 +127,7 @@ small,
   top: 0;
   width: 55%;
   height: auto;
-  max-height: 108px;
+  max-height: calc(108px + var(--mast-inset));
   z-index: -1;
 }
 .date {
@@ -457,6 +458,9 @@ select {
   gap: 10px;
   padding: 22px 18px 10px;
 }
+main > .head {
+  padding-top: calc(var(--safe-top) + 22px);
+}
 .head h1 {
   font-size: 29px;
 }
@@ -560,7 +564,7 @@ nav svg {
   font-weight: 700;
 }
 .form {
-  padding: 0 19px 26px;
+  padding: var(--safe-top) 19px 26px;
 }
 .box {
   padding: 16px;
@@ -613,8 +617,9 @@ input[type='date'] {
 }
 /* The scroll track stays the same size while the calendar unfolds. */
 main.agenda {
+  --mast-inset: var(--safe-top);
   scroll-snap-type: y proximity;
-  scroll-padding-bottom: 0;
+  scroll-padding: 0;
   padding-bottom: 0;
 }
 .track {
@@ -673,7 +678,7 @@ main.agenda {
 }
 .mast .head {
   position: absolute;
-  inset: 0;
+  inset: var(--mast-inset) 0 0;
   opacity: calc(2 * var(--progress) - 0.8);
   transform: translateY(calc((1 - var(--progress)) * 50%));
 }
@@ -1052,7 +1057,8 @@ footer button,
     grid-column: 1 / -1;
   }
   .sheet {
-    padding: 16px 18px var(--clearance);
+    --mast-inset: 0px;
+    padding: calc(16px + var(--safe-top)) 18px var(--clearance);
   }
   .sheet > :first-child {
     border-radius: 22px;
@@ -1103,7 +1109,7 @@ footer button,
     margin-top: 4px;
   }
   .hero {
-    padding-top: 8px;
+    padding-top: calc(var(--mast-inset) + 8px);
   }
 }
 @media (max-height: 540px) {
@@ -1142,7 +1148,7 @@ footer button,
    Only scroll inside the month once the unfolding gesture has finished. */
 @media (max-height: 600px) {
   .window {
-    max-height: max(var(--week-height), calc(var(--screen) - var(--clearance) - 184px));
+    max-height: max(var(--week-height), calc(var(--screen) - var(--safe-top) - var(--clearance) - 184px));
   }
   .track[data-month] .window {
     overflow-y: auto;
@@ -1158,7 +1164,7 @@ footer button,
     display: flex;
     align-items: center;
     gap: 12px;
-    padding-block: 2px;
+    padding-block: calc(var(--mast-inset) + 2px) 2px;
   }
   .hero .scene,
   .welcome h2 {
