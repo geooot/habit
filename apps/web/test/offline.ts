@@ -39,10 +39,17 @@ test(
     function button(page: Page, name: string) {
       return page.getByRole('button', { name, exact: true })
     }
+    function painting(page: Page) {
+      return page.locator('.scene img').evaluate(async (img: HTMLImageElement) => {
+        await img.decode()
+        return img.src
+      })
+    }
     const first = await open(false)
     await button(first, 'Start fresh').click()
     await button(first, 'Skip and set up manually').click()
     await button(first, 'Dismiss tip').waitFor()
+    const firstPainting = await painting(first)
     await first.evaluate(async () => {
       await navigator.serviceWorker.ready
     })
@@ -164,13 +171,17 @@ test(
     await reopened.getByText('1 of 2', { exact: true }).waitFor()
     await reopened.getByText('1 of 1 · Done').waitFor()
     await reopened.getByText(/6 local changes/).waitFor()
+    assert.equal(await painting(reopened), firstPainting)
     await reopened.getByRole('button', { name: /January 6, 2027, 50% complete/ }).waitFor()
     await reopened.clock.setFixedTime(new Date('2027-01-07T00:05:00-08:00'))
     await reopened.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
     await reopened.getByText('0 of 2', { exact: true }).waitFor()
+    const nextPainting = await painting(reopened)
+    assert.notEqual(nextPainting, firstPainting)
     await reopened.getByText('1 of 1 · Done').waitFor()
     await reopened.getByRole('button', { name: /January 6, 2027, 50% complete/ }).click()
     await reopened.getByText('1 of 2', { exact: true }).waitFor()
+    assert.equal(await painting(reopened), nextPainting)
     await button(reopened, 'Go to today').click()
     await reopened.getByText('0 of 2', { exact: true }).waitFor()
     await button(reopened, 'Show month').click()
@@ -535,7 +546,7 @@ test('the calendar reaches the top edge while controls clear the status bar', as
   await page.getByRole('navigation').waitFor()
   assert.equal(await top('.mast'), 0)
   assert.equal(await top('.scene'), 0)
-  assert.equal(await top('.scene img'), 59)
+  assert.equal(await top('.scene img'), 0)
   assert.equal(
     await page.locator('nav').evaluate((el) => innerHeight - el.getBoundingClientRect().bottom),
     34,

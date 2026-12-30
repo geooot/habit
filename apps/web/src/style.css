@@ -108,23 +108,33 @@ small,
 }
 .scene {
   position: absolute;
-  right: 0;
-  top: 0;
-  width: 55%;
+  inset: 0 0 0 auto;
+  width: min(55%, 260px);
   z-index: -1;
-  mask-image: linear-gradient(to right, transparent, black 44%);
-}
-/* Extend the sky without moving the sun and hills behind the status bar. */
-.scene::before {
-  content: '';
-  display: block;
-  height: var(--mast-inset);
-  background: light-dark(#a795f9, #372a75);
+  overflow: hidden;
+  mask-image:
+    linear-gradient(to right, transparent, black 33%), linear-gradient(to top, transparent, black 22%);
+  mask-composite: intersect;
 }
 .scene img {
   display: block;
   width: 100%;
-  max-height: 108px;
+  height: 100%;
+  object-fit: cover;
+}
+.scene::before,
+.scene::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.scene::before {
+  z-index: 1;
+  background: linear-gradient(#10082059, transparent var(--mast-inset));
+}
+.scene::after {
+  background: linear-gradient(145deg, #6a42b03d, #8c56d959);
+  mix-blend-mode: color;
 }
 .date {
   min-height: 40px;
@@ -397,11 +407,7 @@ select {
   align-items: center;
   overflow-wrap: anywhere;
 }
-@media (prefers-color-scheme: dark) {
-  .scene {
-    filter: brightness(0.83) saturate(1.13);
-  }
-}
+
 .action {
   width: 44px;
   flex: none;
@@ -753,7 +759,7 @@ main.agenda {
   animation-name: show-day;
 }
 .scroll-calendar .mast .scene {
-  animation-name: show-sky;
+  animation-name: show-painting;
 }
 .scroll-calendar .grip svg {
   animation-name: flip-grip;
@@ -805,7 +811,7 @@ main.agenda {
     opacity: 1;
   }
 }
-@keyframes show-sky {
+@keyframes show-painting {
   from {
     opacity: 0;
   }

@@ -1,6 +1,6 @@
 import { addDays, dayView, goalProgress, isoWeek, type Snapshot } from '@habit/client'
 import { createEffect, createMemo, createSignal, For, onSettled, Show, type Element } from 'solid-js'
-import landscape from './landscape.svg'
+import { dailyPainting } from './paintings'
 import { Icon } from './Icon'
 
 const rowHeight = 48
@@ -95,6 +95,7 @@ export function Calendar(props: CalendarProps) {
   let touch: Touch | undefined
   const [expanded, setExpanded] = createSignal(false)
   const [breakdown, setBreakdown] = createSignal(false)
+  const painting = createMemo(() => dailyPainting(props.today))
   const month = createMemo(() => monthStart(props.day))
   const weeks = createMemo(() => weeksOfMonth(month()))
   const travel = () => rowHeight * (weeks().length - 1)
@@ -203,7 +204,11 @@ export function Calendar(props: CalendarProps) {
                 <div class="mast">
                   <div class="hero" inert={expanded()}>
                     <div class="scene">
-                      <img alt="" src={landscape} />
+                      <img
+                        alt=""
+                        src={painting().src}
+                        style={{ 'object-position': 'center ' + painting().position }}
+                      />
                     </div>
                     <h1>{dayTitle(props.day, props.today)}</h1>
                     <button class="date" onClick={() => scroll(true)}>

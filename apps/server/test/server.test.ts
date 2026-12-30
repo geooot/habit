@@ -41,6 +41,7 @@ test('the server exposes the built PWA and keeps the worker revalidatable', asyn
   await writeFile(join(webRoot, 'index.html'), 'Habit')
   await writeFile(join(webRoot, 'sw.js'), 'worker')
   await writeFile(join(webRoot, 'assets', 'app-abc.js'), 'bundle')
+  await writeFile(join(webRoot, 'assets', 'titian-abc.jpg'), 'painting')
   const { url } = await start(t, { webRoot })
   const page = await fetch(url)
   assert.equal(await page.text(), 'Habit')
@@ -55,6 +56,9 @@ test('the server exposes the built PWA and keeps the worker revalidatable', asyn
   const asset = await fetch(url + '/assets/app-abc.js', { method: 'HEAD' })
   assert.match(asset.headers.get('cache-control')!, /immutable/)
   assert.equal(await asset.text(), '')
+  const painting = await fetch(url + '/assets/titian-abc.jpg')
+  assert.equal(painting.headers.get('content-type'), 'image/jpeg')
+  assert.equal(await painting.text(), 'painting')
   assert.equal((await fetch(url + '/index.html', { method: 'POST' })).status, 405)
   for (const path of ['/private.json', '/.env', '/%2e%2e%2findex.html', '/signal/' + room, '/missing.js']) {
     assert.equal((await fetch(url + path)).status, 404)
