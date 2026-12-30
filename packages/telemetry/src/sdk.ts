@@ -1,14 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
-import { W3CTraceContextPropagator } from '@opentelemetry/core'
-import {
-  defaultTextMapGetter,
-  defaultTextMapSetter,
-  ROOT_CONTEXT,
-  trace,
-  SpanKind,
-  SpanStatusCode,
-} from '@opentelemetry/api'
+import { ROOT_CONTEXT, SpanKind, SpanStatusCode } from '@opentelemetry/api'
 import { OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-http'
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http'
 import { resourceFromAttributes } from '@opentelemetry/resources'
@@ -23,16 +15,9 @@ const seconds = {
 }
 
 // Only export known routes. Paths, headers, errors and peer data may contain secrets.
-const routes = new Set([
-  '/mcp',
-  '/llms.txt',
-  '/api/storage/status',
-  '/api/storage/pairings',
-  '/api/storage/pairings/current',
-])
+const routes = new Set(['/mcp', '/llms.txt'])
 
 export function createTelemetry(service: string, metrics: boolean, traces: boolean) {
-  const propagator = new W3CTraceContextPropagator()
   const resource = resourceFromAttributes({ 'service.name': service })
   const interval = Number(process.env.OTEL_METRIC_EXPORT_INTERVAL ?? 30000)
   const reader = metrics
@@ -103,18 +88,17 @@ export function createTelemetry(service: string, metrics: boolean, traces: boole
     upgrade(status: number) {
       upgrades.add(1, { 'http.response.status_code': status })
     },
-    request(req: IncomingMessage, res: ServerResponse, source: 'public' | 'socket') {
+    request(req: IncomingMessage, res: ServerResponse) {
       const route = req.url && routes.has(req.url) ? req.url : 'other'
       const method =
         req.method && ['GET', 'HEAD', 'POST', 'DELETE'].includes(req.method) ? req.method : '_OTHER'
       const attributes = { 'http.request.method': method, 'http.route': route }
       const start = performance.now()
-      // Only trust context supplied by the server over the private storage socket.
-      const parent =
-        source === 'socket'
-          ? propagator.extract(ROOT_CONTEXT, req.headers, defaultTextMapGetter)
-          : ROOT_CONTEXT
-      const span = tracer?.startSpan(method + ' ' + route, { kind: SpanKind.SERVER, attributes }, parent)
+      const span = tracer?.startSpan(
+        method + ' ' + route,
+        { kind: SpanKind.SERVER, attributes },
+        ROOT_CONTEXT,
+      )
       active.add(1, attributes)
       res.once('close', () => {
         const outcome = res.writableFinished
@@ -126,13 +110,8 @@ export function createTelemetry(service: string, metrics: boolean, traces: boole
         if (!res.writableFinished || res.statusCode >= 500) span?.setStatus({ code: SpanStatusCode.ERROR })
         span?.end()
       })
-      if (span && source === 'public' && route.startsWith('/api/storage/')) {
-        const headers: Record<string, string> = {}
-        propagator.inject(trace.setSpan(ROOT_CONTEXT, span), headers, defaultTextMapSetter)
-        return headers.traceparent
-      }
     },
-    operation(operation: 'sync' | 'recovery' | 'pairing' | 'signaling' | 'agent') {
+    operation(operation: 'sync' | 'recovery' | 'signaling' | 'agent') {
       const start = performance.now()
       const span = tracer?.startSpan('habit.' + operation)
       running.add(1, { operation })

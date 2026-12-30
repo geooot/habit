@@ -38,13 +38,13 @@ async function collector(t: TestContext) {
 
 test('OTLP exports service load and failures without request or peer secrets', async (t) => {
   const { telemetry, payloads } = await collector(t)
-  const server = await listen({ telemetry, roomTtlMs: 50, storageSocket: '/missing-habit-test/storage.sock' })
+  const server = await listen({ telemetry, roomTtlMs: 50 })
   try {
     const missing = await fetch(server.url + '/private-secret?key=query-secret', {
       headers: { authorization: 'Bearer header-secret' },
     })
     assert.equal(missing.status, 404)
-    assert.equal((await fetch(server.url + '/api/storage/status')).status, 503)
+    assert.equal((await fetch(server.url + '/api/storage/status')).status, 404)
     const ws = new WebSocket(server.url.replace('http:', 'ws:') + '/signal/secret-room-12345678')
     await once(ws, 'close')
   } finally {
@@ -58,7 +58,7 @@ test('OTLP exports service load and failures without request or peer secrets', a
     assert.match(body, /habit-server/)
     assert.doesNotMatch(body, /secret|missing-habit-test/)
     assert.match(body, /timeout/)
-    assert.match(body, /503/)
+    assert.match(body, /404/)
   }
   assert.match(traces, /GET other/)
   assert.match(traces, /habit.signaling/)

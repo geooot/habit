@@ -11,8 +11,6 @@ export type Installation = {
   pending: string[]
   automatic: boolean
   lastSync?: string
-  // Local owner metadata for reconciling interrupted hosted enrollment.
-  hostedPeerId?: string
   peerSync?: Record<string, string>
 }
 export type Persist = (value: Installation) => Promise<void>

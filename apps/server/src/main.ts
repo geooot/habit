@@ -5,7 +5,6 @@ const telemetry = await startTelemetry('habit-server')
 const service = await listen({
   telemetry,
   host: process.env.HOST,
-  storageSocket: process.env.HABIT_STORAGE_SOCKET,
   port: Number(process.env.PORT ?? 8787),
   origin: process.env.ORIGIN,
 })

@@ -5,7 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, rm, readFile, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -107,7 +107,7 @@ test(
       assert.match(await cmd.innerText(), /--server 'https:\/\/habit.example'$/)
       await address.fill(server.url)
       await setup.getByLabel('Installation').selectOption('nixos')
-      assert.match(await cmd.innerText(), /habit-peer .*--access sync/)
+      assert.match(await cmd.innerText(), /habit-peer .*storage pair/)
       await setup.getByLabel('Installation').selectOption('installed')
       assert.equal(await cmd.innerText(), "habit storage --server '" + server.url + "'")
       await button('I have a code').click()
@@ -220,7 +220,7 @@ test(
       }
       const due = async () => JSON.parse(await command('Laptop', 'due').result()).daily[0]
       assert.equal((await due()).score, 0)
-      const restarted = command('Homelab', 'serve')
+      const restarted = command('Homelab', 'storage', 'serve', '--all')
       assert.equal(await restarted.wait(/Listening as (\S+)/), id)
       await command('Laptop', 'sync', '--peer', id).result()
       const task = await due()
@@ -268,9 +268,57 @@ test(
       await owner.getByText(/Owner ·/).waitFor()
       assert.equal(await owner.locator('.device-row').count(), 0)
       assert.equal(await owner.getByText(ownerId, { exact: false }).count(), 0)
-      await phone.close()
+      // Restore creates a new account. Pair it without interrupting the old account's listener.
+      const peer = (...args: string[]) => command('Homelab', ...args)
+      await peer('profile', 'create', 'family').result()
+      await peer('profile', 'switch', 'family').result()
+      assert.match(await peer('profile', 'list').result(), /\* family/)
+      assert.equal(JSON.parse(await peer('storage', 'status').result()).paired, false)
+      const family = peer('storage', 'pair', '--server', server.url)
+      await press('Storage peers')
+      await press('I have a code')
+      await owner.getByLabel('Storage peer code').fill(await family.wait(/Device code (\S+)/))
+      await press('Review storage peer')
+      const comparison = await family.wait(/Compare on both devices: (.+)\nMatch\? Type yes to pair/)
+      assert.equal(await owner.getByLabel('Verification').innerText(), comparison)
+      family.child.stdin.write('yes\n')
+      await press('Match and approve')
+      await family.result()
+      await restarted.wait(/Serving storage profile family/)
+      await press('Check connection')
+      await owner.getByText('Storage is ready').waitFor()
+      await press('Done')
+      await owner
+        .locator('.device-row')
+        .getByText(/Last sync/)
+        .waitFor()
+      const familyStatus = JSON.parse(await peer('storage', 'status').result())
+      assert.ok(familyStatus.lastSync)
+      assert.notEqual(familyStatus.deviceId, id)
+      assert.equal(JSON.parse(await peer('--profile', 'default', 'storage', 'status').result()).deviceId, id)
+      assert.match(await peer('profile', 'create', '../bad').result(1), /Names allow/)
+      await peer('profile', 'switch', 'default').result()
       restarted.child.kill()
       await restarted.done
+      const broken = join(folder, 'profiles', 'broken', 'storage')
+      await mkdir(broken, { recursive: true, mode: 0o700 })
+      await writeFile(join(broken, 'profile.blob'), 'keep this file')
+      const all = peer('storage', 'serve', '--all')
+      await all.wait(new RegExp('Listening as ' + id))
+      await all.wait(new RegExp('Listening as ' + familyStatus.deviceId))
+      await all.wait(/Cannot serve profile broken: Missing profile key/)
+      assert.equal(await readFile(join(broken, 'profile.blob'), 'utf8'), 'keep this file')
+      await assert.rejects(stat(join(broken, 'local.key')), { code: 'ENOENT' })
+      all.child.kill()
+      await all.done
+      // Simulate the previous Nix enrollment layout without changing either key or identity.
+      await rename(join(folder, 'profiles', 'family', 'storage'), join(folder, 'hosted'))
+      const legacy = peer('storage', 'serve', '--all')
+      await legacy.wait(/Serving storage profile hosted/)
+      await legacy.wait(new RegExp('Listening as ' + familyStatus.deviceId))
+      legacy.child.kill()
+      await legacy.done
+      await phone.close()
       const revoked = await openStore(folder)
       try {
         const { profile } = revoked.data!.state
@@ -796,169 +844,5 @@ test(
       ).status,
       401,
     )
-  },
-)
-
-test(
-  'private site reserves one sync-only peer, resumes after restart and restores an offline change',
-  { timeout: 65000 },
-  async (t) => {
-    const dir = await mkdtemp(join(tmpdir(), 'habit-site-'))
-    const socket = join(dir, 'storage.sock')
-    const server = await listen({ storageSocket: socket })
-    const browser = await chromium.launch({
-      executablePath: process.env.CHROME,
-      channel: process.env.CHROME ? undefined : 'chrome',
-    })
-    const api = server.url + '/api/storage/'
-    const status = async () => fetch(api + 'status')
-    const start = async (existing = false) => {
-      const proc = spawn(process.execPath, [
-        'dist/main.js',
-        '--dir',
-        dir,
-        'storage-host',
-        ...(existing ? [] : ['--server', server.url]),
-        '--socket',
-        socket,
-      ])
-      let output = ''
-      proc.stderr.on('data', (chunk) => (output += chunk))
-      const done = once(proc, 'close')
-      const stop = async () => {
-        proc.kill()
-        await done
-      }
-      t.after(stop)
-      for (let i = 0; i < 100; i++) {
-        if ((await status()).ok) return stop
-        if (proc.exitCode !== null) break
-        await delay(50)
-      }
-      throw new Error('Hosted peer did not start ' + output)
-    }
-    t.after(async () => {
-      await browser.close()
-      await server.close()
-    })
-    assert.equal((await status()).status, 503)
-    const empty = spawn(process.execPath, ['dist/main.js', '--dir', dir, 'storage-host', '--socket', socket])
-    let error = ''
-    empty.stderr.on('data', (chunk) => (error += chunk))
-    assert.equal((await once(empty, 'close'))[0], 1)
-    assert.match(error, /requires an existing paired profile/)
-    const stop = await start()
-    const { enrollment } = await import('@habit/client')
-    const owner = (await enrollment('Owner', 'edit')).public
-    const body = JSON.stringify({
-      accountId: crypto.randomUUID(),
-      ownerId: owner.deviceId,
-      signing: owner.signing,
-    })
-    function reserve(origin = server.url) {
-      return fetch(api + 'pairings', {
-        method: 'POST',
-        headers: { origin, 'Content-Type': 'application/json' },
-        body,
-      })
-    }
-    assert.equal((await reserve('https://other.example')).status, 403)
-    const claims = await Promise.all([reserve(), reserve()])
-    assert.deepEqual(claims.map((r) => r.status).sort(), [201, 409])
-    const { token } = await claims.find((r) => r.ok)!.json()
-    const cancel = (value: string) =>
-      fetch(api + 'pairings/current', {
-        method: 'DELETE',
-        headers: { origin: server.url, 'Content-Type': 'application/json', Authorization: 'Bearer ' + value },
-      })
-    assert.equal((await cancel('wrong')).status, 403)
-    assert.equal((await cancel(token)).status, 204)
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
-    page.setDefaultTimeout(10000)
-    const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
-    await page.goto(server.url)
-    await click('Start fresh')
-    await click('Skip and set up manually')
-    await click('Create goal')
-    await page.getByLabel('Goal name').fill('Hosted walk')
-    await click('Create goal')
-    await click('Settings')
-    await click('Storage peers')
-    await click('Set up my own storage peer')
-    await page.getByLabel('Setup command').waitFor()
-    await click('Back')
-    // An unrelated request in the rendezvous room must never be silently approved.
-    await page.route(
-      '**/api/storage/pairings',
-      async (route) => {
-        const response = await route.fetch()
-        const reservation = await response.json()
-        reservation.peer.deviceId = crypto.randomUUID()
-        await route.fulfill({ response, json: reservation })
-      },
-      { times: 1 },
-    )
-    await click('Pair with this site')
-    await page
-      .getByText(/does not match the site/)
-      .first()
-      .waitFor()
-    assert.equal((await (await status()).json()).status, 'available')
-    assert.equal(await page.locator('.device-row').count(), 0)
-    await click('Pair with this site')
-    try {
-      await page.getByText('Storage is ready').waitFor()
-    } catch (error) {
-      console.error(await page.getByRole('dialog').innerText())
-      throw error
-    }
-    const { deviceId } = await (await status()).json()
-    assert.ok(deviceId)
-    assert.equal((await reserve()).status, 409)
-    await click('View recovery key')
-    const key = await page.locator('code[aria-label="Recovery key"]').innerText()
-    assert.equal(await page.locator('code[aria-label="Storage peer ID"]').innerText(), deviceId)
-    await click('Done')
-    await page.getByRole('switch').click()
-    await page.locator('input[role=switch]:not(:checked):enabled').waitFor()
-    await click('Day')
-    await page.context().setOffline(true)
-    await click('Add one to Hosted walk')
-    await page.getByText('1 of 1 · Done').waitFor()
-    await page.context().setOffline(false)
-    await click('Settings')
-    await click('Sync now')
-    await page.getByText('Synced with device').waitFor()
-    await stop()
-    const store = await openStore(dir)
-    try {
-      const { profile, peer } = store.data!.state
-      assert.equal(profile.secret, undefined)
-      assert.equal(profile.receiving, undefined)
-      assert.ok(!JSON.stringify(peer).includes('Hosted walk'))
-    } finally {
-      store.close()
-    }
-    const finish = await start(true)
-    assert.equal((await (await status()).json()).deviceId, deviceId)
-    assert.equal((await reserve()).status, 409)
-    await click('Storage peers')
-    await click('Check connection')
-    await page.getByText('Storage is ready').waitFor()
-    await click('Done')
-    await click('Reset Habit')
-    await click('Delete local data')
-    await click('Sync or restore')
-    await click('Import from storage peer')
-    await page.getByLabel('Storage peer ID').fill(deviceId)
-    await page.getByLabel('Recovery key').fill(key)
-    await click('Check backup')
-    await click('Replace and restore')
-    await page.getByText('1 of 1 · Done').waitFor()
-    await click('Settings')
-    await click('Storage peers')
-    await page.getByText(/already in use/).waitFor()
-    await finish()
-    await rm(dir, { recursive: true, force: true })
   },
 )

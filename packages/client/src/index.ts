@@ -147,9 +147,6 @@ export {
   type Access,
   type Enrollment,
   type Review,
-  type HostedOwner,
-  type HostedReservation,
-  sameSigningKey,
 } from './pairing.ts'
 export { newRecoveryKey, maxBackupBytes } from './sealed.ts'
 export { exportBackup, readBackup, verifiedArchive, type Restore } from './backup.ts'

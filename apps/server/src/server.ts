@@ -1,6 +1,5 @@
 import { websocketTraffic } from './websocket.ts'
 import type { Telemetry } from '@habit/telemetry'
-import { storageRequest } from './storage.ts'
 import { agentGuide } from './llms.ts'
 import { agentRelay } from './agents.ts'
 import { once } from 'node:events'
@@ -28,7 +27,6 @@ type Options = {
   port?: number
   origin?: string
   webRoot?: string
-  storageSocket?: string
   maxRooms?: number
   roomTtlMs?: number
   attemptsPerMinute?: number
@@ -76,7 +74,6 @@ export async function listen({
   port = 0,
   telemetry,
   origin,
-  storageSocket,
   webRoot = fileURLToPath(new URL('../../web/dist/', import.meta.url)),
   maxRooms = 64,
   roomTtlMs = 120_000,
@@ -103,13 +100,11 @@ export async function listen({
 
   const agents = agentRelay(maxRooms, agentPairMs, agentSessionMs, telemetry)
   const server = createServer(async (req, res) => {
-    const traceparent = telemetry?.request(req, res, 'public')
+    telemetry?.request(req, res)
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('Content-Security-Policy', policy(req.headers.host))
-    if (req.url?.startsWith('/api/storage/'))
-      return storageRequest(req, res, storageSocket, origin ?? 'http://' + req.headers.host, traceparent)
     if (req.url === '/mcp') {
       if (
         req.headers.origin !== undefined &&

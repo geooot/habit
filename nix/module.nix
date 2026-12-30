@@ -2,9 +2,6 @@
 
 let
   cfg = config.services.habit;
-  hosted = cfg.storagePeer.hosted.enable;
-  reuse = cfg.storagePeer.hosted.useExistingProfile;
-  socket = "/run/habit-peer/storage.sock";
   hardening = {
     Restart = "on-failure";
     RestartSec = 5;
@@ -46,20 +43,9 @@ in
     };
 
     storagePeer.enable = lib.mkEnableOption "a sync-only Habit storage peer";
-    storagePeer.hosted.enable = lib.mkEnableOption "the site's storage peer API";
-    storagePeer.hosted.useExistingProfile = lib.mkEnableOption "hosting the paired standalone profile in place, with enrollment disabled";
   };
 
   config = lib.mkMerge [
-    (lib.mkIf hosted {
-      assertions = [
-        {
-          assertion = cfg.enable && cfg.storagePeer.enable && (reuse || cfg.origin != null);
-          message = "Habit hosted storage requires both services and either an existing profile or an HTTPS origin.";
-        }
-      ];
-    })
-
     (lib.mkIf cfg.enable {
       systemd.services.habit = {
         description = "Habit web and signaling server";
@@ -72,9 +58,6 @@ in
         }
         // lib.optionalAttrs (cfg.origin != null) {
           ORIGIN = cfg.origin;
-        }
-        // lib.optionalAttrs hosted {
-          HABIT_STORAGE_SOCKET = socket;
         };
 
         serviceConfig =
@@ -85,7 +68,6 @@ in
             StateDirectory = "habit";
             WorkingDirectory = "/var/lib/habit";
           }
-          // lib.optionalAttrs hosted { SupplementaryGroups = [ "habit-peer" ]; }
           // lib.optionalAttrs (cfg.environmentFile != null) {
             EnvironmentFile = cfg.environmentFile;
           };
@@ -107,23 +89,12 @@ in
         wantedBy = [ "multi-user.target" ];
         after = [ "network-online.target" ] ++ lib.optional cfg.enable "habit.service";
         wants = [ "network-online.target" ];
-        unitConfig.ConditionPathExists =
-          if hosted && !reuse then "!/var/lib/habit-peer/profile.blob" else "/var/lib/habit-peer/profile.blob";
         serviceConfig = hardening // {
           User = "habit-peer";
           Group = "habit-peer";
           StateDirectory = "habit-peer";
           WorkingDirectory = "/var/lib/habit-peer";
-          ExecStart =
-            if hosted && reuse then
-              "${cfg.package}/bin/habit --dir /var/lib/habit-peer storage-host --socket ${socket}"
-            else if hosted then
-              "${cfg.package}/bin/habit --dir /var/lib/habit-peer/hosted storage-host --server ${toString cfg.origin} --socket ${socket}"
-            else
-              "${cfg.package}/bin/habit --dir /var/lib/habit-peer serve";
-        } // lib.optionalAttrs hosted {
-          RuntimeDirectory = "habit-peer";
-          RuntimeDirectoryMode = "0750";
+          ExecStart = "${cfg.package}/bin/habit --dir /var/lib/habit-peer storage serve --all";
         };
       };
     })
