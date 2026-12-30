@@ -686,6 +686,58 @@ test('home screen setup is optional, uses each browser prompt once and hides in 
   assert.equal(await install.count(), 0)
 })
 
+test('sheets scale the visible background evenly below the status bar', async (t) => {
+  const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
+  t.after(() => server.close())
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROME,
+    channel: process.env.CHROME ? undefined : 'chrome',
+  })
+  t.after(() => browser.close())
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    reducedMotion: 'no-preference',
+  })
+  page.setDefaultTimeout(4500)
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 59, bottom: 34 } })
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await page.goto(server.resolvedUrls!.local[0])
+  async function checkSheet(name: string) {
+    const scroll = await page.evaluate(() => window.scrollY)
+    await click(name)
+    await page.locator('dialog[open]').waitFor()
+    const background = await page.locator('main').evaluate(async (el) => {
+      await Promise.all(el.getAnimations().map((animation) => animation.finished))
+      const style = getComputedStyle(el)
+      const scale = new DOMMatrix(style.transform)
+      return {
+        x: scale.a,
+        y: scale.d,
+        top: el.getBoundingClientRect().top + window.scrollY * scale.d,
+        clip: style.clipPath,
+      }
+    })
+    assert.equal(background.x, background.y)
+    assert.ok(background.x < 1)
+    assert.ok(Math.abs(background.top - 59) < 1)
+    assert.match(background.clip, /round 28px/)
+    await click('Close')
+    await page.locator('dialog[open]').waitFor({ state: 'hidden' })
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('main')!).transform === 'none')
+    assert.equal(await page.evaluate(() => window.scrollY), scroll)
+  }
+  await checkSheet('Sync or restore')
+  await click('Start fresh')
+  await click('Skip and set up manually')
+  await click('Settings')
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  assert.ok(await page.evaluate(() => window.scrollY > 0))
+  await checkSheet('Import backup file')
+})
+
 test('native focus and keyboard dismissal do not scroll or resize a sliding sheet', async (t) => {
   const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
   t.after(() => server.close())
@@ -738,6 +790,7 @@ test('native focus and keyboard dismissal do not scroll or resize a sliding shee
   await click('Create goal')
   await openSheet('Choose icon')
   await click('Close')
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.focused')!).transform === 'none')
   const keyboard = () =>
     page.evaluate(() => {
       Object.defineProperty(visualViewport!, 'height', { value: 510, configurable: true })

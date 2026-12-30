@@ -231,6 +231,16 @@ export function App(props: {
   )
   onSettled(fitViewport)
   onSettled(() => {
+    // Anchor the background animation to the visible page, even deep in a form.
+    function anchorSheet(event: Event) {
+      if (event.target instanceof HTMLDialogElement && !event.target.open) {
+        document.documentElement.style.setProperty('--sheet-scroll', Math.max(0, window.scrollY) + 'px')
+      }
+    }
+    document.addEventListener('beforetoggle', anchorSheet, true)
+    return () => document.removeEventListener('beforetoggle', anchorSheet, true)
+  })
+  onSettled(() => {
     const check = () => refreshDate()
     const interval = window.setInterval(check, 15000)
     document.addEventListener('visibilitychange', check)
