@@ -656,6 +656,7 @@ test(
     await click('Replace and restore')
     await page.getByText('1 of 1 · Done').waitFor()
     await click('Settings')
+    await page.getByText('This device', { exact: true }).click()
     await page.getByText(/Owner ·/).waitFor()
     await click('Recovery key')
     assert.notEqual(await sheet.locator('code').first().innerText(), secret)

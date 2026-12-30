@@ -30,10 +30,12 @@ export async function connect(
   initiator: boolean,
   signal?: AbortSignal,
   timeout = 20000,
+  onListening?: () => void,
 ): Promise<Channel> {
   signal?.throwIfAborted()
   const url = endpoint(server, room)
   const socket = new WebSocket(url)
+  if (onListening) socket.addEventListener('open', onListening, { once: true })
   const pc = new RTCPeerConnection({ iceServers: [] })
   const pending = Promise.withResolvers<Channel>()
   let waiting: ReturnType<typeof Promise.withResolvers<string>> | undefined

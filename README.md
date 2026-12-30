@@ -39,8 +39,8 @@ Items in a goal have independent progress and share a target and metric definiti
 
 Connect both clients to the same signaling server. A desktop can use localhost while the phone uses the server's Tailscale HTTPS address. Keep using each device's original address so its browser can find the same local records and keys. Only the owner can approve new installations.
 
-1. In a fresh second browser profile, choose **Sync an existing setup**. If you already finished setup, open Settings and choose **Join an existing account**. A profile with local edits cannot join another account.
-2. On the owner device, open **Settings → Scan QR code** and point the camera at the joining device. Camera images stay local. You can also type the device code and choose **Review device**.
+1. In a fresh second browser profile, choose **Sync an existing setup**. If you already finished setup, choose **Settings → Connections → Pair a device → Join an existing account**. A profile with local edits cannot join another account.
+2. On the owner device, open **Settings → Connections → Pair a device → Scan QR code** and point the camera at the joining device. Camera images stay local. You can also type the device code and choose **Review device**.
 3. Check the requested access and compare the verification text on both displays. Approve on both devices only if the full text matches. The first sync starts immediately.
 4. Leave **Automatic sync** on in both browsers. When Settings shows **Connected**, edits and undo sync immediately over the open WebRTC channel. You can return to Day on both devices.
 
@@ -56,13 +56,17 @@ Automatic sync reconnects visible browsers and checks for missed changes on laun
 
 ## Pair the CLI or a storage peer
 
+On a private site with [hosted storage enabled](nix/README.md#hosted-storage-on-a-private-site), choose **Settings → Connections → Storage peers → Pair with this site**. Wait for **Storage is ready**, then save the recovery key and full peer ID outside Habit. The site can store one account. Anyone who can reach it can claim an empty peer. Pairing gives the peer sync-only access.
+
+For a separate machine, choose **Set up my own storage peer**. Sites without hosted storage open manual setup directly.
+
 Run each command from the checkout. Use separate private directories owned by your user. The CLI creates a missing directory with mode 0700. Keep the directory outside the repository.
 
 ```sh
 pnpm habit storage --server http://127.0.0.1:8787 --label Homelab
 ```
 
-On the owner device, choose **Settings → Storage peers → Set up storage peer**. Pick the installation type and run the command on the machine that will store the encrypted copy. On a different machine, use an HTTPS address for the same signaling service. Wide terminals show a QR code alongside the device code. Choose **I have a code**, scan or type the code, then compare the verification text before approving in both places. The storage setup flow rejects requests for read or edit access.
+On the owner device, open **Settings → Connections → Storage peers**. Pick the installation type in manual setup and run the command on the machine that will store the encrypted copy. On a different machine, use an HTTPS address for the same signaling service. Wide terminals show a QR code alongside the device code. Choose **I have a code**, scan or type the code, then compare the verification text before approving in both places. The storage setup flow rejects requests for read or edit access.
 
 The `storage` command pairs with sync-only access and starts serving immediately. Leave it running. It uses a separate profile at `~/.local/share/habit-storage`. Run `pnpm habit storage` again to resume that profile. Use `--dir` to select a different private folder. For a managed service follow the [NixOS guide](nix/README.md). Once the peer is listening, choose **Check connection**, then **View recovery key** and save the key and full peer ID.
 
@@ -90,7 +94,7 @@ Use a scheduled date for your own goal. Logging and reading work offline. The CL
 
 Choose **Start fresh** and copy the setup prompt to a trusted agent. It points to [the connection guide](apps/server/src/llms.ts) at `/llms.txt` on this Habit server. The guide includes the full MCP URL using `ORIGIN` when configured, otherwise the validated request host with HTTP for loopback and HTTPS elsewhere. The prompt includes the MCP URL and a temporary bearer code. Paste it only into a trusted agent because the code may remain in chat history.
 
-1. Choose **Start fresh** or open **Settings → Agent access → Get pairing code** on the owner browser.
+1. Choose **Start fresh** or open **Settings → Connections → Agent access → Get pairing code** on the owner browser.
 2. Select **Copy setup prompt** and paste it into your agent. An agent that can use Streamable HTTP MCP directly can connect from the prompt. For clients requiring manual configuration, Settings also shows the endpoint and bearer token under **Manual MCP setup**. Use HTTPS or same-machine loopback. The agent must be able to reach this server.
 3. Return to the same browser and approve the bottom sheet within 30 minutes of generating the code. Closing or reloading Habit preserves the code and any pending approval. The client name is self-reported. Each code authorizes one MCP session. Both the bearer code and the session header are required after initialization.
 4. Agree on goals with the agent and check the results in Day. You can close Habit and keep prompting the same MCP session from your phone. Reopen Habit in the original browser to apply queued changes. Select **Disconnect** above the navigation bar or disconnect in Settings when finished. Access ends 30 minutes after approval. Disconnect, expiry or server restart discards pending work.

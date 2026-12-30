@@ -1,5 +1,6 @@
 import { createSignal, onSettled, Show } from 'solid-js'
 import { endpoint, type Member } from '@habit/client'
+import { storageStatus, type SiteStorage } from './hosted'
 import { Icon } from './Icon'
 import { PairDevice } from './PairDevice'
 import type { SyncController } from './sync'
@@ -9,7 +10,47 @@ const headings = ['Start the peer', 'Pair the device', 'Check the connection', '
 
 export function StorageSetup(props: { sync: SyncController; close: (showKey: boolean) => void }) {
   const sync = props.sync
-  const [step, setStep] = createSignal(0)
+  const [step, setStep] = createSignal(-1)
+  const [site, setSite] = createSignal<SiteStorage>()
+  const profile = () => sync.current()?.profile
+  const owner = () => profile()?.deviceId === profile()?.ownerId
+  const discovery = new AbortController()
+  const [hosted, setHosted] = createSignal(false)
+  function existing() {
+    const status = site()
+    if (status?.status === 'paired')
+      return profile()?.members.find(
+        (m) =>
+          m.device.deviceId === status.deviceId &&
+          !m.device.revokedAt &&
+          !m.device.capabilities.includes('decrypt'),
+      )
+  }
+  function incomplete() {
+    const id = sync.current()?.hostedPeerId
+    if (site()?.status === 'available' && id)
+      return profile()?.members.find((m) => m.device.deviceId === id && !m.device.revokedAt)
+  }
+  async function discover() {
+    const result = await storageStatus(discovery.signal)
+    if (discovery.signal.aborted) return
+    setSite(result)
+    if (result.status === 'disabled' && owner() && step() === -1) go(0)
+  }
+  async function connectSite() {
+    setError('')
+    setHosted(true)
+    const target = existing() ?? (await sync.pair({ hosted: true }))
+    if (discovery.signal.aborted) return
+    if (!target) {
+      setError(sync.message() || 'Pairing failed. Try again.')
+      await discover()
+      return
+    }
+    setPeer(target)
+    setSite({ status: 'paired', deviceId: target.device.deviceId })
+    await check(target)
+  }
   const [host, setHost] = createSignal<Host>('project')
   const [notice, setNotice] = createSignal('')
   const [error, setError] = createSignal('')
@@ -36,7 +77,9 @@ export function StorageSetup(props: { sync: SyncController; close: (showKey: boo
   const local = () => server() && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(address()).hostname)
   onSettled(() => {
     dialog.showModal()
+    if (owner()) void discover()
     return () => {
+      discovery.abort()
       if (checking() || sync.busy() === 'Pairing') sync.cancel()
     }
   })
@@ -53,9 +96,8 @@ export function StorageSetup(props: { sync: SyncController; close: (showKey: boo
       setNotice('Select the command and copy it manually.')
     }
   }
-  async function check() {
-    const target = peer()
-    if (!target || sync.busy()) return
+  async function check(target = peer()) {
+    if (!target) return
     setChecking(true)
     setError('')
     const success = await sync.sync(target.device.deviceId)
@@ -77,18 +119,107 @@ export function StorageSetup(props: { sync: SyncController; close: (showKey: boo
       <div class="panel backup-panel storage-setup">
         <div class="handle" />
         <div class="split">
-          <h2 id="storage-title">Set up storage peer</h2>
+          <h2 id="storage-title">{step() === -1 || hosted() ? 'Storage peers' : 'Set up storage peer'}</h2>
           <button class="link" aria-label="Close" onClick={() => dialog.close()}>
             <Icon name="close" />
           </button>
         </div>
-        <div class="storage-steps" aria-hidden="true">
-          {[0, 1, 2, 3].map((i) => (
-            <span class={step() >= i ? 'reached' : ''} />
-          ))}
-        </div>
+        <Show when={step() >= 0 && !hosted()}>
+          <div class="storage-steps" aria-hidden="true">
+            {[0, 1, 2, 3].map((i) => (
+              <span class={step() >= i ? 'reached' : ''} />
+            ))}
+          </div>
+        </Show>
         <div class="backup-body">
-          <h3 aria-live="polite">{headings[step()]}</h3>
+          <Show when={step() >= 0}>
+            <h3 aria-live="polite">{headings[step()]}</h3>
+          </Show>
+          <Show when={step() === -1}>
+            <Show
+              when={owner()}
+              fallback={
+                <p>
+                  Set up storage on the owner device. You can sync with paired storage peers from Settings.
+                </p>
+              }
+            >
+              <Show when={site()} fallback={<p role="status">Checking this site for storage…</p>}>
+                {(result) => (
+                  <>
+                    <div class="storage-host">
+                      <Icon name="lock" size={42} />
+                      <div>
+                        <h3>{location.host}</h3>
+                        <small>Hosted by this site</small>
+                      </div>
+                    </div>
+                    <p>
+                      Keep an encrypted copy here so your devices can sync at different times. The storage
+                      peer can’t read your habits.
+                    </p>
+                    <Show when={result().status === 'paired' && !existing()}>
+                      <p>This site’s storage peer is already in use.</p>
+                    </Show>
+                    <Show when={result().status === 'busy'}>
+                      <p>Another pairing is in progress. Try again shortly.</p>
+                    </Show>
+                    <Show when={result().status === 'unavailable'}>
+                      <p role="status">Site storage is unavailable. Check your connection and try again.</p>
+                    </Show>
+                    <Show when={incomplete()}>
+                      {(entry) => (
+                        <p role="alert">
+                          This site no longer has the paired copy. Revoke {entry().label} (
+                          {entry().device.deviceId.slice(0, 8)}) in Connections before pairing again.
+                        </p>
+                      )}
+                    </Show>
+                    <Show when={(result().status === 'available' && !incomplete()) || existing()}>
+                      <button
+                        class="primary"
+                        disabled={!!sync.busy() || checking()}
+                        onClick={() => void connectSite()}
+                      >
+                        {checking()
+                          ? 'Checking connection…'
+                          : sync.busy() === 'Pairing'
+                            ? 'Pairing…'
+                            : existing()
+                              ? 'Check connection'
+                              : 'Pair with this site'}
+                      </button>
+                    </Show>
+                    <Show when={result().status === 'unavailable' || result().status === 'busy'}>
+                      <button class="ghost" onClick={() => void discover()}>
+                        Try again
+                      </button>
+                    </Show>
+                  </>
+                )}
+              </Show>
+              <Show
+                when={!sync.busy() && site()}
+                fallback={
+                  <Show when={sync.busy()}>
+                    <button class="link" onClick={sync.cancel}>
+                      Cancel
+                    </button>
+                  </Show>
+                }
+              >
+                <button
+                  class="link"
+                  onClick={() => {
+                    setHosted(false)
+                    go(0)
+                  }}
+                >
+                  Set up my own storage peer
+                </button>
+              </Show>
+            </Show>
+          </Show>
           <Show when={step() === 0}>
             <p>
               On a computer you can leave running, open a terminal and run this command. Keep the terminal
@@ -242,6 +373,11 @@ export function StorageSetup(props: { sync: SyncController; close: (showKey: boo
           <button class="primary" onClick={() => go(1)}>
             I have a code
           </button>
+          <Show when={site()?.status !== 'disabled'}>
+            <button class="link" onClick={() => go(-1)}>
+              Back
+            </button>
+          </Show>
         </Show>
         <Show when={step() === 1}>
           <Show when={sync.approval()}>

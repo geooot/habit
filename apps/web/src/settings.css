@@ -48,7 +48,7 @@
   height: 24px;
   accent-color: var(--purple);
 }
-.settings-main .device-row {
+.settings-main * + .device-row {
   border-top: 1px solid var(--line);
   padding-top: 12px;
 }
@@ -146,4 +146,88 @@
 .agent-panel input {
   font-family: ui-monospace, monospace;
   font-size: 14px;
+}
+
+.settings-layout {
+  padding-top: 10px;
+  row-gap: 22px;
+}
+.settings-layout,
+.settings-layout > div,
+.settings-layout section {
+  display: grid;
+  min-width: 0;
+}
+.settings-layout > div {
+  gap: 22px;
+}
+.settings-layout section {
+  gap: 9px;
+}
+.settings-layout section > :is(h2, .sub),
+.settings-layout > div > .sub {
+  margin-inline: 4px;
+}
+.settings-layout :is(small, .sub) {
+  line-height: 1.45;
+}
+.settings-list {
+  padding-inline: 16px;
+}
+.settings-list button {
+  width: 100%;
+  min-height: 52px;
+  text-align: left;
+  font-weight: 550;
+  gap: 8px;
+  justify-content: space-between;
+}
+.settings-list button + button {
+  border-top: 1px solid var(--line);
+}
+.settings-list svg {
+  color: var(--sub);
+}
+.settings-list small {
+  margin-left: auto;
+}
+.settings-layout .sync-status label {
+  margin: 0;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.sync-status strong + small,
+.settings-layout details small {
+  margin-top: 4px;
+}
+.settings-layout .sync-action,
+.settings-layout .sync-message {
+  margin: 0;
+  padding-block: 10px;
+}
+.settings-layout summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.connection-panel .box {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  overflow: visible;
+  min-width: 0;
+}
+.connection-panel form :is(label, .wide) {
+  margin: 0;
+}
+.storage-host {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.storage-host svg {
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--tint);
+  color: var(--purple);
 }

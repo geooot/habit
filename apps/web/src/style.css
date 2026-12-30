@@ -1077,9 +1077,6 @@ footer button,
   .goal-list .row:before {
     display: none;
   }
-  .settings-main .panes > div > .section:first-child {
-    margin-top: 0;
-  }
   .column {
     height: 148px;
   }

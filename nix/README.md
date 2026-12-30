@@ -44,7 +44,36 @@ The web process runs as a dynamic user. Its environment uses `HOST`, `PORT` and 
 
 Signaling pairs exactly two sockets and forwards one offer and one answer, including ICE candidates in the session descriptions. It retains no journal or messages on disk. Rooms expire after two minutes waiting or two minutes from matching. At most 64 rooms, 240 WebSocket attempts per minute across the instance and 64 KiB per message are allowed. The peers still need a direct network path for WebRTC. HTTPS connectivity alone does not guarantee this. Test the actual devices and networks before relying on sync.
 
-## Optional always-on storage peer
+## Hosted storage on a private site
+
+Use this mode for one account on a trusted network. **Anyone who can reach the site can claim an unpaired peer.** There is no login. Keep the site private, then pair it from the owner browser as soon as the service starts.
+
+```nix
+{
+  services.habit = {
+    enable = true;
+    origin = "https://habit.example";
+    storagePeer.enable = true;
+    storagePeer.hosted.enable = true;
+  };
+}
+```
+
+The host must be able to reach its own HTTPS origin and the other devices over WebRTC. Forward the whole site as above, including `/api/storage/` with its original Origin, Content-Type and Authorization headers. Habit forwards only storage status, reservation and cancellation requests to `/run/habit-peer/storage.sock`. No extra public port is needed. The web service can use the socket while only the peer account can open the private profile.
+
+Choose **Settings → Connections → Storage peers → Pair with this site**. Wait for the connection check, then save the recovery key and full peer ID separately. If the first exchange is interrupted, reopen Storage peers and use **Check connection**. If the peer is still empty and Habit reports incomplete membership, revoke that entry in Connections before retrying.
+
+Hosted mode starts without an enrolled profile and resumes from `/var/lib/habit-peer/hosted`. An existing standalone `/var/lib/habit-peer/profile.blob` prevents hosted mode from starting. To switch modes, stop `habit-peer.service` and preserve the old profile and its matching `local.key` together in a private archive outside the service directory. Keep the existing mode if you need the original peer to keep serving.
+
+Disabling hosted mode removes the API and preserves the hosted files. Re-enabling it resumes the same account. Revoking the peer or restoring into a new account does not free the slot. To deliberately start over, first verify a separate backup, stop the peer, archive the entire hosted directory elsewhere with its permissions intact, then restart the service and pair the new owner. No browser action can clear the hosted store.
+
+### Host an existing standalone peer
+
+If the machine already runs a paired sync-only peer, keep both services enabled and set `services.habit.storagePeer.hosted.enable = true;` and `services.habit.storagePeer.hosted.useExistingProfile = true;`. This runs a single peer against the original `/var/lib/habit-peer` directory, preserving the account, device ID, encrypted copy and saved signaling origin. No new site-wide origin setting is needed. A missing profile prevents startup. This mode never allocates a new account.
+
+Use **Storage peers → Check connection** on the original owner device. To return to standalone operation, turn off hosted mode. On hosts with a public reverse proxy and a separate private URL, block `/api/storage/*` on the public proxy to keep peer discovery private.
+
+## Standalone storage peer
 
 Add `services.habit.storagePeer.enable = true;` to the host module to create the separate `habit-peer` account, private directory and systemd unit. It can run independently of the web server. The unit waits for an enrolled profile. After applying the host configuration, pair it interactively with a trusted device.
 

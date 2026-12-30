@@ -7,6 +7,7 @@ export function PairDevice(props: {
   sync: SyncController
   storage?: boolean
   paired?: (device: Member) => void
+  joined?: () => void
   failed?: (message: string) => void
 }) {
   const sync = props.sync
@@ -71,7 +72,10 @@ export function PairDevice(props: {
             class="link wide"
             disabled={!!sync.busy()}
             type="button"
-            onClick={() => void sync.request()}
+            onClick={async () => {
+              if (await sync.request()) props.joined?.()
+              else props.failed?.(sync.message())
+            }}
           >
             Join an existing account
           </button>

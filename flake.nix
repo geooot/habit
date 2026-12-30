@@ -40,7 +40,7 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          evaluate =
+          configuration =
             settings:
             (nixpkgs.lib.nixosSystem {
               inherit system;
@@ -51,7 +51,13 @@
                   services.habit = settings;
                 }
               ];
-            }).config.systemd.services;
+            }).config;
+          evaluate = settings: (configuration settings).systemd.services;
+          invalid = configuration {
+            enable = true;
+            storagePeer.enable = true;
+            storagePeer.hosted.enable = true;
+          };
           services = evaluate {
             enable = true;
             port = 54321;
@@ -60,6 +66,18 @@
             storagePeer.enable = true;
           };
           enabled = services.habit;
+          existing = evaluate {
+            enable = true;
+            storagePeer.enable = true;
+            storagePeer.hosted.enable = true;
+            storagePeer.hosted.useExistingProfile = true;
+          };
+          hosted = evaluate {
+            enable = true;
+            origin = "https://habit.example";
+            storagePeer.enable = true;
+            storagePeer.hosted.enable = true;
+          };
           peer = services.habit-peer;
         in
         {
@@ -67,6 +85,22 @@
           module =
             assert !(evaluate { } ? habit);
             assert !(evaluate { } ? habit-peer);
+            assert !(enabled.environment ? HABIT_STORAGE_SOCKET);
+            assert !(existing.habit.environment ? ORIGIN);
+            assert existing.habit-peer.unitConfig.ConditionPathExists == "/var/lib/habit-peer/profile.blob";
+            assert nixpkgs.lib.hasSuffix
+              "--dir /var/lib/habit-peer storage-host --socket /run/habit-peer/storage.sock"
+              existing.habit-peer.serviceConfig.ExecStart;
+            assert builtins.any (
+              check: !check.assertion && nixpkgs.lib.hasPrefix "Habit hosted storage" check.message
+            ) invalid.assertions;
+            assert hosted.habit.environment.HABIT_STORAGE_SOCKET == "/run/habit-peer/storage.sock";
+            assert hosted.habit.serviceConfig.SupplementaryGroups == [ "habit-peer" ];
+            assert hosted.habit-peer.serviceConfig.RuntimeDirectoryMode == "0750";
+            assert hosted.habit-peer.unitConfig.ConditionPathExists == "!/var/lib/habit-peer/profile.blob";
+            assert nixpkgs.lib.hasSuffix
+              "storage-host --server https://habit.example --socket /run/habit-peer/storage.sock"
+              hosted.habit-peer.serviceConfig.ExecStart;
             assert enabled.environment.HOST == "127.0.0.1";
             assert enabled.environment.PORT == "54321";
             assert enabled.environment.ORIGIN == "https://habit.example";

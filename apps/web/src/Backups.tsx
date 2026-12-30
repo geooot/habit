@@ -1,6 +1,7 @@
 import { createSignal, For, onSettled, Show } from 'solid-js'
 import { maxBackupBytes, readBackup, type Restore } from '@habit/client'
 import type { SyncController } from './sync'
+import { Icon } from './Icon'
 import './backups.css'
 
 const titles = {
@@ -25,13 +26,13 @@ export function Backups(props: { sync: SyncController; intro?: boolean }) {
           </button>
         }
       >
-        <h2 class="section">Backup & recovery</h2>
-        <div class="block box backup-list">
+        <h2>Backup & recovery</h2>
+        <div class="block settings-list">
           <For each={['key', 'export', 'file', 'peer', 'reset'] as const}>
             {(item) => (
               <button class={item === 'reset' ? 'remove' : ''} onClick={() => setAction(item)}>
                 {titles[item]}
-                <span aria-hidden="true">›</span>
+                <Icon name="next" size={18} />
               </button>
             )}
           </For>

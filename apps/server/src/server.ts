@@ -1,3 +1,4 @@
+import { storageRequest } from './storage.ts'
 import { agentGuide } from './llms.ts'
 import { agentRelay } from './agents.ts'
 import { once } from 'node:events'
@@ -23,6 +24,7 @@ type Options = {
   port?: number
   origin?: string
   webRoot?: string
+  storageSocket?: string
   maxRooms?: number
   roomTtlMs?: number
   attemptsPerMinute?: number
@@ -68,6 +70,7 @@ export async function listen({
   host = '127.0.0.1',
   port = 0,
   origin,
+  storageSocket,
   webRoot = fileURLToPath(new URL('../../web/dist/', import.meta.url)),
   maxRooms = 64,
   roomTtlMs = 120_000,
@@ -98,6 +101,8 @@ export async function listen({
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('Content-Security-Policy', policy(req.headers.host))
+    if (req.url?.startsWith('/api/storage/'))
+      return storageRequest(req, res, storageSocket, origin ?? 'http://' + req.headers.host)
     if (req.url === '/mcp') {
       if (
         req.headers.origin !== undefined &&

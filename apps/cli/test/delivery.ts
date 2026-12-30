@@ -85,6 +85,7 @@ test(
     async function pair(name: string, access: string) {
       const cli = command(name, 'pair', '--server', server.url, '--access', access, '--label', name)
       const code = await cli.wait(/Device code (\S+)/)
+      await button('Pair a device').click()
       await page.getByLabel('Device code').fill(code)
       await button('Review device').click()
       const comparison = await cli.wait(/Compare on both devices: (.+)\nMatch\? Type yes to pair/)
@@ -95,7 +96,7 @@ test(
       await page.getByText('Device paired and synced').waitFor()
     }
     try {
-      await button('Set up storage peer').click()
+      await button('Storage peers').click()
       const setup = page.getByRole('dialog')
       const cmd = setup.locator('code[aria-label="Setup command"]')
       assert.equal(await cmd.innerText(), "pnpm habit storage --server '" + server.url + "'")
@@ -263,6 +264,7 @@ test(
       await press('Replace and restore')
       await owner.getByText('2 of 2 · Done').waitFor()
       await press('Settings')
+      await owner.getByText('This device', { exact: true }).click()
       await owner.getByText(/Owner ·/).waitFor()
       assert.equal(await owner.locator('.device-row').count(), 0)
       assert.equal(await owner.getByText(ownerId, { exact: false }).count(), 0)
@@ -321,6 +323,7 @@ test(
     await click(a, 'Add one to Walk')
     await a.getByText('1 of 1 · Done').waitFor()
     await click(a, 'Settings')
+    await click(a, 'Pair a device')
     assert.equal(await a.getByText('Join an existing account').count(), 0)
     await b.setViewportSize({ width: 820, height: 1024 })
     await click(b, 'Sync an existing setup')
@@ -379,7 +382,7 @@ test(
     )
     assert.equal(comparisons[0], comparisons[1])
     await a.waitForFunction(() => document.body.dataset.camera === 'ended')
-    assert.equal(await a.getByRole('dialog').count(), 0)
+    assert.equal(await a.getByRole('dialog').count(), 1)
     const approving = await cancel.boundingBox()
     assert.deepEqual(approving, waiting)
     await Promise.all(pages.map((p) => click(p, 'Match and approve')))
@@ -465,6 +468,7 @@ test(
     await click(phone, 'Create goal')
     await phone.getByText('0 of 2', { exact: true }).waitFor()
     await tabs('Settings')
+    await tabs('Pair a device')
     await click(desktop, 'Join an existing account')
     await phone.getByLabel('Device code').fill((await desktop.locator('code').textContent())!)
     await click(phone, 'Review device')
@@ -543,6 +547,7 @@ test(
     assert.ok((await response.text()).includes('MCP endpoint: ' + server.url + '/mcp'))
     await click('Skip and set up manually')
     await click('Settings')
+    await click('Pair a device')
     await page.getByLabel('Device code').fill(await wait(/Device code (\S+)/))
     await click('Review device')
     const comparison = await wait(/Compare on both devices: (.+)\nMatch\?/)
@@ -747,23 +752,29 @@ test(
     await b.transport.terminateSession()
     await remoteIndicator.waitFor({ state: 'hidden' })
     await b.click('Settings')
+    await b.click('Agent access')
     await b.page.getByText(/Connection ended/).waitFor()
     await a.click('Goals')
     await a.click('Disconnect')
     await indicator.waitFor({ state: 'hidden' })
     await a.click('Settings')
+    await a.click('Agent access')
     await a.page.getByText('Get pairing code').waitFor()
     await a.page.reload()
+    await a.click('Agent access')
     await a.page.getByText('Get pairing code').waitFor()
+    await a.click('Close')
     await a.click('Day')
     await a.page.getByText('2 of 3', { exact: true }).waitFor()
 
     // The approval sheet follows the session even after leaving Settings.
     await a.click('Settings')
+    await a.click('Agent access')
     await a.click('Get pairing code')
     const prompt = await a.page.getByLabel('Setup prompt').inputValue()
     const authorization = /^Authorization: (Bearer [\w-]{32})$/m.exec(prompt)?.[1]
     assert.ok(authorization)
+    await a.click('Close')
     await a.click('Day')
     const denied = new Client({ name: 'Unexpected client', version: '1' })
     clients.push(denied)
@@ -784,5 +795,169 @@ test(
       ).status,
       401,
     )
+  },
+)
+
+test(
+  'private site reserves one sync-only peer, resumes after restart and restores an offline change',
+  { timeout: 65000 },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'habit-site-'))
+    const socket = join(dir, 'storage.sock')
+    const server = await listen({ storageSocket: socket })
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
+      channel: process.env.CHROME ? undefined : 'chrome',
+    })
+    const api = server.url + '/api/storage/'
+    const status = async () => fetch(api + 'status')
+    const start = async (existing = false) => {
+      const proc = spawn(process.execPath, [
+        'dist/main.js',
+        '--dir',
+        dir,
+        'storage-host',
+        ...(existing ? [] : ['--server', server.url]),
+        '--socket',
+        socket,
+      ])
+      let output = ''
+      proc.stderr.on('data', (chunk) => (output += chunk))
+      const done = once(proc, 'close')
+      const stop = async () => {
+        proc.kill()
+        await done
+      }
+      t.after(stop)
+      for (let i = 0; i < 100; i++) {
+        if ((await status()).ok) return stop
+        if (proc.exitCode !== null) break
+        await delay(50)
+      }
+      throw new Error('Hosted peer did not start ' + output)
+    }
+    t.after(async () => {
+      await browser.close()
+      await server.close()
+    })
+    assert.equal((await status()).status, 503)
+    const empty = spawn(process.execPath, ['dist/main.js', '--dir', dir, 'storage-host', '--socket', socket])
+    let error = ''
+    empty.stderr.on('data', (chunk) => (error += chunk))
+    assert.equal((await once(empty, 'close'))[0], 1)
+    assert.match(error, /requires an existing paired profile/)
+    const stop = await start()
+    const { enrollment } = await import('@habit/client')
+    const owner = (await enrollment('Owner', 'edit')).public
+    const body = JSON.stringify({
+      accountId: crypto.randomUUID(),
+      ownerId: owner.deviceId,
+      signing: owner.signing,
+    })
+    function reserve(origin = server.url) {
+      return fetch(api + 'pairings', {
+        method: 'POST',
+        headers: { origin, 'Content-Type': 'application/json' },
+        body,
+      })
+    }
+    assert.equal((await reserve('https://other.example')).status, 403)
+    const claims = await Promise.all([reserve(), reserve()])
+    assert.deepEqual(claims.map((r) => r.status).sort(), [201, 409])
+    const { token } = await claims.find((r) => r.ok)!.json()
+    const cancel = (value: string) =>
+      fetch(api + 'pairings/current', {
+        method: 'DELETE',
+        headers: { origin: server.url, 'Content-Type': 'application/json', Authorization: 'Bearer ' + value },
+      })
+    assert.equal((await cancel('wrong')).status, 403)
+    assert.equal((await cancel(token)).status, 204)
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    page.setDefaultTimeout(10000)
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+    await page.goto(server.url)
+    await click('Start fresh')
+    await click('Skip and set up manually')
+    await click('Create goal')
+    await page.getByLabel('Goal name').fill('Hosted walk')
+    await click('Create goal')
+    await click('Settings')
+    await click('Storage peers')
+    await click('Set up my own storage peer')
+    await page.getByLabel('Setup command').waitFor()
+    await click('Back')
+    // An unrelated request in the rendezvous room must never be silently approved.
+    await page.route(
+      '**/api/storage/pairings',
+      async (route) => {
+        const response = await route.fetch()
+        const reservation = await response.json()
+        reservation.peer.deviceId = crypto.randomUUID()
+        await route.fulfill({ response, json: reservation })
+      },
+      { times: 1 },
+    )
+    await click('Pair with this site')
+    await page
+      .getByText(/does not match the site/)
+      .first()
+      .waitFor()
+    assert.equal((await (await status()).json()).status, 'available')
+    assert.equal(await page.locator('.device-row').count(), 0)
+    await click('Pair with this site')
+    try {
+      await page.getByText('Storage is ready').waitFor()
+    } catch (error) {
+      console.error(await page.getByRole('dialog').innerText())
+      throw error
+    }
+    const { deviceId } = await (await status()).json()
+    assert.ok(deviceId)
+    assert.equal((await reserve()).status, 409)
+    await click('View recovery key')
+    const key = await page.locator('code[aria-label="Recovery key"]').innerText()
+    assert.equal(await page.locator('code[aria-label="Storage peer ID"]').innerText(), deviceId)
+    await click('Done')
+    await page.getByRole('switch').click()
+    await page.locator('input[role=switch]:not(:checked):enabled').waitFor()
+    await click('Day')
+    await page.context().setOffline(true)
+    await click('Add one to Hosted walk')
+    await page.getByText('1 of 1 · Done').waitFor()
+    await page.context().setOffline(false)
+    await click('Settings')
+    await click('Sync now')
+    await page.getByText('Synced with device').waitFor()
+    await stop()
+    const store = await openStore(dir)
+    try {
+      const { profile, peer } = store.data!.state
+      assert.equal(profile.secret, undefined)
+      assert.equal(profile.receiving, undefined)
+      assert.ok(!JSON.stringify(peer).includes('Hosted walk'))
+    } finally {
+      store.close()
+    }
+    const finish = await start(true)
+    assert.equal((await (await status()).json()).deviceId, deviceId)
+    assert.equal((await reserve()).status, 409)
+    await click('Storage peers')
+    await click('Check connection')
+    await page.getByText('Storage is ready').waitFor()
+    await click('Done')
+    await click('Reset Habit')
+    await click('Delete local data')
+    await click('Restore a backup')
+    await click('Import from storage peer')
+    await page.getByLabel('Storage peer ID').fill(deviceId)
+    await page.getByLabel('Recovery key').fill(key)
+    await click('Check backup')
+    await click('Replace and restore')
+    await page.getByText('1 of 1 · Done').waitFor()
+    await click('Settings')
+    await click('Storage peers')
+    await page.getByText(/already in use/).waitFor()
+    await finish()
+    await rm(dir, { recursive: true, force: true })
   },
 )

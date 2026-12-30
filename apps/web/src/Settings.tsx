@@ -2,10 +2,11 @@ import { PairDevice } from './PairDevice'
 import { StorageSetup } from './StorageSetup'
 import { Backups, BackupSheet } from './Backups'
 import { AgentPanel } from './AgentPanel'
-import { createSignal, For, Show } from 'solid-js'
+import { createSignal, For, onSettled, Show } from 'solid-js'
 import type { Member } from '@habit/client'
 import type { SyncController } from './sync'
 import { DeviceCode } from './PairingQR'
+import { Icon } from './Icon'
 import './settings.css'
 export type { SyncController }
 
@@ -68,9 +69,59 @@ export function SyncActivity(props: { sync: SyncController; separateActions?: bo
   )
 }
 
+function ConnectionSheet(props: { sync: SyncController; pairing: boolean; close: () => void }) {
+  const sync = props.sync
+  const [error, setError] = createSignal('')
+  let dialog!: HTMLDialogElement
+  onSettled(() => {
+    dialog.showModal()
+  })
+  function close() {
+    if (props.pairing && sync.busy()) sync.cancel()
+    props.close()
+  }
+  return (
+    <dialog
+      ref={(el) => {
+        dialog = el
+      }}
+      aria-labelledby="connection-title"
+      onClose={close}
+      onClick={(event) => {
+        if (event.target === dialog) dialog.close()
+      }}
+    >
+      <div class="panel backup-panel connection-panel">
+        <div class="handle" />
+        <div class="split">
+          <h2 id="connection-title">{props.pairing ? 'Pair a device' : 'Agent access'}</h2>
+          <button class="link" aria-label="Close" onClick={() => dialog.close()}>
+            <Icon name="close" />
+          </button>
+        </div>
+        <div class="backup-body">
+          <Show when={props.pairing} fallback={<AgentPanel sync={sync} />}>
+            <Show when={!sync.busy()} fallback={<SyncActivity sync={sync} />}>
+              <PairDevice
+                sync={sync}
+                paired={() => dialog.close()}
+                joined={() => dialog.close()}
+                failed={setError}
+              />
+              <Show when={error()}>
+                <p role="alert">{error()}</p>
+              </Show>
+            </Show>
+          </Show>
+        </div>
+      </div>
+    </dialog>
+  )
+}
+
 export function Settings(props: { sync: SyncController }) {
   const sync = props.sync
-  const [setup, setSetup] = createSignal<'storage' | 'key'>()
+  const [setup, setSetup] = createSignal<'storage' | 'key' | 'pair' | 'agent'>()
   const profile = () => sync.current()?.profile
   const owner = () => profile()?.ownerId === profile()?.deviceId
   const others = () =>
@@ -134,55 +185,79 @@ export function Settings(props: { sync: SyncController }) {
       <div class="head">
         <h1>Settings</h1>
       </div>
-      <div class="pad panes">
+      <div class="pad panes settings-layout">
         <div>
-          <div class="block box sync-status">
+          <section>
             <h2>Device sync</h2>
-            <p>{sync.status()}</p>
-            <small>{profile() ? 'End-to-end encrypted' : 'Encrypted locally on this device'}</small>
-            <Show when={profile()}>
-              <label class="split">
-                Automatic sync
-                <input
-                  type="checkbox"
-                  role="switch"
-                  checked={!!sync.current()?.automatic}
-                  disabled={!!sync.busy()}
-                  onChange={(e) => void sync.automatic(e.currentTarget.checked)}
-                />
-              </label>
-              <small>
-                Keep Habit open on both devices for live updates. Offline edits sync when you reconnect.
-                Storage devices are checked after edits and on return.
-              </small>
+            <div class="block box sync-status">
+              <div>
+                <strong>{sync.status()}</strong>
+                <small>{profile() ? 'End-to-end encrypted' : 'Encrypted locally on this device'}</small>
+              </div>
+              <Show when={profile()}>
+                <label class="split">
+                  Automatic sync
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    checked={!!sync.current()?.automatic}
+                    disabled={!!sync.busy()}
+                    onChange={(e) => void sync.automatic(e.currentTarget.checked)}
+                  />
+                </label>
+                <small>
+                  Keep Habit open on both devices for live updates. Offline edits sync when you reconnect.
+                  Storage devices are checked after edits and on return.
+                </small>
+              </Show>
+            </div>
+            <Show when={setup() !== 'storage' && setup() !== 'pair'}>
+              <SyncActivity sync={sync} />
             </Show>
-          </div>
-          <Show when={setup() !== 'storage'}>
-            <SyncActivity sync={sync} />
-          </Show>
-          <Backups sync={sync} />
-          <Show when={sync.unreadable()}>
-            <p role="alert" class="sync-message">
-              {sync.unreadable()} updates could not be verified and are excluded from progress.
-            </p>
-          </Show>
-        </div>
-        <div>
-          <Show when={owner()}>
-            <h2 class="section">Agent access</h2>
-            <AgentPanel sync={sync} />
-            <h2 class="section">Pair a device</h2>
-            <PairDevice sync={sync} />
-          </Show>
+            <Show when={sync.unreadable()}>
+              <p role="alert" class="sync-message">
+                {sync.unreadable()} updates could not be verified and are excluded from progress.
+              </p>
+            </Show>
+          </section>
+          <section>
+            <h2>Connections</h2>
+            <div class="block settings-list">
+              <Show when={owner()}>
+                <button disabled={!!sync.busy()} onClick={() => setSetup('pair')}>
+                  Pair a device <Icon name="next" size={18} />
+                </button>
+              </Show>
+              <button disabled={!!sync.busy()} onClick={() => setSetup('storage')}>
+                Storage peers <Icon name="next" size={18} />
+              </button>
+              <Show when={owner()}>
+                <button onClick={() => setSetup('agent')}>
+                  Agent access
+                  <Show when={sync.agent.phase() === 'active'}>
+                    <small class="live-device">Connected</small>
+                  </Show>
+                  <Icon name="next" size={18} />
+                </button>
+              </Show>
+            </div>
+            <Show when={group(false).length}>
+              <div class="block box">
+                <For each={group(false)}>{row}</For>
+              </div>
+            </Show>
+          </section>
           <Show when={profile()}>
             {(p) => (
-              <>
-                <h2 class="section">Paired devices</h2>
+              <section>
+                <h2>Paired devices</h2>
                 <div class="block box">
-                  <strong>This device</strong>
-                  <small>
-                    {owner() ? 'Owner' : 'Can edit goals and entries'} · {p().deviceId}
-                  </small>
+                  <details>
+                    <summary>This device</summary>
+                    <small>
+                      {owner() ? 'Owner' : 'Can edit goals and entries'} · {p().deviceId}
+                    </small>
+                  </details>
                   <Show
                     when={
                       group(true).some((m) => !sync.connected().includes(m.device.deviceId)) ||
@@ -196,40 +271,29 @@ export function Settings(props: { sync: SyncController }) {
                   </Show>
                   <For each={group(true)}>{row}</For>
                 </div>
-              </>
+              </section>
             )}
           </Show>
-          <h2 class="section">Storage peers</h2>
-          <div class="block box">
-            <p>
-              Keep an encrypted copy on an always-on device so your other devices can sync at different times.
-            </p>
-            <small>Storage peers can’t read your habits.</small>
-            <For each={group(false)}>{row}</For>
-            <Show
-              when={owner()}
-              fallback={
-                <Show when={!group(false).length}>
-                  <small>Set up storage on the owner device.</small>
-                </Show>
-              }
-            >
-              <button class="ghost" disabled={!!sync.busy()} onClick={() => setSetup('storage')}>
-                {group(false).length ? 'Add storage peer' : 'Set up storage peer'}
-              </button>
-            </Show>
-          </div>
-          <Show when={setup() === 'storage'}>
-            <StorageSetup sync={sync} close={(key) => setSetup(key ? 'key' : undefined)} />
-          </Show>
-          <Show when={setup() === 'key'}>
-            <BackupSheet sync={sync} initial="key" close={() => setSetup(undefined)} />
-          </Show>
-          <p class="sub hint">
+        </div>
+        <div>
+          <section>
+            <Backups sync={sync} />
+          </section>
+
+          <p class="sub">
             Experimental sync · Keep a trusted copy. Clearing site data removes this browser’s keys.
           </p>
         </div>
       </div>
+      <Show when={setup() === 'pair' || setup() === 'agent'}>
+        <ConnectionSheet sync={sync} pairing={setup() === 'pair'} close={() => setSetup(undefined)} />
+      </Show>
+      <Show when={setup() === 'storage'}>
+        <StorageSetup sync={sync} close={(key) => setSetup(key ? 'key' : undefined)} />
+      </Show>
+      <Show when={setup() === 'key'}>
+        <BackupSheet sync={sync} initial="key" close={() => setSetup(undefined)} />
+      </Show>
     </main>
   )
 }

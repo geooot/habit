@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { createInterface } from 'node:readline/promises'
-import { setTimeout as delay } from 'node:timers/promises'
+import { checkStorage, listenForPeers } from './listeners.ts'
 import { installPolyfill } from 'werift/polyfill/dom'
 import encodeQR from 'qr'
 import {
@@ -14,10 +14,6 @@ import {
   pairingCode,
   pairingQR,
   pairingRoom,
-  requireCapability,
-  recoveryRoom,
-  serveBackup,
-  synchronize,
   type Access,
   type Installation,
 } from '@habit/client'
@@ -26,6 +22,7 @@ import { openStore } from './store.ts'
 
 const help = `habit [--dir DIRECTORY] COMMAND
   pair --server https://habit.example --access sync|read|log|edit --label NAME
+  storage-host --socket PATH [--server ORIGIN]  Host a paired profile from --dir, or allow setup with --server
   storage --server ORIGIN [--label NAME]   Pair a sync-only peer and serve it, or resume its profile
   mcp pair --server ORIGIN [--access read|log|edit] [--label NAME]
                                   Pair a separate agent profile interactively
@@ -41,6 +38,7 @@ async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
+      socket: { type: 'string' },
       dir: { type: 'string' },
       server: { type: 'string' },
       access: { type: 'string' },
@@ -63,7 +61,9 @@ async function main() {
     return
   }
   if (mcp && (positionals.length !== 2 || !['pair', 'serve'].includes(command))) throw new Error(help)
-  const storage = command === 'storage'
+  const hosted = command === 'storage-host'
+  if (hosted && (!values.dir || !values.socket)) throw new Error(help)
+  const storage = command === 'storage' || hosted
   if (storage && values.access && values.access !== 'sync')
     throw new Error('Storage requires sync-only access.')
   const store = await openStore(
@@ -81,6 +81,8 @@ async function main() {
   process.once('SIGINT', () => stop.abort())
   process.once('SIGTERM', () => stop.abort())
   try {
+    if (hosted && !values.server && !store.data?.state)
+      throw new Error('Hosted storage requires an existing paired profile when --server is omitted.')
     const server = store.data?.server ?? values.server
     if (mcp && !store.data && command === 'serve')
       throw new Error('Pair first with habit mcp pair --server ORIGIN --access edit.')
@@ -98,6 +100,11 @@ async function main() {
     async function persist(next: Installation) {
       await store.save({ server: server!, state: next })
       state = next
+    }
+    if (hosted) {
+      const { hostStorage } = await import('./hosted.ts')
+      await hostStorage(server, values.socket!, () => state, persist, stop.signal)
+      return
     }
     if (command === 'pair' || (storage && !state)) {
       if (state) throw new Error('Already paired. Use another profile directory to keep this one.')
@@ -143,12 +150,7 @@ async function main() {
       if (!storage) return
     }
     if (!state) throw new Error('No paired profile.')
-    if (storage) {
-      const device = member(state.profile).device
-      requireCapability(device, state.profile.accountId, 'sync')
-      if (device.capabilities.length !== 1 || state.profile.secret)
-        throw new Error('Use a separate sync-only profile for storage.')
-    }
+    if (storage) checkStorage(state)
     if (mcp) {
       if (!state.profile.secret) throw new Error('This device can sync encrypted records only.')
       const { serve } = await import('./mcp.ts')
@@ -163,49 +165,7 @@ async function main() {
       const target = command === 'sync' ? values.peer : undefined
       if (command === 'sync' && !target) throw new Error('Specify --peer with a device ID.')
       if (target) member(state.profile, target)
-      // Keep recovery separate from replication. An interrupted download can
-      // neither write a replica nor block a normal sync connection.
-      async function recoveryListener(origin: string, room: string) {
-        while (!stop.signal.aborted) {
-          try {
-            const link = await connect(origin, room, false, stop.signal, 60000)
-            try {
-              await serveBackup(state!, link)
-            } finally {
-              link.close()
-            }
-          } catch {
-            if (!stop.signal.aborted) await delay(500)
-          }
-        }
-      }
-      if (!target) {
-        if (!member(state.profile).device.capabilities.includes('decrypt'))
-          void recoveryListener(server, recoveryRoom(state.profile.deviceId))
-        console.error('Listening as ' + state.profile.deviceId)
-      }
-      do {
-        try {
-          const link = await connect(
-            server,
-            target ?? state!.profile.deviceId,
-            !!target,
-            stop.signal,
-            target ? 15000 : 60000,
-          )
-          try {
-            await synchronize(state!, link, persist, target)
-            console.log('Synchronized')
-          } finally {
-            link.close()
-          }
-        } catch (error) {
-          if (stop.signal.aborted) break
-          if (target) throw error
-          console.error('Waiting for a peer. Retrying.')
-          await delay(1000)
-        }
-      } while (!target && !stop.signal.aborted)
+      await listenForPeers(server, () => state!, persist, stop.signal, target)
       return
     }
     const local = await actions(state, persist, values.date)

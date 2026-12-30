@@ -282,12 +282,25 @@ function checkSession(link: Channel, binding: string) {
   if (binding !== link.binding)
     throw new Error('Wrong pairing session. Update and reopen Habit on both devices, then use a new code.')
 }
-export type Review = (details: { label: string; access: Access; comparison: string }) => Promise<boolean>
+export type HostedOwner = Pick<Sponsor, 'accountId' | 'ownerId' | 'signing'>
+export type HostedReservation = { code: string; token: string; expiresAt: number; peer: PublicKeys }
+export function sameSigningKey(a: JWK, b: JWK) {
+  return JSON.stringify(publicKey(a)) === JSON.stringify(publicKey(b))
+}
+export type Review = (details: {
+  sponsor: HostedOwner
+  keys: PublicKeys
+  label: string
+  access: Access
+  comparison: string
+}) => Promise<boolean>
 async function compare(sponsor: Sponsor, request: Request, review: Review) {
   const digest = await crypto.subtle.digest('SHA-256', bytes([sponsor, request]))
   const text = base64url.encode(new Uint8Array(digest).slice(0, 9))
   if (
     !(await review({
+      sponsor,
+      keys: request.keys,
       label: request.label,
       access: request.access,
       comparison: text.slice(0, 6) + ' ' + text.slice(6),
