@@ -32,6 +32,7 @@ import { livePeers } from './live'
 export async function createController(store: Awaited<ReturnType<typeof openPreview>>) {
   const [current, setCurrent] = createSignal(store.state)
   const [busy, setBusy] = createSignal('')
+  const [syncing, setSyncing] = createSignal<string>()
   const [message, setMessage] = createSignal('')
   const [code, setCode] = createSignal('')
   const [approval, setApproval] = createSignal<Parameters<Review>[0] & { approved?: boolean }>()
@@ -179,6 +180,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
       setApproval(undefined)
       setCode('')
       setBusy('')
+      setSyncing(undefined)
       controller = undefined
       live.update(state)
     }
@@ -219,6 +221,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
             ...state,
             pending: state.pending.filter((id) => !delivered.has(id)),
             lastSync: next.lastSync,
+            peerSync: next.peerSync,
           }
           base = state
         }
@@ -310,6 +313,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   }
   function sync(id: string, automatic = false) {
     return run('Syncing', async (signal) => {
+      setSyncing(id)
       const peer = state!.profile.members.find((m) => m.device.deviceId === id)
       if (!peer || peer.device.revokedAt) throw new Error('Device is no longer paired.')
       if (connected().includes(id)) {
@@ -421,6 +425,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     current,
     connected,
     busy,
+    syncing,
     message,
     approval,
     code,
