@@ -4,23 +4,16 @@ import { storageRequest } from './storage.ts'
 import { agentGuide } from './llms.ts'
 import { agentRelay } from './agents.ts'
 import { once } from 'node:events'
-import { readFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
-import { extname, join } from 'node:path'
+import Fastify from 'fastify'
+import fastifyStatic from '@fastify/static'
 import { fileURLToPath } from 'node:url'
 import { WebSocket, WebSocketServer } from 'ws'
+import { z } from 'zod'
 
-const contentTypes: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.webmanifest': 'application/manifest+json',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.svg': 'image/svg+xml',
-  '.woff2': 'font/woff2',
-  '.wasm': 'application/wasm',
-}
+const signalSchema = z.strictObject({
+  type: z.enum(['offer', 'answer']),
+  sdp: z.string().regex(/\S/),
+})
 
 type Options = {
   telemetry?: Telemetry
@@ -42,22 +35,6 @@ type Room = {
   timer: NodeJS.Timeout
   offerer?: WebSocket
   answered?: boolean
-}
-
-function parseSignal(text: string) {
-  const value: unknown = JSON.parse(text)
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Object.keys(value).length !== 2 ||
-    !('type' in value) ||
-    (value.type !== 'offer' && value.type !== 'answer') ||
-    !('sdp' in value) ||
-    typeof value.sdp !== 'string' ||
-    !value.sdp.trim()
-  )
-    throw new Error('Invalid signal')
-  return { type: value.type, sdp: value.sdp }
 }
 
 // Tailscale Serve terminates TLS and preserves Host, including nonstandard
@@ -102,69 +79,74 @@ export async function listen({
     ].join('; ')
 
   const agents = agentRelay(maxRooms, agentPairMs, agentSessionMs, telemetry)
-  const server = createServer(async (req, res) => {
+  const app = Fastify()
+  app.addHook('onRequest', async (request, reply) => {
+    const req = request.raw
+    const res = reply.raw
     const traceparent = telemetry?.request(req, res, 'public')
+    // The SDK and socket proxy write to the raw response as well.
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('Content-Security-Policy', policy(req.headers.host))
-    if (req.url?.startsWith('/api/storage/'))
-      return storageRequest(req, res, storageSocket, origin ?? 'http://' + req.headers.host, traceparent)
-    if (req.url === '/mcp') {
+    if (req.url?.startsWith('/api/storage/')) {
+      reply.hijack()
+      storageRequest(req, res, storageSocket, origin ?? 'http://' + req.headers.host, traceparent)
+    }
+  })
+
+  // The MCP transport consumes the original request stream, including its own body limit.
+  app.register(async (mcp) => {
+    mcp.removeAllContentTypeParsers()
+    mcp.addContentTypeParser('*', (_request, stream, done) => done(null, stream))
+    mcp.all('/mcp', async (request, reply) => {
+      const req = request.raw
+      if (req.url !== '/mcp') return reply.code(404).send()
       if (
         req.headers.origin !== undefined &&
         !browserOrigins(req.headers.host, origin).includes(req.headers.origin)
-      ) {
-        res.writeHead(403).end()
-        return
-      }
+      )
+        return reply.code(403).send()
+      reply.hijack()
       try {
-        await agents.handle(req, res)
+        await agents.handle(req, reply.raw)
       } catch {
-        if (!res.headersSent) res.writeHead(400)
-        res.end()
+        if (!reply.raw.headersSent) reply.raw.writeHead(400)
+        reply.raw.end()
       }
-      return
-    }
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      res.writeHead(405, { Allow: 'GET, HEAD' }).end()
-      return
-    }
-    const path = req.url?.split('?')[0]
-    if (path === '/llms.txt') {
-      // A pinned public origin wins. Otherwise the proxy preserves Host and
-      // terminates HTTPS, while local development uses loopback HTTP.
-      const [local, secure] = browserOrigins(req.headers.host, origin)
-      if (!local) {
-        res.writeHead(400).end()
-        return
-      }
-      const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(local).hostname)
-      const body = agentGuide(origin ?? (loopback ? local : secure))
-      res
-        .writeHead(200, {
-          'Content-Type': 'text/plain; charset=utf-8',
-          'Content-Length': Buffer.byteLength(body),
-        })
-        .end(req.method === 'HEAD' ? undefined : body)
-      return
-    }
-    const file = ['/', '/goals', '/progress', '/settings'].includes(path ?? '') ? '/index.html' : path
-    const type = file && contentTypes[extname(file)]
-    if (file && type && /^\/(?:[\w-]+\/)*[\w-]+[\w.-]*$/.test(file)) {
-      const body = await readFile(join(webRoot, file)).catch(() => undefined)
-      if (body) {
-        res
-          .writeHead(200, {
-            'Content-Type': type,
-            'Content-Length': body.length,
-            'Cache-Control': file.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
-          })
-          .end(req.method === 'HEAD' ? undefined : body)
-        return
-      }
-    }
-    res.writeHead(404).end()
+    })
+  })
+
+  app.get('/llms.txt', (request, reply) => {
+    const [local, secure] = browserOrigins(request.headers.host, origin)
+    if (!local) return reply.code(400).send()
+    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(local).hostname)
+    return agentGuide(origin ?? (loopback ? local : secure))
+  })
+
+  await app.register(fastifyStatic, {
+    root: webRoot,
+    serve: false,
+    cacheControl: false,
+    setHeaders(reply) {
+      reply.header(
+        'Cache-Control',
+        reply.request.url.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+      )
+    },
+  })
+  for (const path of ['/', '/goals', '/progress', '/settings'])
+    app.get(path, (_request, reply) => reply.sendFile('index.html'))
+  app.get('/*', (request, reply) => {
+    const file = request.url.split('?')[0].slice(1)
+    if (!/^(?:[\w-]+\/)*[\w-][\w.-]*\.(?:html|js|css|webmanifest|png|jpg|svg|woff2|wasm)$/.test(file))
+      return reply.code(404).send()
+    return reply.sendFile(file)
+  })
+  app.setNotFoundHandler((request, reply) => {
+    if (request.method !== 'GET' && request.method !== 'HEAD')
+      return reply.header('Allow', 'GET, HEAD').code(405).send()
+    return reply.code(404).send()
   })
 
   const traffic = websocketTraffic(telemetry, 'signaling')
@@ -174,7 +156,7 @@ export async function listen({
   // for every device, and forwarded IP headers are not trusted.
   let attempts = 0
   let resetAt = Date.now() + 60_000
-  server.on('upgrade', (req, socket, head) => {
+  app.server.on('upgrade', (req, socket, head) => {
     const reject = (status: string) => {
       telemetry?.upgrade(parseInt(status, 10))
       return socket.end('HTTP/1.1 ' + status + '\r\nConnection: close\r\n\r\n')
@@ -232,7 +214,7 @@ export async function listen({
         const other = room.peers.find((peer) => peer !== ws)
         if (binary || other?.readyState !== WebSocket.OPEN || room.answered) return invalid()
         try {
-          const signal = parseSignal(data.toString())
+          const signal = signalSchema.parse(JSON.parse(data.toString()))
           if (!room.offerer && signal.type === 'offer') room.offerer = ws
           else if (room.offerer === other && signal.type === 'answer') room.answered = true
           else return invalid()
@@ -248,12 +230,9 @@ export async function listen({
     })
   })
 
-  server.listen(port, host)
-  await once(server, 'listening')
-  const address = server.address()
-  if (!address || typeof address === 'string') throw new Error('Expected an HTTP address')
+  const url = await app.listen({ port, host })
   return {
-    url: `http://${address.family === 'IPv6' ? '[' + address.address + ']' : address.address}:${address.port}`,
+    url,
     async close() {
       for (const room of rooms.values()) {
         clearTimeout(room.timer)
@@ -264,7 +243,7 @@ export async function listen({
       for (const peer of sockets.clients) peer.terminate()
       const closed = once(sockets, 'close')
       sockets.close()
-      await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())))
+      await app.close()
       await closed
     },
   }

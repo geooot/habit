@@ -1,12 +1,12 @@
 import { startTelemetry } from '@habit/telemetry'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { createServer } from 'node:http'
+import Fastify from 'fastify'
 import test, { type TestContext } from 'node:test'
 import WebSocket from 'ws'
 import { listen } from '../src/server.ts'
 
-async function collector(t: TestContext) {
+async function captureExports(t: TestContext) {
   const env = process.env
   process.env = Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('OTEL_')))
   t.after(() => {
@@ -14,20 +14,13 @@ async function collector(t: TestContext) {
   })
   assert.equal(await startTelemetry('habit-server'), undefined)
   const payloads = new Map<string, string>()
-  const receiver = createServer(async (req, res) => {
-    let body = ''
-    for await (const chunk of req) body += chunk
-    payloads.set(req.url!, body)
-    res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}')
+  const receiver = Fastify()
+  receiver.post('/v1/:signal', (request) => {
+    payloads.set(request.url, JSON.stringify(request.body))
+    return {}
   })
-  receiver.listen(0, '127.0.0.1')
-  await once(receiver, 'listening')
-  t.after(() => {
-    receiver.close()
-  })
-  const address = receiver.address()
-  assert.ok(address && typeof address !== 'string')
-  process.env.OTEL_EXPORTER_OTLP_ENDPOINT = 'http://127.0.0.1:' + address.port
+  process.env.OTEL_EXPORTER_OTLP_ENDPOINT = await receiver.listen({ host: '127.0.0.1', port: 0 })
+  t.after(() => receiver.close())
   process.env.OTEL_SDK_DISABLED = 'true'
   assert.equal(await startTelemetry('habit-peer'), undefined)
   delete process.env.OTEL_SDK_DISABLED
@@ -37,7 +30,7 @@ async function collector(t: TestContext) {
 }
 
 test('OTLP exports service load and failures without request or peer secrets', async (t) => {
-  const { telemetry, payloads } = await collector(t)
+  const { telemetry, payloads } = await captureExports(t)
   const server = await listen({ telemetry, roomTtlMs: 50, storageSocket: '/missing-habit-test/storage.sock' })
   try {
     const missing = await fetch(server.url + '/private-secret?key=query-secret', {
@@ -79,7 +72,7 @@ test('OTLP exports service load and failures without request or peer secrets', a
 })
 
 test('WebSocket metrics count UTF-8 payload bytes, rejected messages and successful sends by channel', async (t) => {
-  const { telemetry, payloads } = await collector(t)
+  const { telemetry, payloads } = await captureExports(t)
   const server = await listen({ telemetry })
   const base = server.url.replace('http:', 'ws:') + '/signal/'
   const offer = JSON.stringify({ type: 'offer', sdp: 'secret-🌱' })
