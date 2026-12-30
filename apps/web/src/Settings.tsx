@@ -5,69 +5,10 @@ import { AgentPanel } from './AgentPanel'
 import { createSignal, For, onSettled, Show } from 'solid-js'
 import type { Member } from '@habit/client'
 import type { SyncController } from './sync'
-import { DeviceCode } from './PairingQR'
+import { SyncActivity } from './SyncActivity'
 import { Icon } from './Icon'
 import './settings.css'
 export type { SyncController }
-
-const access = {
-  sync: 'Sync only. Can store and forward encrypted changes without reading your habits.',
-  read: 'Can read your full history, including notes.',
-  log: 'Can read your full history and log or edit entries.',
-  edit: 'Can read your full history, edit goals and log entries.',
-}
-
-export function SyncActions(props: { sync: SyncController }) {
-  const sync = props.sync
-  return (
-    <>
-      <Show when={sync.approval()}>
-        <button class="primary" onClick={() => sync.decide(true)}>
-          Match and approve
-        </button>
-      </Show>
-      <Show when={['Listening', 'Syncing', 'Pairing', 'Waiting for owner'].includes(sync.busy())}>
-        <button class="link" onClick={sync.cancel}>
-          Cancel
-        </button>
-      </Show>
-    </>
-  )
-}
-
-export function SyncActivity(props: { sync: SyncController; separateActions?: boolean }) {
-  const sync = props.sync
-  return (
-    <>
-      <Show when={sync.busy()}>
-        <div class="block box sync-action" role="status">
-          <strong>{sync.busy()}</strong>
-          <Show when={sync.code() && !sync.approval()}>
-            <DeviceCode code={sync.code()} />
-          </Show>
-          <Show when={sync.approval()}>
-            {(details) => (
-              <>
-                <h2>{sync.code() ? 'Join account' : details().label}</h2>
-                <p>{access[details().access]}</p>
-                <p>Only approve if both devices show this exact text.</p>
-                <code aria-label="Verification">{details().comparison}</code>
-              </>
-            )}
-          </Show>
-          <Show when={!props.separateActions}>
-            <SyncActions sync={sync} />
-          </Show>
-        </div>
-      </Show>
-      <Show when={sync.message()}>
-        <p role="status" class="sync-message">
-          {sync.message()}
-        </p>
-      </Show>
-    </>
-  )
-}
 
 function ConnectionSheet(props: { sync: SyncController; pairing: boolean; close: () => void }) {
   const sync = props.sync
@@ -101,7 +42,7 @@ function ConnectionSheet(props: { sync: SyncController; pairing: boolean; close:
         </div>
         <div class="backup-body">
           <Show when={props.pairing} fallback={<AgentPanel sync={sync} />}>
-            <Show when={!sync.busy()} fallback={<SyncActivity sync={sync} />}>
+            <Show when={!sync.busy()} fallback={<SyncActivity sync={sync} inSheet />}>
               <PairDevice
                 sync={sync}
                 paired={() => dialog.close()}

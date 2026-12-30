@@ -54,7 +54,7 @@ body {
 main {
   overflow: auto;
   flex: 1;
-  overscroll-behavior: contain;
+  overscroll-behavior: none;
   scrollbar-width: none;
   min-height: 0;
   scroll-padding-bottom: var(--clearance);
@@ -334,7 +334,7 @@ dialog::backdrop {
   width: 100%;
   padding: 8px calc(18px + var(--safe-right)) var(--nav-gap) calc(18px + var(--safe-left));
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: none;
   box-shadow: 0 -12px 40px #0002;
 }
 .panel h2 {
@@ -586,6 +586,11 @@ textarea {
   font-weight: 450;
   margin-top: 6px;
 }
+input[type='date'] {
+  appearance: none;
+  max-width: 100%;
+  min-height: 46px;
+}
 .rating {
   display: flex;
   gap: 6px;
@@ -755,18 +760,18 @@ main.agenda {
   }
 }
 html {
+  overflow: hidden;
+  overscroll-behavior: none;
   color-scheme: light dark;
   background: light-dark(#f8f8fc, #050507);
 }
 #habit,
 dialog {
-  top: var(--viewport-top, 0px);
-  height: var(--viewport-height, 100dvh);
   bottom: auto;
+  height: min(100dvh, var(--viewport-height, 100dvh));
+  top: clamp(0px, var(--viewport-top, 0px), 100dvh - var(--viewport-height, 100dvh));
 }
-/* The keyboard from the previous form may still be retracting on entry.
-   Keep the background and slide anchored to the full viewport. Only a
-   focused field in the sheet needs the space above the keyboard. */
+/* Keep the background and incoming sheet fixed while a keyboard retracts. */
 #habit:has(dialog[open]),
 dialog[open]:not(:has(:is(input, textarea, select):focus)) {
   top: 0;
@@ -1141,7 +1146,7 @@ footer button,
   }
   .track[data-month] .window {
     overflow-y: auto;
-    overscroll-behavior: contain;
+    overscroll-behavior: none;
     scroll-snap-type: y proximity;
   }
   .track[data-month] .week {

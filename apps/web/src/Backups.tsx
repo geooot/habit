@@ -1,6 +1,7 @@
 import { createSignal, For, onSettled, Show } from 'solid-js'
 import { maxBackupBytes, readBackup, type Restore } from '@habit/client'
 import type { SyncController } from './sync'
+import { SyncActivity } from './SyncActivity'
 import { Icon } from './Icon'
 import './backups.css'
 
@@ -10,34 +11,27 @@ const titles = {
   file: 'Import backup file',
   peer: 'Import from storage peer',
   reset: 'Reset Habit',
-  choose: 'Restore a backup',
+  choose: 'Sync or restore',
+  pair: 'Sync your setup',
 }
 type Action = keyof typeof titles
 
-export function Backups(props: { sync: SyncController; intro?: boolean }) {
+export function Backups(props: { sync: SyncController }) {
   const [action, setAction] = createSignal<Action>()
   return (
     <>
-      <Show
-        when={!props.intro}
-        fallback={
-          <button class="link" onClick={() => setAction('choose')}>
-            Restore a backup
-          </button>
-        }
-      >
-        <h2>Backup & recovery</h2>
-        <div class="block settings-list">
-          <For each={['key', 'export', 'file', 'peer', 'reset'] as const}>
-            {(item) => (
-              <button class={item === 'reset' ? 'remove' : ''} onClick={() => setAction(item)}>
-                {titles[item]}
-                <Icon name="next" size={18} />
-              </button>
-            )}
-          </For>
-        </div>
-      </Show>
+      <h2>Backup & recovery</h2>
+      <div class="block settings-list">
+        <For each={['key', 'export', 'file', 'peer', 'reset'] as const}>
+          {(item) => (
+            <button class={item === 'reset' ? 'remove' : ''} onClick={() => setAction(item)}>
+              {titles[item]}
+              <Icon name="next" size={18} />
+            </button>
+          )}
+        </For>
+      </div>
+
       <Show when={action()}>
         {(initial) => (
           <BackupSheet sync={props.sync} initial={initial()} close={() => setAction(undefined)} />
@@ -47,7 +41,13 @@ export function Backups(props: { sync: SyncController; intro?: boolean }) {
   )
 }
 
-export function BackupSheet(props: { sync: SyncController; initial: Action; close: () => void }) {
+export function BackupSheet(props: {
+  sync: SyncController
+  initial: Action
+  close: () => void
+  joined?: () => void
+  joinError?: string
+}) {
   const sync = props.sync
   const [action, setAction] = createSignal(props.initial)
   const [key, setKey] = createSignal('')
@@ -132,7 +132,13 @@ export function BackupSheet(props: { sync: SyncController; initial: Action; clos
         dialog = el
       }}
       aria-labelledby="backup-title"
-      onClose={props.close}
+      onClose={() => {
+        if (action() === 'pair') {
+          if (sync.busy()) sync.cancel()
+          if (sync.current()) props.joined?.()
+        }
+        props.close()
+      }}
       onCancel={(e) => {
         if (replacing()) e.preventDefault()
       }}
@@ -150,13 +156,42 @@ export function BackupSheet(props: { sync: SyncController; initial: Action; clos
         </div>
         <div class="backup-body">
           <Show when={action() === 'choose'}>
-            <p>Restore your goals and history on this device using your recovery key.</p>
-            <button class="primary" onClick={() => setAction('file')}>
+            <button
+              class="primary"
+              onClick={() => {
+                setAction('pair')
+                void sync.request()
+              }}
+            >
+              Sync an existing setup
+            </button>
+            <p>Or restore a backup using your recovery key.</p>
+            <button class="ghost" onClick={() => setAction('file')}>
               {titles.file}
             </button>
             <button class="ghost" onClick={() => setAction('peer')}>
               {titles.peer}
             </button>
+          </Show>
+          <Show when={action() === 'pair'}>
+            <SyncActivity sync={sync} inSheet />
+            <Show when={!sync.busy()}>
+              <Show
+                when={sync.current()}
+                fallback={
+                  <button class="primary" onClick={() => void sync.request()}>
+                    Try again
+                  </button>
+                }
+              >
+                <button class="primary" onClick={props.joined}>
+                  Continue to Habit
+                </button>
+                <Show when={props.joinError}>
+                  <p role="alert">{props.joinError}</p>
+                </Show>
+              </Show>
+            </Show>
           </Show>
           <Show when={action() === 'key' || action() === 'export'}>
             <p>
@@ -347,9 +382,11 @@ export function BackupSheet(props: { sync: SyncController; initial: Action; clos
             <p role="status">Wait for sync to finish before replacing data.</p>
           </Show>
         </Show>
-        <button class="link" disabled={replacing()} onClick={() => dialog.close()}>
-          {action() === 'key' || action() === 'export' ? 'Done' : 'Cancel'}
-        </button>
+        <Show when={action() === 'key' || action() === 'export'}>
+          <button class="link" onClick={() => dialog.close()}>
+            Done
+          </button>
+        </Show>
       </div>
     </dialog>
   )

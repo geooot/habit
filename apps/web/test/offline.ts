@@ -336,6 +336,11 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
     [1366, 912],
   ]) {
     await resize(width, height)
+    // The calendar updates its layout in a ResizeObserver after the viewport changes.
+    await page.waitForFunction(() => {
+      const track = document.querySelector<HTMLElement>('.track')!
+      return track.style.getPropertyValue('--screen') === track.closest('main')!.clientHeight + 'px'
+    })
     const aligned = await page.evaluate(() => {
       const box = (s: string) => document.querySelector(s)!.getBoundingClientRect()
       const tip = box('.goal-tip'),
@@ -389,6 +394,14 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
   await page.locator('.track[data-month]').waitFor()
   await click('Close month')
   await click('Create goal')
+  await resize(320, 568)
+  assert.ok(
+    await page.locator('input[type="date"]').evaluate((input) => {
+      const field = input.getBoundingClientRect()
+      const label = input.parentElement!.getBoundingClientRect()
+      return field.left >= label.left && field.right <= label.right && field.right <= innerWidth
+    }),
+  )
   await resize(844, 390)
   await click('Choose icon')
   assert.equal(
@@ -450,6 +463,19 @@ test('home screen setup is optional, uses each browser prompt once and hides in 
   const install = page.getByRole('button', { name: 'Add to Home Screen' })
   await page.goto(server.resolvedUrls!.local[0])
   await install.waitFor()
+  await page.evaluate(() => {
+    const viewport = visualViewport!
+    Object.defineProperty(viewport, 'offsetTop', { value: 48, configurable: true })
+    Object.defineProperty(viewport, 'height', { value: 796, configurable: true })
+    viewport.dispatchEvent(new Event('scroll'))
+  })
+  assert.equal((await page.locator('#habit').boundingBox())?.y, 0)
+  assert.equal((await page.locator('#habit').boundingBox())?.height, 844)
+  await page.evaluate(() => {
+    Reflect.deleteProperty(visualViewport!, 'offsetTop')
+    Reflect.deleteProperty(visualViewport!, 'height')
+    visualViewport!.dispatchEvent(new Event('resize'))
+  })
   async function checkPinned(width: number, height: number) {
     await page.setViewportSize({ width, height })
     await page.waitForFunction((h) => document.querySelector('#habit')?.clientHeight === h, height)
@@ -508,6 +534,7 @@ test('home screen setup is optional, uses each browser prompt once and hides in 
   assert.ok(done && done.y + done.height === 308, JSON.stringify(done))
   await guide.getByRole('button', { name: 'Done' }).click()
   await page.getByRole('button', { name: 'Start fresh' }).click()
+  assert.equal(await page.locator('.intro header img').count(), 0)
   await checkPinned(568, 320)
   await checkPinned(1024, 768)
   await page.getByRole('button', { name: 'Back' }).click()
@@ -517,7 +544,7 @@ test('home screen setup is optional, uses each browser prompt once and hides in 
   assert.equal(await page.locator('body').getAttribute('data-choice'), 'accepted')
   await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }))
   await page.reload()
-  await page.getByRole('button', { name: 'Sync an existing setup' }).waitFor()
+  await page.getByRole('button', { name: 'Sync or restore' }).waitFor()
   assert.equal(await install.count(), 0)
 })
 
@@ -636,7 +663,7 @@ test(
     assert.ok(!buffer.includes('Private habit') && !buffer.includes(secret))
     await click('Done')
     await click('Reset Habit')
-    await click('Cancel')
+    await click('Close')
     await click('Day')
     await click('Private habit')
     await click('Undo')
@@ -693,10 +720,10 @@ test(
     await stale.getByRole('button', { name: 'Delete local data' }).click()
     await stale.getByText(/changed in another window/).waitFor()
     await stale.close()
-    await click('Restore a backup')
+    await click('Sync or restore')
     await click('Import backup file')
     await sheet.getByLabel('Backup file').waitFor()
-    await click('Cancel')
+    await click('Close')
     await click('Start fresh')
     await click('Skip and set up manually')
     await page.getByText('Start with one habit').waitFor()

@@ -39,7 +39,7 @@ Items in a goal have independent progress and share a target and metric definiti
 
 Connect both clients to the same signaling server. A desktop can use localhost while the phone uses the server's Tailscale HTTPS address. Keep using each device's original address so its browser can find the same local records and keys. Only the owner can approve new installations.
 
-1. In a fresh second browser profile, choose **Sync an existing setup**. If you already finished setup, choose **Settings → Connections → Pair a device → Join an existing account**. A profile with local edits cannot join another account.
+1. In a fresh second browser profile, choose **Sync or restore → Sync an existing setup**. If you already finished setup, choose **Settings → Connections → Pair a device → Join an existing account**. A profile with local edits cannot join another account.
 2. On the owner device, open **Settings → Connections → Pair a device → Scan QR code** and point the camera at the joining device. Camera images stay local. You can also type the device code and choose **Review device**.
 3. Check the requested access and compare the verification text on both displays. Approve on both devices only if the full text matches. The first sync starts immediately.
 4. Leave **Automatic sync** on in both browsers. When Settings shows **Connected**, edits and undo sync immediately over the open WebRTC channel. You can return to Day on both devices.
@@ -138,7 +138,7 @@ Use `daily` or `weekly` and a positive whole number of check-ins. The start date
 
 - **File backup** — In Settings choose **Export backup**. Save the recovery key separately and download the encrypted `.habit` file. Any device with readable history can export its own copy. Use the key from that device. Files work offline and include accepted goals, revisions, metrics, check-ins, corrections and undo history, including local work. They exclude pairing credentials.
 - **Storage backup** — Pair a [sync-only peer](#pair-the-cli-or-a-storage-peer) and run the updated CLI with `serve`. On the owner device, open **Recovery key**, save the key and full peer ID, then tap **Back up now**. Keep the Habit server address too. Existing owners need to complete this step once after updating. Subsequent syncs update the encrypted copy. Another device's file key cannot unlock it.
-- **Restore** — Choose **Restore a backup** on first launch, or **Import backup file** or **Import from storage peer** in Settings. Provide the matching key and either the file or the peer ID. Storage recovery needs an online peer reachable through the same signaling server. Check the date and counts before choosing **Replace and restore**. Changes missing from that backup cannot be restored.
+- **Restore** — Choose **Sync or restore** on first launch, or **Import backup file** or **Import from storage peer** in Settings. Provide the matching key and either the file or the peer ID. Storage recovery needs an online peer reachable through the same signaling server. Check the date and counts before choosing **Replace and restore**. Changes missing from that backup cannot be restored.
 
 Restoring replaces the local installation with a new account owned by this device. It never merges accounts or grants access to the old account. Save the new key and pair other installations again using fresh profiles. Keep the original backups until you verify the restored data. Anyone with a key and the matching backup can read its contents. Losing both your trusted devices and the key makes recovery impossible.
 

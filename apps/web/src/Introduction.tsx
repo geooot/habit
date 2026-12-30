@@ -1,8 +1,8 @@
-import { Backups } from './Backups'
+import { BackupSheet } from './Backups'
 import { AgentPanel } from './AgentPanel'
 import { HomeScreen } from './HomeScreen'
 import { createSignal, Show } from 'solid-js'
-import { SyncActions, SyncActivity, type SyncController } from './Settings'
+import type { SyncController } from './sync'
 import './introduction.css'
 
 const benefits = [
@@ -16,28 +16,23 @@ export function Introduction(props: {
   error: string
 }) {
   const sync = props.sync
-  const [step, setStep] = createSignal<'welcome' | 'agent' | 'pair'>(
+  const [step, setStep] = createSignal<'welcome' | 'agent'>(
     sync.agent.phase() === 'idle' ? 'welcome' : 'agent',
   )
+  const [recovering, setRecovering] = createSignal(false)
   function startFresh() {
     setStep('agent')
     sync.agent.start()
-  }
-  function pair() {
-    setStep('pair')
-    void sync.request()
   }
   return (
     <main class="intro settings-main">
       <div class="intro-body">
         <header>
-          <img src="/icon-192.png" alt="" width="88" height="88" />
+          <Show when={step() === 'welcome'}>
+            <img src="/icon-192.png" alt="" width="88" height="88" />
+          </Show>
           <h1 aria-live="polite">
-            {step() === 'welcome'
-              ? 'Welcome to Habit'
-              : step() === 'agent'
-                ? 'Create goals with an agent'
-                : 'Sync your setup'}
+            {step() === 'welcome' ? 'Welcome to Habit' : 'Create goals with an agent'}
           </h1>
         </header>
         <div class="intro-content">
@@ -57,9 +52,6 @@ export function Introduction(props: {
           <Show when={step() === 'agent'}>
             <AgentPanel sync={sync} setup />
           </Show>
-          <Show when={step() === 'pair'}>
-            <SyncActivity sync={sync} separateActions />
-          </Show>
           <Show when={props.error}>
             <p role="alert">{props.error}</p>
           </Show>
@@ -70,10 +62,9 @@ export function Introduction(props: {
           <button class="primary" onClick={startFresh}>
             Start fresh
           </button>
-          <button class="link" onClick={pair}>
-            Sync an existing setup
+          <button class="link" onClick={() => setRecovering(true)}>
+            Sync or restore
           </button>
-          <Backups sync={sync} intro />
           <HomeScreen />
         </div>
         <Show when={step() === 'agent'}>
@@ -113,28 +104,16 @@ export function Introduction(props: {
             </button>
           </Show>
         </Show>
-        <Show when={step() === 'pair'}>
-          <Show when={!sync.busy()} fallback={<SyncActions sync={sync} />}>
-            <Show
-              when={sync.current()}
-              fallback={
-                <>
-                  <button class="primary" onClick={pair}>
-                    Try again
-                  </button>
-                  <button class="link" onClick={() => setStep('welcome')}>
-                    Back
-                  </button>
-                </>
-              }
-            >
-              <button class="primary" onClick={() => void props.finish(false)}>
-                Continue to Habit
-              </button>
-            </Show>
-          </Show>
-        </Show>
       </div>
+      <Show when={recovering()}>
+        <BackupSheet
+          sync={sync}
+          initial="choose"
+          close={() => setRecovering(false)}
+          joined={() => void props.finish(false)}
+          joinError={props.error}
+        />
+      </Show>
     </main>
   )
 }
