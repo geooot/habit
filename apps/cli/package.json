@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@habit/client": "workspace:*",
+    "@habit/telemetry": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.3",
     "qr": "0.7.2",
     "werift": "0.29.4",

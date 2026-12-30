@@ -1,3 +1,5 @@
+import { websocketTraffic } from './websocket.ts'
+import type { Telemetry } from '@habit/telemetry'
 import { storageRequest } from './storage.ts'
 import { agentGuide } from './llms.ts'
 import { agentRelay } from './agents.ts'
@@ -21,6 +23,7 @@ const contentTypes: Record<string, string> = {
 }
 
 type Options = {
+  telemetry?: Telemetry
   host?: string
   port?: number
   origin?: string
@@ -34,6 +37,7 @@ type Options = {
 }
 
 type Room = {
+  end?: ReturnType<Telemetry['operation']>
   peers: WebSocket[]
   timer: NodeJS.Timeout
   offerer?: WebSocket
@@ -70,6 +74,7 @@ function browserOrigins(host: string | undefined, pinned: string | undefined) {
 export async function listen({
   host = '127.0.0.1',
   port = 0,
+  telemetry,
   origin,
   storageSocket,
   webRoot = fileURLToPath(new URL('../../web/dist/', import.meta.url)),
@@ -96,14 +101,15 @@ export async function listen({
       "object-src 'none'",
     ].join('; ')
 
-  const agents = agentRelay(maxRooms, agentPairMs, agentSessionMs)
+  const agents = agentRelay(maxRooms, agentPairMs, agentSessionMs, telemetry)
   const server = createServer(async (req, res) => {
+    const traceparent = telemetry?.request(req, res, 'public')
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('Content-Security-Policy', policy(req.headers.host))
     if (req.url?.startsWith('/api/storage/'))
-      return storageRequest(req, res, storageSocket, origin ?? 'http://' + req.headers.host)
+      return storageRequest(req, res, storageSocket, origin ?? 'http://' + req.headers.host, traceparent)
     if (req.url === '/mcp') {
       if (
         req.headers.origin !== undefined &&
@@ -161,6 +167,7 @@ export async function listen({
     res.writeHead(404).end()
   })
 
+  const traffic = websocketTraffic(telemetry, 'signaling')
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 })
   const rooms = new Map<string, Room>()
   // Limit the whole private instance. A reverse proxy may present one address
@@ -168,7 +175,10 @@ export async function listen({
   let attempts = 0
   let resetAt = Date.now() + 60_000
   server.on('upgrade', (req, socket, head) => {
-    const reject = (status: string) => socket.end('HTTP/1.1 ' + status + '\r\nConnection: close\r\n\r\n')
+    const reject = (status: string) => {
+      telemetry?.upgrade(parseInt(status, 10))
+      return socket.end('HTTP/1.1 ' + status + '\r\nConnection: close\r\n\r\n')
+    }
     if (Date.now() >= resetAt) {
       attempts = 0
       resetAt = Date.now() + 60_000
@@ -180,7 +190,9 @@ export async function listen({
       if (!req.headers.origin || !browserOrigins(req.headers.host, origin).includes(req.headers.origin))
         return reject('403 Forbidden')
       if (!resume && agents.full()) return reject('503 Service Unavailable')
-      sockets.handleUpgrade(req, socket, head, (ws) => agents.attach(ws, resume))
+      sockets.handleUpgrade(req, socket, head, (ws) => {
+        agents.attach(ws, resume)
+      })
       return
     }
     if (!id) return reject('404 Not Found')
@@ -194,13 +206,16 @@ export async function listen({
     if (!current && rooms.size >= maxRooms) return reject('503 Service Unavailable')
 
     sockets.handleUpgrade(req, socket, head, (ws) => {
+      traffic.open(ws)
       const room: Room = current ?? {
+        end: telemetry?.operation('signaling'),
         peers: [],
-        timer: setTimeout(() => finish(1008), roomTtlMs),
+        timer: setTimeout(() => finish(1008, true), roomTtlMs),
       }
-      const finish = (code: number) => {
+      const finish = (code: number, expired = false) => {
         if (rooms.get(id) !== room) return
         rooms.delete(id)
+        room.end?.(expired ? 'timeout' : code !== 1000 ? 'error' : room.answered ? 'success' : 'disconnected')
         clearTimeout(room.timer)
         for (const peer of room.peers) peer.close(code)
       }
@@ -209,22 +224,26 @@ export async function listen({
       room.peers.push(ws)
       ws.on('close', () => finish(1000))
       ws.on('error', () => finish(1008))
+      function invalid() {
+        traffic.invalid()
+        finish(1008)
+      }
       ws.on('message', (data, binary) => {
         const other = room.peers.find((peer) => peer !== ws)
-        if (binary || other?.readyState !== WebSocket.OPEN || room.answered) return finish(1008)
+        if (binary || other?.readyState !== WebSocket.OPEN || room.answered) return invalid()
         try {
           const signal = parseSignal(data.toString())
           if (!room.offerer && signal.type === 'offer') room.offerer = ws
           else if (room.offerer === other && signal.type === 'answer') room.answered = true
-          else return finish(1008)
-          other.send(JSON.stringify(signal))
+          else return invalid()
+          traffic.send(other, JSON.stringify(signal))
         } catch {
-          finish(1008)
+          invalid()
         }
       })
       if (room.peers.length === 2) {
         room.timer.refresh()
-        for (const peer of room.peers) peer.send('ready')
+        for (const peer of room.peers) traffic.send(peer, 'ready')
       }
     })
   })
@@ -236,12 +255,17 @@ export async function listen({
   return {
     url: `http://${address.family === 'IPv6' ? '[' + address.address + ']' : address.address}:${address.port}`,
     async close() {
-      for (const room of rooms.values()) clearTimeout(room.timer)
+      for (const room of rooms.values()) {
+        clearTimeout(room.timer)
+        room.end?.('cancelled')
+      }
       rooms.clear()
       agents.close()
       for (const peer of sockets.clients) peer.terminate()
+      const closed = once(sockets, 'close')
       sockets.close()
       await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())))
+      await closed
     },
   }
 }

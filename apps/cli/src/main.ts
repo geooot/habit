@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { startTelemetry } from '@habit/telemetry'
 import { parseArgs } from 'node:util'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
@@ -80,6 +81,7 @@ async function main() {
   const stop = new AbortController()
   process.once('SIGINT', () => stop.abort())
   process.once('SIGTERM', () => stop.abort())
+  const telemetry = storage || (!mcp && command === 'serve') ? await startTelemetry('habit-peer') : undefined
   try {
     if (hosted && !values.server && !store.data?.state)
       throw new Error('Hosted storage requires an existing paired profile when --server is omitted.')
@@ -103,7 +105,7 @@ async function main() {
     }
     if (hosted) {
       const { hostStorage } = await import('./hosted.ts')
-      await hostStorage(server, values.socket!, () => state, persist, stop.signal)
+      await hostStorage(server, values.socket!, () => state, persist, stop.signal, telemetry)
       return
     }
     if (command === 'pair' || (storage && !state)) {
@@ -165,7 +167,7 @@ async function main() {
       const target = command === 'sync' ? values.peer : undefined
       if (command === 'sync' && !target) throw new Error('Specify --peer with a device ID.')
       if (target) member(state.profile, target)
-      await listenForPeers(server, () => state!, persist, stop.signal, target)
+      await listenForPeers(server, () => state!, persist, stop.signal, target, telemetry)
       return
     }
     const local = await actions(state, persist, values.date)
@@ -190,6 +192,7 @@ async function main() {
   } finally {
     uninstall()
     store.close()
+    await telemetry?.shutdown()
   }
 }
 main().catch((error) => {

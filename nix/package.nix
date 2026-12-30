@@ -34,12 +34,12 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   pnpmDeps = fetchPnpmDeps {
     inherit (finalAttrs) pname src;
     fetcherVersion = 5;
-    hash = "sha256-3h5VSeoax98oW7bSu3kwpMTb6NJ07JfZDujczi7uYMs=";
+    hash = "sha256-6MWQYw4mMn/qN3p4u62v2ljHidETAgsO4YGdbfKMVXE=";
   };
 
   buildPhase = ''
     runHook preBuild
-    pnpm --filter @habit/server --filter @habit/web... --filter @habit/cli... run build
+    pnpm --filter @habit/server... --filter @habit/web... --filter @habit/cli... run build
     runHook postBuild
   '';
 
@@ -58,12 +58,12 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     mkdir -p "$out/bin" "$runtime/apps/web"
     cp -r apps/web/dist "$runtime/apps/web/"
     cp package.json pnpm-{lock,workspace}.yaml "$runtime/"
-    for package in apps/server apps/cli packages/client packages/domain; do
+    for package in apps/server apps/cli packages/client packages/domain packages/telemetry; do
       mkdir -p "$runtime/$package"
       cp -r "$package"/{package.json,dist} "$runtime/$package/"
     done
     cp --parents apps/web/package.json prototypes/p2p/package.json "$runtime"
-    (cd "$runtime" && pnpm --filter @habit/server --filter @habit/cli... install \
+    (cd "$runtime" && pnpm --filter @habit/server... --filter @habit/cli... install \
       --offline --frozen-lockfile --ignore-scripts --prod)
     rm -r "$runtime/prototypes" "$runtime/apps/web/package.json"
     rm "$runtime"/pnpm-{lock,workspace}.yaml

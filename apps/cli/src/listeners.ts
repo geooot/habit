@@ -1,3 +1,4 @@
+import type { Telemetry } from '@habit/telemetry'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
   connect,
@@ -29,19 +30,25 @@ export async function listenForPeers(
   persist: (next: Installation) => Promise<void>,
   signal: AbortSignal,
   target?: string,
+  telemetry?: Telemetry,
 ) {
   // Keep recovery separate from replication. An interrupted download can
   // neither write a replica nor block a normal sync connection.
   async function recoveryListener(origin: string, room: string) {
     while (!signal.aborted) {
+      let end: ReturnType<Telemetry['operation']> | undefined
       try {
         const link = await connect(origin, room, false, signal, 60000)
         try {
+          end = telemetry?.operation('recovery')
           await serveBackup(current(), link)
+          end?.('success')
         } finally {
           link.close()
         }
       } catch {
+        if (end) end(signal.aborted ? 'cancelled' : 'error')
+        else if (!signal.aborted) telemetry?.retries.add(1, { operation: 'recovery' })
         if (!signal.aborted) await delay(500)
       }
     }
@@ -52,6 +59,7 @@ export async function listenForPeers(
     console.error('Listening as ' + current().profile.deviceId)
   }
   do {
+    let end: ReturnType<Telemetry['operation']> | undefined
     try {
       const link = await connect(
         server,
@@ -61,12 +69,16 @@ export async function listenForPeers(
         target ? 15000 : 60000,
       )
       try {
+        end = telemetry?.operation('sync')
         await synchronize(current(), link, persist, target)
+        end?.('success')
         console.log('Synchronized')
       } finally {
         link.close()
       }
     } catch (error) {
+      if (end) end(signal.aborted ? 'cancelled' : 'error')
+      else if (!signal.aborted) telemetry?.retries.add(1, { operation: 'sync' })
       if (signal.aborted) break
       if (target) throw error
       console.error('Waiting for a peer. Retrying.')

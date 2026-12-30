@@ -1,3 +1,4 @@
+import type { Telemetry } from '@habit/telemetry'
 import { chmod, lstat, unlink } from 'node:fs/promises'
 import { createServer, type IncomingMessage } from 'node:http'
 import { once } from 'node:events'
@@ -42,6 +43,7 @@ export async function hostStorage(
   current: () => Installation | undefined,
   save: (next: Installation) => Promise<void>,
   signal: AbortSignal,
+  telemetry?: Telemetry,
 ) {
   endpoint(origin, 'storage-setup-validation')
   const existing = current()
@@ -57,10 +59,11 @@ export async function hostStorage(
   }
   function resume() {
     if (!listeners && current() && !signal.aborted)
-      listeners = listenForPeers(origin, () => current()!, persist, signal)
+      listeners = listenForPeers(origin, () => current()!, persist, signal, undefined, telemetry)
   }
 
   const api = createServer({ requestTimeout: 5000 }, async (req, res) => {
+    telemetry?.request(req, res, 'socket')
     function reply(status: number, value?: unknown) {
       res
         .writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
@@ -98,6 +101,7 @@ export async function hostStorage(
     })
     const expiresAt = Date.now() + 120000
     const session = AbortSignal.any([stop.signal, signal, AbortSignal.timeout(120000)])
+    const end = telemetry?.operation('pairing')
     task = (async () => {
       try {
         const keys = await enrollment(new URL(origin).host.slice(0, 48), 'sync')
@@ -121,7 +125,9 @@ export async function hostStorage(
         } finally {
           link.close()
         }
+        end?.('success')
       } catch {
+        end?.(stop.signal.aborted || signal.aborted ? 'cancelled' : session.aborted ? 'timeout' : 'error')
         if (!res.headersSent) reply(503)
         // Either side can abandon a pending session. A saved profile always wins.
       } finally {

@@ -1,3 +1,5 @@
+import { websocketTraffic } from './websocket.ts'
+import type { Telemetry } from '@habit/telemetry'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -13,7 +15,13 @@ const failure = (error: string) => result({ error }, true)
 
 // The browser's resume secret is independent of the agent's bearer code.
 // Neither credential is placed in a URL.
-export function agentRelay(maxRooms: number, pairMs = 1_800_000, sessionMs = 1_800_000) {
+export function agentRelay(
+  maxRooms: number,
+  pairMs = 1_800_000,
+  sessionMs = 1_800_000,
+  telemetry?: Telemetry,
+) {
+  const traffic = websocketTraffic(telemetry, 'agent')
   const routes = new Map<string, StreamableHTTPServerTransport>()
   const sessions = new Map<string, { attach: (ws: WebSocket) => void; close: () => void }>()
   async function create(first: WebSocket) {
@@ -55,6 +63,7 @@ export function agentRelay(maxRooms: number, pairMs = 1_800_000, sessionMs = 1_8
       phase = 'closed'
       routes.delete(code)
       sessions.delete(secret)
+      telemetry?.sessions.add(-1)
       clearTimeout(expiry)
       clearInterval(heartbeat)
       for (const request of pending.values()) request.finish(failure('browser_disconnected'))
@@ -65,9 +74,9 @@ export function agentRelay(maxRooms: number, pairMs = 1_800_000, sessionMs = 1_8
     function notify() {
       if (browser?.readyState !== WebSocket.OPEN) return
       const client = mcp.server.getClientVersion()?.name.slice(0, 64)
-      if (phase === 'waiting') browser.send(JSON.stringify({ type: 'code', code, secret }))
-      if (phase === 'review') browser.send(JSON.stringify({ type: 'review', client }))
-      if (phase === 'active') browser.send(JSON.stringify({ type: 'connected' }))
+      if (phase === 'waiting') traffic.send(browser, JSON.stringify({ type: 'code', code, secret }))
+      if (phase === 'review') traffic.send(browser, JSON.stringify({ type: 'review', client }))
+      if (phase === 'active') traffic.send(browser, JSON.stringify({ type: 'connected' }))
     }
     mcp.server.oninitialized = () => {
       if (phase !== 'waiting') return
@@ -86,9 +95,13 @@ export function agentRelay(maxRooms: number, pairMs = 1_800_000, sessionMs = 1_8
         browser = undefined
         for (const request of pending.values()) request.detach()
       })
+      function invalid() {
+        traffic.invalid()
+        close()
+      }
       ws.on('message', (raw, binary) => {
         if (ws !== browser) return
-        if (binary) return close()
+        if (binary) return invalid()
         try {
           const msg = JSON.parse(raw.toString())
           if (msg.type === 'stop') return close()
@@ -99,15 +112,15 @@ export function agentRelay(maxRooms: number, pairMs = 1_800_000, sessionMs = 1_8
             notify()
             return
           }
-          if (phase !== 'active' || msg.type !== 'result') return close()
+          if (phase !== 'active' || msg.type !== 'result') return invalid()
           const request = pending.get(msg.id)
           if (!request) return
           if (typeof msg.error === 'string') request.finish(failure(msg.error))
           else if (msg.data && typeof msg.data === 'object' && !Array.isArray(msg.data))
             request.finish(result(msg.data))
-          else close()
+          else invalid()
         } catch {
-          close()
+          invalid()
         }
       })
       notify()
@@ -122,8 +135,10 @@ export function agentRelay(maxRooms: number, pairMs = 1_800_000, sessionMs = 1_8
       const payload = JSON.stringify({ type: 'call', id, name, args })
       const reply = Promise.withResolvers<CallToolResult>()
       let timeout: NodeJS.Timeout | undefined
+      const end = telemetry?.operation('agent')
       function finish(value: CallToolResult) {
-        pending.delete(id)
+        if (!pending.delete(id)) return
+        end?.(value.isError ? 'error' : 'success')
         clearTimeout(timeout)
         signal.removeEventListener('abort', cancel)
         reply.resolve(value)
@@ -134,7 +149,7 @@ export function agentRelay(maxRooms: number, pairMs = 1_800_000, sessionMs = 1_8
         // A suspended phone can still have an open socket. Keep its writes
         // queued until a result arrives or the session ends.
         timeout = setTimeout(readOnly ? cancel : detach, 20000)
-        ws.send(payload)
+        traffic.send(ws, payload)
       }
       function detach() {
         clearTimeout(timeout)
@@ -153,6 +168,7 @@ export function agentRelay(maxRooms: number, pairMs = 1_800_000, sessionMs = 1_8
     for (const [name, tool] of Object.entries(tools)) {
       mcp.registerTool(name, tool, (args, { signal }) => call(name, args, signal))
     }
+    telemetry?.sessions.add(1)
     sessions.set(secret, { attach, close })
     try {
       await mcp.connect(transport)
@@ -170,6 +186,7 @@ export function agentRelay(maxRooms: number, pairMs = 1_800_000, sessionMs = 1_8
       for (const session of sessions.values()) session.close()
     },
     attach(ws: WebSocket, resume: boolean) {
+      traffic.open(ws)
       ws.on('error', () => ws.terminate())
       if (!resume) return void create(ws)
       const timeout = setTimeout(() => ws.terminate(), 5000)
@@ -177,7 +194,10 @@ export function agentRelay(maxRooms: number, pairMs = 1_800_000, sessionMs = 1_8
       ws.once('message', (raw, binary) => {
         clearTimeout(timeout)
         const session = !binary && sessions.get(raw.toString())
-        if (!session) return ws.close(4000, 'Session ended')
+        if (!session) {
+          traffic.invalid()
+          return ws.close(4000, 'Session ended')
+        }
         session.attach(ws)
       })
     },

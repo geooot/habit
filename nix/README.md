@@ -100,3 +100,18 @@ Restoring creates a new account. To pair that account with the homelab, use a fr
 ## Updating dependencies
 
 The package uses the workspace lockfile and the Nixpkgs pnpm fetcher. When updating dependencies, set `pnpmDeps.hash` in `nix/package.nix` to an empty string, build once and copy the reported hash into the expression. Run `nix flake check` again. This builds the runtime package, checks the NixOS options and exercises the server and installed assets.
+
+## OpenTelemetry
+
+For a local collector with an OTLP/HTTP JSON receiver, add the following settings to the host configuration. Include the peer line only when the storage peer is enabled.
+
+```nix
+{
+  systemd.services.habit.environment.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:4318";
+  systemd.services.habit-peer.environment.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:4318";
+}
+```
+
+Keep collector credentials out of the Nix store. If needed, supply `OTEL_EXPORTER_OTLP_HEADERS` through a private runtime environment file for each unit. The `services.habit.environmentFile` option applies only to the server. Use `systemd.services.habit-peer.serviceConfig.EnvironmentFile` for the peer.
+
+After deploying, request `/api/storage/status` on a hosted instance and look for both service names in the trace. See [backend observability](../README.md#backend-observability) for metrics and alert suggestions.

@@ -5,6 +5,7 @@ export function storageRequest(
   res: ServerResponse,
   socketPath: string | undefined,
   origin: string,
+  traceparent?: string,
 ) {
   const route = req.method + ' ' + req.url
   if (
@@ -41,6 +42,7 @@ export function storageRequest(
       agent: false,
       headers: {
         'content-length': size,
+        ...(traceparent ? { traceparent } : {}),
         ...(req.method === 'DELETE' ? { authorization: req.headers.authorization ?? '' } : {}),
       },
     },
