@@ -1,24 +1,16 @@
 main.intro {
-  height: 100%;
+  min-height: 100dvh;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: 1fr auto;
   grid-template-columns: minmax(0, 418px);
   justify-content: center;
-  overflow: hidden;
-  padding: calc(var(--safe-top) + 24px) calc(var(--safe-right) + 24px) calc(var(--nav-gap) + 12px)
-    calc(var(--safe-left) + 24px);
+  padding: calc(var(--safe-top) + 24px) calc(var(--safe-right) + 24px) 0 calc(var(--safe-left) + 24px);
   background: radial-gradient(ellipse at 50% 0%, var(--tint), transparent 54%);
 }
-.intro-body,
-.intro-content,
-.intro-actions {
-  overscroll-behavior: none;
-}
+
 .intro-body {
   display: grid;
   align-content: safe center;
-  overflow: auto;
-  scrollbar-width: none;
   gap: clamp(24px, 6vh, 58px);
 }
 .intro header {
@@ -49,9 +41,10 @@ main.intro {
   color: var(--sub);
 }
 .intro-actions {
-  padding-top: 12px;
-  max-height: 55dvh;
-  overflow: auto;
+  position: sticky;
+  bottom: 0;
+  padding-block: 12px calc(var(--nav-gap) + 12px);
+  background: var(--paper);
 }
 .intro-actions,
 .intro-choices {
@@ -110,9 +103,7 @@ main.intro {
     grid-row: 1 / -1;
   }
   .intro-content {
-    overflow: auto;
     align-content: safe center;
-    scrollbar-width: none;
   }
   .intro-content,
   .intro-actions {

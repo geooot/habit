@@ -85,7 +85,6 @@ type CalendarProps = {
 }
 
 export function Calendar(props: CalendarProps) {
-  let main!: HTMLElement
   let track!: HTMLDivElement
   let touch: Touch | undefined
   const [expanded, setExpanded] = createSignal(false)
@@ -99,7 +98,7 @@ export function Calendar(props: CalendarProps) {
   // The sticky sheet grows by the same amount its trailing spacer shrinks.
   // This keeps the native scroll range constant at every point in the gesture.
   function applyScroll(distance: number, selectedRow: number) {
-    const fraction = Math.min(1, Math.max(0, 1 - main.scrollTop / distance))
+    const fraction = Math.min(1, Math.max(0, 1 - window.scrollY / distance))
     const open = fraction >= 0.5
     const progress = motion.matches ? Number(open) : fraction
     const shift = selectedRow * rowHeight * (1 - progress)
@@ -114,18 +113,17 @@ export function Calendar(props: CalendarProps) {
     })
     setExpanded(open)
   }
-  const syncScroll = () => applyScroll(travel(), index())
+  const syncScroll = () => {
+    if (!track.closest('[inert]')) applyScroll(travel(), index())
+  }
   function scroll(open: boolean, animate = true) {
-    main.scrollTo({ top: open ? 0 : travel(), behavior: animate && !motion.matches ? 'smooth' : 'instant' })
+    window.scrollTo({ top: open ? 0 : travel(), behavior: animate && !motion.matches ? 'smooth' : 'instant' })
     syncScroll()
   }
   onSettled(() => {
-    const size = () => track.style.setProperty('--screen', main.clientHeight + 'px')
-    const observer = new ResizeObserver(size)
-    observer.observe(main)
-    size()
-    scroll(false, false)
-    return () => observer.disconnect()
+    if (!track.closest('[inert]')) scroll(false, false)
+    window.addEventListener('scroll', syncScroll)
+    return () => window.removeEventListener('scroll', syncScroll)
   })
   createEffect(
     () => ({ distance: travel(), selectedRow: index() }),
@@ -148,13 +146,7 @@ export function Calendar(props: CalendarProps) {
   }
 
   return (
-    <main
-      class="agenda"
-      ref={(el) => {
-        main = el
-      }}
-      onScroll={syncScroll}
-    >
+    <main class="agenda">
       <div
         class="track"
         ref={(el) => {
@@ -173,7 +165,9 @@ export function Calendar(props: CalendarProps) {
           >
             <div class="mast">
               <div class="hero" inert={expanded()}>
-                <img class="scene" alt="" src={landscape} />
+                <div class="scene">
+                  <img alt="" src={landscape} />
+                </div>
                 <h1>{dayTitle(props.day, props.today)}</h1>
                 <button class="date" onClick={() => scroll(true)}>
                   {displayDate(props.day)} <Icon name="down" size={15} />

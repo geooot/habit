@@ -20,10 +20,7 @@ body {
   --green: light-dark(#17816c, #60d8b8);
   --orange: light-dark(#c56220, #ffaf71);
   max-width: 1120px;
-  /* Center horizontally only. Vertical auto margins move the form when the keyboard opens. */
   margin: 0 auto;
-  position: fixed;
-  inset: 0;
   isolation: isolate;
   color: var(--ink);
   font:
@@ -44,26 +41,14 @@ body {
   flex-direction: column;
   padding-inline: var(--safe-left) var(--safe-right);
   background: var(--paper);
-
-  overflow: hidden;
-  height: 100%;
+  min-height: 100dvh;
 }
 .app.agent-connected {
   --clearance: calc(var(--nav-gap) + 136px);
 }
 main {
-  overflow: auto;
   flex: 1;
-  overscroll-behavior: none;
-  scrollbar-width: none;
-  min-height: 0;
-  scroll-padding-top: var(--safe-top);
-  scroll-padding-bottom: var(--clearance);
   padding-bottom: var(--clearance);
-  overflow-anchor: none;
-}
-main::-webkit-scrollbar {
-  display: none;
 }
 button,
 input,
@@ -126,9 +111,20 @@ small,
   right: 0;
   top: 0;
   width: 55%;
-  height: auto;
-  max-height: calc(108px + var(--mast-inset));
   z-index: -1;
+  mask-image: linear-gradient(to right, transparent, black 44%);
+}
+/* Extend the sky without moving the sun and hills behind the status bar. */
+.scene::before {
+  content: '';
+  display: block;
+  height: var(--mast-inset);
+  background: light-dark(#a795f9, #372a75);
+}
+.scene img {
+  display: block;
+  width: 100%;
+  max-height: 108px;
 }
 .date {
   min-height: 40px;
@@ -293,13 +289,18 @@ small,
 }
 .focused main {
   padding-bottom: 0;
-  scroll-padding-bottom: 20px;
 }
 footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
   flex: none;
   padding: 12px 19px var(--nav-gap);
   background: var(--paper);
   border-top: 1px solid var(--line);
+}
+.focused:not(:has(dialog[open])) footer {
+  bottom: max(0px, 100dvh - var(--viewport-height, 100dvh) - var(--viewport-top, 0px));
 }
 footer button {
   width: 100%;
@@ -466,7 +467,7 @@ main > .head {
 }
 nav,
 .toast-area {
-  position: absolute;
+  position: fixed;
   z-index: 3;
   bottom: var(--nav-gap);
   left: calc(var(--safe-left) + 6%);
@@ -524,7 +525,7 @@ nav svg {
 .app:after {
   content: '';
   pointer-events: none;
-  position: absolute;
+  position: fixed;
   inset: auto 0 0;
   height: var(--clearance);
   background: linear-gradient(transparent, color-mix(in srgb, var(--paper) 93%, transparent));
@@ -545,7 +546,7 @@ nav svg {
   }
 }
 .notice {
-  position: absolute;
+  position: fixed;
   left: calc(var(--safe-left) + 15px);
   right: calc(var(--safe-right) + 15px);
   bottom: var(--clearance);
@@ -618,8 +619,7 @@ input[type='date'] {
 /* The scroll track stays the same size while the calendar unfolds. */
 main.agenda {
   --mast-inset: var(--safe-top);
-  scroll-snap-type: y proximity;
-  scroll-padding: 0;
+  --screen: 100dvh;
   padding-bottom: 0;
 }
 .track {
@@ -765,19 +765,25 @@ main.agenda {
   }
 }
 html {
-  overflow: hidden;
-  overscroll-behavior: none;
+  scrollbar-width: none;
+  overflow-anchor: none;
+  scroll-padding: env(safe-area-inset-top, 0px) 0 calc(100px + env(safe-area-inset-bottom, 0px));
   color-scheme: light dark;
   background: light-dark(#f8f8fc, #050507);
 }
-#habit,
+html:has(.app:not([inert]) > .agenda) {
+  scroll-snap-type: y proximity;
+  scroll-padding: 0;
+}
+html:has(dialog[open]) {
+  overflow: hidden;
+}
 dialog {
   bottom: auto;
   height: min(100dvh, var(--viewport-height, 100dvh));
   top: clamp(0px, var(--viewport-top, 0px), 100dvh - var(--viewport-height, 100dvh));
 }
 /* Keep the background and incoming sheet fixed while a keyboard retracts. */
-#habit:has(dialog[open]),
 dialog[open]:not(:has(:is(input, textarea, select):focus)) {
   top: 0;
   height: 100dvh;
@@ -787,11 +793,7 @@ dialog {
   inset-inline: 0;
   margin-inline: auto;
 }
-.focused {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-}
+
 .form .back {
   margin: 8px 0 16px;
 }
@@ -874,7 +876,7 @@ button:disabled {
   outline-offset: 2px;
 }
 .app[inert] {
-  visibility: hidden;
+  display: none;
 }
 .metric-panel {
   padding-bottom: calc(var(--nav-gap) + 8px);
@@ -1209,14 +1211,16 @@ footer button,
   #habit:has(dialog[open]) {
     background-color: light-dark(#4d495b, #201e2c);
   }
-  #habit > :is(.app:not([inert]), .intro) {
+  /* Keep fixed navigation outside the transform and avoid vertically
+     scaling a long document around a point far outside the viewport. */
+  #habit :is(.app:not(.focused) > main, .focused, .intro) {
     background-color: var(--paper);
     transition:
       transform 300ms cubic-bezier(0.22, 0.8, 0.25, 1),
       border-radius 300ms ease;
   }
-  #habit:has(dialog[open]) > :is(.app:not([inert]), .intro) {
-    transform: translateY(8px) scale(0.945);
+  #habit:has(dialog[open]) :is(.app:not(.focused) > main, .focused, .intro) {
+    transform: scaleX(0.945);
     border-radius: 28px;
   }
   dialog[open] {

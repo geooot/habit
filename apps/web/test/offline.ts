@@ -310,8 +310,7 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
   async function resize(width: number, height: number) {
     await page.setViewportSize({ width, height })
     await page.waitForFunction(
-      ({ width, height }) =>
-        document.querySelector('#habit')?.clientHeight === height && innerWidth === width,
+      ({ width, height }) => document.documentElement.clientHeight === height && innerWidth === width,
       { width, height },
     )
     assert.deepEqual(
@@ -336,11 +335,6 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
     [1366, 912],
   ]) {
     await resize(width, height)
-    // The calendar updates its layout in a ResizeObserver after the viewport changes.
-    await page.waitForFunction(() => {
-      const track = document.querySelector<HTMLElement>('.track')!
-      return track.style.getPropertyValue('--screen') === track.closest('main')!.clientHeight + 'px'
-    })
     const aligned = await page.evaluate(() => {
       const box = (s: string) => document.querySelector(s)!.getBoundingClientRect()
       const tip = box('.goal-tip'),
@@ -472,6 +466,12 @@ test('the calendar reaches the top edge while controls clear the status bar', as
   await page.getByRole('navigation').waitFor()
   assert.equal(await top('.mast'), 0)
   assert.equal(await top('.scene'), 0)
+  assert.equal(await top('.scene img'), 59)
+  assert.equal(
+    await page.locator('nav').evaluate((el) => innerHeight - el.getBoundingClientRect().bottom),
+    34,
+  )
+  assert.ok(await page.evaluate(() => window.scrollY > 0 && document.querySelector('main')!.scrollTop === 0))
   assert.equal(await top('.hero h1'), 59 + 23)
   assert.equal(await theme(), '#111115')
   await click('Show month')
@@ -483,9 +483,25 @@ test('the calendar reaches the top edge while controls clear the status bar', as
   assert.equal(await top('.head h1'), 59 + 22)
   assert.equal(await theme(), '#050507')
   await click('Day')
+  const week = await page.evaluate(() => window.scrollY)
   await click('Create goal')
   assert.equal(await top('.form .back'), 59 + 8)
   assert.equal(await theme(), '#050507')
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  assert.ok(
+    await page.evaluate(() => window.scrollY > 0 && document.querySelector('.focused main')!.scrollTop === 0),
+  )
+  assert.equal(await page.locator('footer').evaluate((el) => el.getBoundingClientRect().bottom), 844)
+  await page.goBack()
+  await page.waitForFunction((y) => window.scrollY === y, week)
+  await click('Settings')
+  assert.equal(await page.evaluate(() => window.scrollY), 0)
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  assert.ok(await page.evaluate(() => window.scrollY > 0))
+  assert.equal(
+    await page.locator('nav').evaluate((el) => innerHeight - el.getBoundingClientRect().bottom),
+    34,
+  )
 })
 
 test('home screen setup is optional, uses each browser prompt once and hides in standalone mode', async (t) => {
@@ -520,13 +536,13 @@ test('home screen setup is optional, uses each browser prompt once and hides in 
   })
   async function checkPinned(width: number, height: number) {
     await page.setViewportSize({ width, height })
-    await page.waitForFunction((h) => document.querySelector('#habit')?.clientHeight === h, height)
+    await page.waitForFunction((h) => document.documentElement.clientHeight === h, height)
     const placement = await page.evaluate(() => {
       const actions = document.querySelector('.intro-actions')!
       const scroller = document.querySelector(innerWidth >= 700 ? '.intro-content' : '.intro-body')!
       const buttons = Array.from(actions.querySelectorAll('button')).filter((b) => b.offsetHeight)
       const before = buttons[0].getBoundingClientRect().top
-      scroller.scrollTop = scroller.scrollHeight
+      window.scrollTo(0, document.documentElement.scrollHeight)
       const first = buttons[0].getBoundingClientRect()
       const last = buttons.at(-1)!.getBoundingClientRect()
       return {
@@ -649,11 +665,12 @@ test('native focus and keyboard dismissal do not scroll or resize a sliding shee
     })
   await page.getByLabel('Goal name').focus()
   await keyboard()
+  assert.equal(await page.locator('footer').evaluate((el) => el.getBoundingClientRect().bottom), 510)
   await openSheet('Add metric')
   await page.getByLabel('Metric name').focus()
   await keyboard()
   assert.equal(await page.locator('dialog[open]').evaluate((el) => el.clientHeight), 510)
-  assert.equal(await page.locator('#habit').evaluate((el) => el.clientHeight), 844)
+  assert.equal(await page.evaluate(() => document.documentElement.clientHeight), 844)
 })
 
 test(

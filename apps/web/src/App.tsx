@@ -244,15 +244,30 @@ export function App(props: {
 
   let returnNotice: Notice | undefined
   let canLeave: (() => boolean) | undefined
+  let returnScroll: number | undefined
   function applyRoute() {
     const next = readRoute(snapshot(), today())
+    const previous = route()
+    if (next.form && !previous.form) returnScroll = window.scrollY
     setRoute(next)
+    // Calendar sets its own initial week position when the Day tab mounts.
+    if (next.form || (next.tab !== 'Day' && next.tab !== previous.tab)) {
+      onSettled(() => window.scrollTo(0, 0))
+    } else if (previous.form && previous.tab === next.tab) {
+      const top = returnScroll
+      onSettled(() => {
+        if (top !== undefined || next.tab !== 'Day') window.scrollTo(0, top ?? 0)
+        else document.querySelector('.week-stop')?.scrollIntoView({ block: 'start' })
+      })
+      returnScroll = undefined
+    }
     if (next.tab === 'Day') setDay(next.date)
     setError('')
     setNotice(returnNotice)
     returnNotice = undefined
   }
   onSettled(() => {
+    history.scrollRestoration = 'manual'
     function pop() {
       if (canLeave && !canLeave()) {
         // Back already moved the history cursor. Restore the URL without remounting the draft.
