@@ -9,7 +9,10 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
+    "@fastify/helmet": "13.2.1",
+    "@fastify/rate-limit": "11.3.1",
     "@fastify/static": "11.0.0",
+    "@fastify/websocket": "11.3.8",
     "@habit/client": "workspace:*",
     "@habit/telemetry": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.3",

@@ -1,22 +1,15 @@
-import { mkdir, readdir, stat } from 'node:fs/promises'
+import { mkdir, readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { watch } from 'chokidar'
+import { once } from 'node:events'
+import { basename, dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Telemetry } from '@habit/telemetry'
 import { fileBlob } from './file.ts'
 import { checkStorage, listenForPeers } from './listeners.ts'
-import { openStore, privateDirectory } from './store.ts'
+import { openStore, privateDirectory, ProfileBusyError } from './store.ts'
 
 const valid = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
-async function enrolled(path: string) {
-  try {
-    return (await stat(join(path, 'profile.blob'))).isFile()
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
-    throw error
-  }
-}
-
 export async function profiles(dir?: string) {
   const base = join(homedir(), '.local', 'share')
   const root = await privateDirectory(dir ?? join(base, 'habit'))
@@ -75,23 +68,32 @@ export async function profiles(dir?: string) {
       console.log('Active profile ' + name)
     } else throw new Error('Unknown profile command.')
   }
-  return { list, select, path, manage }
+  function storageName(file: string) {
+    if (basename(file) !== 'profile.blob') return
+    const dir = dirname(file)
+    if (dir === path('default', 'storage')) return 'default'
+    if (dir === legacy) return 'hosted'
+    const name = basename(dirname(dir))
+    if (valid.test(name) && dir === path(name, 'storage')) return name
+  }
+  return { root, storageName, list, select, path, manage }
 }
 
 export async function serveAll(
   registry: Awaited<ReturnType<typeof profiles>>,
-  signal: AbortSignal,
+  shutdown: AbortSignal,
   telemetry?: Telemetry,
 ) {
+  const failure = new AbortController()
+  const signal = AbortSignal.any([shutdown, failure.signal])
   const running = new Map<string, Promise<void>>()
-  const failed = new Set<string>()
+
   async function serve(name: string, path: string) {
     const store = await openStore(path)
     try {
       if (!store.data) throw new Error('Missing paired profile.')
       let { server, state } = store.data
       checkStorage(state)
-      failed.delete(name)
       console.error('Serving storage profile ' + name)
       await listenForPeers(
         server,
@@ -109,22 +111,43 @@ export async function serveAll(
       store.close()
     }
   }
-  while (!signal.aborted) {
-    for (const name of await registry.list()) {
-      if (running.has(name)) continue
-      const path = registry.path(name, 'storage')
-      const task = enrolled(path)
-        .then((found) => (found ? serve(name, path) : undefined))
-        .catch((error) => {
-          if (!failed.has(name)) console.error('Cannot serve profile ' + name + ': ' + error.message)
-          failed.add(name)
-        })
-        .finally(() => running.delete(name))
-      running.set(name, task)
+  // An atomic enrollment write can arrive just before the pairing process
+  // releases its lock. Retry only that profile while the lock is held.
+  async function start(name: string, file: string) {
+    while (!signal.aborted) {
+      try {
+        return await serve(name, dirname(file))
+      } catch (error) {
+        if (!(error instanceof ProfileBusyError)) throw error
+        await delay(500, undefined, { signal })
+      }
     }
-    await delay(2000, undefined, { signal }).catch((error) => {
-      if (!signal.aborted) throw error
-    })
   }
-  await Promise.all(running.values())
+  function discover(file: string) {
+    const name = registry.storageName(file)
+    if (!name || signal.aborted || running.has(name)) return
+    const task = start(name, file)
+      .catch((error) => {
+        if (!signal.aborted) console.error('Cannot serve profile ' + name + ': ' + error.message)
+      })
+      .finally(() => running.delete(name))
+    running.set(name, task)
+  }
+  const primary = await privateDirectory(registry.path('default', 'storage'))
+  const watcher = watch([...new Set([registry.root, primary])], {
+    followSymlinks: false,
+    depth: 3,
+    ignored: (file, stat) => !!stat && !stat.isDirectory() && (!stat.isFile() || !registry.storageName(file)),
+  })
+  watcher
+    .on('error', (error) => failure.abort(error))
+    .on('add', discover)
+    .on('change', discover)
+  try {
+    if (!signal.aborted) await once(signal, 'abort')
+    failure.signal.throwIfAborted()
+  } finally {
+    await watcher.close()
+    await Promise.all(running.values())
+  }
 }

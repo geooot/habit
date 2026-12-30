@@ -7,6 +7,7 @@ import type { Installation } from '@habit/client'
 import { fileBlob } from './file.ts'
 
 export type Account = { server: string; state: Installation }
+export class ProfileBusyError extends Error {}
 export async function privateDirectory(path: string) {
   await mkdir(path, { recursive: true, mode: 0o700 })
   const dir = await realpath(path)
@@ -54,8 +55,10 @@ export async function openStore(path: string) {
   lock.listen(process.platform === 'linux' ? '\0habit-' + name : join(dir, 'habit.sock'))
   try {
     await once(lock, 'listening')
-  } catch {
-    throw new Error('This profile is already open.')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE')
+      throw new ProfileBusyError('This profile is already open.')
+    throw error
   }
   try {
     const { data, key, blob } = (await snapshot(dir, true))!

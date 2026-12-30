@@ -2,11 +2,14 @@ import { websocketTraffic } from './websocket.ts'
 import type { Telemetry } from '@habit/telemetry'
 import { agentGuide } from './llms.ts'
 import { agentRelay } from './agents.ts'
-import { once } from 'node:events'
+import helmet from '@fastify/helmet'
+import rateLimit from '@fastify/rate-limit'
+import websocket from '@fastify/websocket'
+import { matchesGlob } from 'node:path'
 import Fastify from 'fastify'
 import fastifyStatic from '@fastify/static'
 import { fileURLToPath } from 'node:url'
-import { WebSocket, WebSocketServer } from 'ws'
+import { WebSocket } from 'ws'
 import { z } from 'zod'
 
 const signalSchema = z.strictObject({
@@ -61,31 +64,55 @@ export async function listen({
   if (origin !== undefined && (!origin.startsWith('https://') || new URL(origin).origin !== origin)) {
     throw new Error('Expected an HTTPS origin without a path')
   }
-  const policy = (host: string | undefined) =>
-    [
-      "default-src 'self'",
-      "img-src 'self' data:",
-      "style-src 'self' 'unsafe-inline'",
-      [
-        "connect-src 'self'",
-        ...browserOrigins(host, origin).map((value) => value.replace(/^http/, 'ws')),
-      ].join(' '),
-      "base-uri 'none'",
-      "frame-ancestors 'none'",
-      "object-src 'none'",
-    ].join('; ')
-
   const agents = agentRelay(maxRooms, agentPairMs, agentSessionMs, telemetry)
   const app = Fastify()
+  await app.register(websocket, {
+    options: { maxPayload: 64 * 1024 },
+    preClose(done) {
+      for (const peer of this.websocketServer.clients) peer.terminate()
+      this.websocketServer.close(done)
+    },
+  })
+  await app.register(helmet, {
+    strictTransportSecurity: false,
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: {
+        defaultSrc: ["'self'"],
+        imgSrc: ["'self'", 'data:'],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        connectSrc: [
+          "'self'",
+          (req) =>
+            browserOrigins(req.headers.host, origin)
+              .map((value) => value.replace(/^http/, 'ws'))
+              .join(' '),
+        ],
+        baseUri: ["'none'"],
+        frameAncestors: ["'none'"],
+        objectSrc: ["'none'"],
+      },
+    },
+  })
+  await app.register(rateLimit, { global: false })
+  // One budget for all upgrades, independent of proxy addresses or forwarded headers.
+  app.addHook(
+    'onRequest',
+    app.rateLimit({
+      max: attemptsPerMinute,
+      timeWindow: '1 minute',
+      keyGenerator: () => 'instance',
+      allowList: (request) => !request.ws,
+    }),
+  )
   app.addHook('onRequest', async (request, reply) => {
-    const req = request.raw
-    const res = reply.raw
-    telemetry?.request(req, res)
-    // The MCP transport writes to the raw response as well.
-    res.setHeader('Cache-Control', 'no-store')
-    res.setHeader('X-Content-Type-Options', 'nosniff')
-    res.setHeader('Referrer-Policy', 'no-referrer')
-    res.setHeader('Content-Security-Policy', policy(req.headers.host))
+    reply.raw.setHeader('Cache-Control', 'no-store')
+    if (!request.ws) return telemetry?.request(request.raw, reply.raw)
+    if (request.method !== 'GET' || !request.routeOptions.url?.startsWith('/signal/'))
+      return reply.code(404).send()
+  })
+  app.addHook('onResponse', async (request, reply) => {
+    if (request.ws && reply.statusCode >= 400) telemetry?.upgrade(reply.statusCode)
   })
 
   // The MCP transport consumes the original request stream, including its own body limit.
@@ -119,7 +146,7 @@ export async function listen({
 
   await app.register(fastifyStatic, {
     root: webRoot,
-    serve: false,
+    allowedPath: (file) => matchesGlob(file, '**/*.{html,js,css,webmanifest,png,jpg,svg,woff2,wasm}'),
     cacheControl: false,
     setHeaders(reply) {
       reply.header(
@@ -130,12 +157,6 @@ export async function listen({
   })
   for (const path of ['/', '/goals', '/progress', '/settings'])
     app.get(path, (_request, reply) => reply.sendFile('index.html'))
-  app.get('/*', (request, reply) => {
-    const file = request.url.split('?')[0].slice(1)
-    if (!/^(?:[\w-]+\/)*[\w-][\w.-]*\.(?:html|js|css|webmanifest|png|jpg|svg|woff2|wasm)$/.test(file))
-      return reply.code(404).send()
-    return reply.sendFile(file)
-  })
   app.setNotFoundHandler((request, reply) => {
     if (request.method !== 'GET' && request.method !== 'HEAD')
       return reply.header('Allow', 'GET, HEAD').code(405).send()
@@ -143,44 +164,44 @@ export async function listen({
   })
 
   const traffic = websocketTraffic(telemetry, 'signaling')
-  const sockets = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 })
   const rooms = new Map<string, Room>()
-  // Limit the whole private instance. A reverse proxy may present one address
-  // for every device, and forwarded IP headers are not trusted.
-  let attempts = 0
-  let resetAt = Date.now() + 60_000
-  app.server.on('upgrade', (req, socket, head) => {
-    const reject = (status: string) => {
-      telemetry?.upgrade(parseInt(status, 10))
-      return socket.end('HTTP/1.1 ' + status + '\r\nConnection: close\r\n\r\n')
-    }
-    if (Date.now() >= resetAt) {
-      attempts = 0
-      resetAt = Date.now() + 60_000
-    }
-    if (++attempts > attemptsPerMinute) return reject('429 Too Many Requests')
-    const id = /^\/signal\/([A-Za-z0-9_-]{16,128})$/.exec(req.url ?? '')?.[1]
-    const resume = req.url === '/signal/agent/resume'
-    if (req.url === '/signal/agent' || resume) {
-      if (!req.headers.origin || !browserOrigins(req.headers.host, origin).includes(req.headers.origin))
-        return reject('403 Forbidden')
-      if (!resume && agents.full()) return reject('503 Service Unavailable')
-      sockets.handleUpgrade(req, socket, head, (ws) => {
-        agents.attach(ws, resume)
-      })
-      return
-    }
-    if (!id) return reject('404 Not Found')
-    if (
-      req.headers.origin !== undefined &&
-      !browserOrigins(req.headers.host, origin).includes(req.headers.origin)
+  for (const path of ['/signal/agent', '/signal/agent/resume']) {
+    const resume = path === '/signal/agent/resume'
+    app.get(
+      path,
+      {
+        websocket: true,
+        preValidation: async (request, reply) => {
+          if (!request.ws || request.url !== path) return reply.code(404).send()
+          const headers = request.headers
+          if (!headers.origin || !browserOrigins(headers.host, origin).includes(headers.origin))
+            return reply.code(403).send()
+          if (!resume && agents.full()) return reply.code(503).send()
+        },
+      },
+      (ws) => agents.attach(ws, resume),
     )
-      return reject('403 Forbidden')
-    const current = rooms.get(id)
-    if (current?.peers.length === 2) return reject('409 Conflict')
-    if (!current && rooms.size >= maxRooms) return reject('503 Service Unavailable')
+  }
 
-    sockets.handleUpgrade(req, socket, head, (ws) => {
+  app.get<{ Params: { id: string } }>(
+    '/signal/:id',
+    {
+      websocket: true,
+      preValidation: async (request, reply) => {
+        const { id } = request.params
+        if (!request.ws || request.url !== '/signal/' + id || !/^[A-Za-z0-9_-]{16,128}$/.test(id))
+          return reply.code(404).send()
+        const headers = request.headers
+        if (headers.origin !== undefined && !browserOrigins(headers.host, origin).includes(headers.origin))
+          return reply.code(403).send()
+        const current = rooms.get(id)
+        if (current?.peers.length === 2) return reply.code(409).send()
+        if (!current && rooms.size >= maxRooms) return reply.code(503).send()
+      },
+    },
+    (ws, request) => {
+      const { id } = request.params
+      const current = rooms.get(id)
       traffic.open(ws)
       const room: Room = current ?? {
         end: telemetry?.operation('signaling'),
@@ -220,8 +241,8 @@ export async function listen({
         room.timer.refresh()
         for (const peer of room.peers) traffic.send(peer, 'ready')
       }
-    })
-  })
+    },
+  )
 
   const url = await app.listen({ port, host })
   return {
@@ -233,11 +254,7 @@ export async function listen({
       }
       rooms.clear()
       agents.close()
-      for (const peer of sockets.clients) peer.terminate()
-      const closed = once(sockets, 'close')
-      sockets.close()
       await app.close()
-      await closed
     },
   }
 }

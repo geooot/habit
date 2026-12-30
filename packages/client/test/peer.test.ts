@@ -502,6 +502,24 @@ test('untimed edits use owner and device ties, with operation ID last for a sing
   assert.equal(view.snapshot.entries[0].values.note, 'y')
 })
 
+test('backup validation rejects malformed metadata, changes and nested batches before replay', async () => {
+  const archive = {
+    format: 'habit-backup-v2',
+    accountId,
+    timeZone: 'UTC',
+    savedAt: new Date().toISOString(),
+    operations: [start],
+  }
+  for (const invalid of [
+    { savedAt: 'yesterday' },
+    { operations: [null] },
+    { operations: [start, start] },
+    { operations: [{ id: 'bad', change: { kind: 'log' } }] },
+    { operations: [{ id: 'bad', change: { kind: 'batch', changes: [{ kind: 'batch', changes: [] }] } }] },
+  ])
+    await assert.rejects(readBackup(JSON.stringify({ ...archive, ...invalid })), /Invalid Habit backup/)
+})
+
 test('file backups preserve accepted corrections, retractions and the home zone without old identities', async () => {
   const extra = logCheck(goal, task, date).entries[0]
   const peer = await addLocals(base, guest, [

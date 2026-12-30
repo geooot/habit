@@ -1,6 +1,6 @@
 import { z } from './schema.ts'
 import { assertDate, validateSchedule, windowFor } from './calendar.ts'
-import type { Entry, Field, GoalRevision, Item, Metric, Test, Values } from './types.js'
+import type { Schedule, Entry, Field, GoalRevision, Item, Metric, Test, Values } from './types.js'
 
 const label = z.string().regex(/\S/)
 const clock = z.iso.time({ precision: -1 })
@@ -91,6 +91,26 @@ const entrySchema = z.strictObject({
   confirmed: z.boolean(),
   origin: z.strictObject({ sourceId: label, externalKey: label }).optional(),
 })
+
+// Validate the serialized change before replay checks its references and history.
+const scheduleSchema = z.custom<Schedule>((value) => {
+  try {
+    validateSchedule(value as Schedule)
+    return true
+  } catch {
+    return false
+  }
+})
+export const changeSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('metric'), metric: metricSchema }),
+  z.strictObject({
+    kind: z.literal('revision'),
+    revision: revisionSchema.extend({ schedule: scheduleSchema }),
+  }),
+  z.strictObject({ kind: z.literal('log'), entry: entrySchema }),
+  z.strictObject({ kind: z.literal('correct'), previous: entrySchema, entry: entrySchema }),
+  z.strictObject({ kind: z.literal('retract'), previous: entrySchema }),
+])
 
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message)

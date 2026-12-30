@@ -1,15 +1,26 @@
+import { changeSchema } from '@habit/domain'
+import { z } from 'zod'
 import { maxBackupBytes, unlock } from './sealed.ts'
 import { canonical } from './records.ts'
-import { applyOperation, createSnapshot, type Operation, type Change } from './index.ts'
+import { applyOperation, createSnapshot, type Change } from './index.ts'
 import { initialize, type Installation } from './session.ts'
 import { projectPeer } from './peer.ts'
 
-type Archive = {
-  accountId: string
-  timeZone: string
-  savedAt: string
-  operations: Operation[]
-}
+const operationSchema = z.strictObject({
+  id: z.string().min(1),
+  requestHash: z.string().optional(),
+  change: z.discriminatedUnion('kind', [
+    changeSchema,
+    z.strictObject({ kind: z.literal('batch'), changes: z.array(changeSchema).min(1) }),
+  ]),
+})
+const archiveSchema = z.object({
+  accountId: z.string().min(1),
+  timeZone: z.string().min(1),
+  savedAt: z.iso.datetime({ offset: true }),
+  operations: z.array(operationSchema).refine((ops) => new Set(ops.map((op) => op.id)).size === ops.length),
+})
+type Archive = z.infer<typeof archiveSchema>
 
 export async function verifiedArchive(state: Pick<Installation, 'profile' | 'peer'>, savedAt: string) {
   const { snapshot, operations, unreadable, incomplete } = await projectPeer(state.peer, state.profile)
@@ -38,7 +49,7 @@ export function isEncryptedBackup(file: string) {
 export async function readBackup(file: string, key = '') {
   checkSize(file)
   if (isEncryptedBackup(file))
-    return prepareRestore(await unlock<Archive>(key, 'habit-backup-v1', file.trim()))
+    return prepareRestore(await unlock<unknown>(key, 'habit-backup-v1', file.trim()))
   let archive
   try {
     archive = JSON.parse(file)
@@ -51,18 +62,10 @@ export async function readBackup(file: string, key = '') {
 
 // A restore is an independent account. Keep the accepted history (including
 // corrections and tombstones), never the old device credentials or grants.
-export async function prepareRestore(archive: Archive) {
-  const { accountId, timeZone, operations, savedAt } = archive
-  if (
-    typeof accountId !== 'string' ||
-    typeof timeZone !== 'string' ||
-    typeof savedAt !== 'string' ||
-    !Array.isArray(operations) ||
-    operations.some((op) => typeof op?.id !== 'string' || !op.change) ||
-    !Number.isFinite(Date.parse(savedAt)) ||
-    new Set(operations.map((op) => op.id)).size !== operations.length
-  )
-    throw new Error('Invalid Habit backup.')
+export async function prepareRestore(archive: unknown) {
+  const result = archiveSchema.safeParse(archive)
+  if (!result.success) throw new Error('Invalid Habit backup.')
+  const { accountId, timeZone, operations, savedAt } = result.data
   const nextId = crypto.randomUUID()
   function rehome(change: Change): Change {
     if (change.kind === 'metric' || change.kind === 'revision') return change

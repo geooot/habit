@@ -40,6 +40,8 @@ test('the server exposes the built PWA and keeps the worker revalidatable', asyn
   await mkdir(join(webRoot, 'assets'))
   await writeFile(join(webRoot, 'index.html'), 'Habit')
   await writeFile(join(webRoot, 'sw.js'), 'worker')
+  await writeFile(join(webRoot, 'private.json'), 'private')
+  await writeFile(join(webRoot, '.hidden.js'), 'private')
   await writeFile(join(webRoot, 'assets', 'app-abc.js'), 'bundle')
   await writeFile(join(webRoot, 'assets', 'titian-abc.jpg'), 'painting')
   const { url } = await start(t, { webRoot })
@@ -50,6 +52,8 @@ test('the server exposes the built PWA and keeps the worker revalidatable', asyn
   }
   assert.match(page.headers.get('content-type')!, /text\/html/)
   assert.match(page.headers.get('content-security-policy')!, /frame-ancestors 'none'/)
+  assert.equal(page.headers.get('x-content-type-options'), 'nosniff')
+  assert.equal(page.headers.get('referrer-policy'), 'no-referrer')
   const worker = await fetch(url + '/sw.js?v=1')
   assert.equal(worker.headers.get('cache-control'), 'no-cache')
   assert.match(worker.headers.get('content-type')!, /javascript/)
@@ -60,7 +64,14 @@ test('the server exposes the built PWA and keeps the worker revalidatable', asyn
   assert.equal(painting.headers.get('content-type'), 'image/jpeg')
   assert.equal(await painting.text(), 'painting')
   assert.equal((await fetch(url + '/index.html', { method: 'POST' })).status, 405)
-  for (const path of ['/private.json', '/.env', '/%2e%2e%2findex.html', '/signal/' + room, '/missing.js']) {
+  for (const path of [
+    '/private.json',
+    '/.hidden.js',
+    '/.env',
+    '/%2e%2e%2findex.html',
+    '/signal/' + room,
+    '/missing.js',
+  ]) {
     assert.equal((await fetch(url + path)).status, 404)
   }
 })
@@ -135,6 +146,16 @@ test('the private instance has a bounded WebSocket upgrade rate', async (t) => {
   const { connect } = await start(t, { attemptsPerMinute: 2 })
   await pair(connect)
   await assert.rejects(once(connect(room + 'b'), 'open'), /429/)
+})
+
+test('only upgrades count toward the shared room and agent limit', async (t) => {
+  const { url, connect } = await start(t, { attemptsPerMinute: 2 })
+  assert.equal((await fetch(url + '/signal/' + room)).status, 404)
+  assert.equal((await fetch(url + '/llms.txt')).status, 200)
+  await assert.rejects(once(new WebSocket(url + '/llms.txt'), 'open'), /404/)
+  await assert.rejects(once(connect('agent'), 'open'), /403/)
+  await assert.rejects(once(connect(), 'open'), /429/)
+  assert.equal((await fetch(url + '/llms.txt')).status, 200)
 })
 
 test('signaling rejects binary, out-of-order, malformed, oversized and extra data', async (t) => {

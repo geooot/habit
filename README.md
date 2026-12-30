@@ -83,7 +83,7 @@ pnpm habit storage status
 pnpm habit storage serve --all
 ```
 
-`storage pair` exits after pairing. `storage serve` serves the selected peer. With `--all`, the daemon checks for newly paired profiles every two seconds, even when started empty. Changing your selection leaves running listeners alone. Use `storage status` while the daemon runs to read the saved peer ID, server and last successful sync. This reads the local snapshot. In Settings, use **Sync now** beside a peer to verify a new exchange.
+`storage pair` exits after pairing. `storage serve` serves the selected peer. With `--all`, the daemon watches for newly paired profiles, even when started empty. Changing your selection leaves running listeners alone. Use `storage status` while the daemon runs to read the saved peer ID, server and last successful sync. This reads the local snapshot. In Settings, use **Sync now** beside a peer to verify a new exchange.
 
 The selection applies to storage, regular CLI and MCP commands. Named profiles keep separate role directories under `~/.local/share/habit/profiles/NAME/`. The built-in `default` keeps the original CLI, storage and MCP paths. An explicit `--dir` selects a separate registry with its own active selection and uses that exact directory for the legacy default store. Use the same directory for pairing and serving. Protect the entire directory, including each profile’s `local.key` and `profile.blob`.
 
