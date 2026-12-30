@@ -46,7 +46,7 @@ reach this server. Never send the credential to a third-party proxy.
    on the same origin as the guide. Do not send it when fetching this guide,
    follow redirects with it, echo it, log it or save it in project files.
 2. If no code was provided or it expired, have the user copy a fresh prompt
-   from Start fresh or Settings > Agent access > Get pairing code. If you
+   from Start fresh or Settings > Connections > Agent access. If you
    cannot make MCP or HTTP requests, explain that limitation and offer
    Manual MCP setup in Settings.
 3. Send Authorization: Bearer <code> on every MCP request. Initialize once and retain

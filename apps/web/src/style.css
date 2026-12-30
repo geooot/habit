@@ -317,7 +317,9 @@ footer button {
 }
 dialog {
   position: fixed;
-  inset: auto;
+  inset: 0;
+  height: auto;
+  width: 100%;
   margin: 0;
   padding: 0;
   max-width: none;
@@ -897,20 +899,11 @@ html:has(.app:not([inert]) > .agenda) {
 html:has(dialog[open]) {
   overflow: hidden;
 }
-dialog {
-  bottom: auto;
-  height: min(100dvh, var(--viewport-height, 100dvh));
-  top: clamp(0px, var(--viewport-top, 0px), 100dvh - var(--viewport-height, 100dvh));
-}
-/* Keep the background and incoming sheet fixed while a keyboard retracts. */
-dialog[open]:not(:has(:is(input, textarea, select):focus)) {
-  top: 0;
-  height: 100dvh;
-}
-dialog {
-  width: 100%;
-  inset-inline: 0;
-  margin-inline: auto;
+/* Anchor to both edges, even when iOS reports a shorter dynamic viewport
+   after dismissing a native picker. Only text entry needs keyboard clearance. */
+dialog[open]:has(:is(input, textarea):focus) {
+  top: var(--viewport-top, 0px);
+  height: var(--viewport-height, auto);
 }
 
 .form .back {

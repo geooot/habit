@@ -117,7 +117,10 @@ function fitViewport() {
     if (!viewport || viewport.scale !== 1) return
     // Ignore rubber-band scrolling. Check focus on viewport events so a
     // button press won't move its target when the field loses focus.
-    if (!document.activeElement?.matches('input, textarea, select')) {
+    if (
+      !document.activeElement?.matches('input, textarea') ||
+      document.documentElement.clientHeight - viewport.height < 100
+    ) {
       style.removeProperty('--viewport-height')
       style.removeProperty('--viewport-top')
       return

@@ -472,7 +472,8 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
   await clickAgent('Agent access')
   const action = sheet.locator('.primary')
   const start = await action.boundingBox()
-  await clickAgent('Get pairing code')
+  assert.equal(await sheet.getByText('Get pairing code').count(), 0)
+  assert.ok(await action.isDisabled())
   await sheet.getByText('Connecting…').waitFor()
   assert.deepEqual(await action.boundingBox(), start)
   const cancel = sheet.getByRole('button', { name: 'Cancel' })
@@ -773,6 +774,38 @@ test('sheets scale the visible background evenly below the status bar', async (t
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   assert.ok(await page.evaluate(() => window.scrollY > 0))
   await checkSheet('Import backup file')
+  await click('Storage peers')
+  const sheet = page.locator('dialog[open] > .storage-setup')
+  await sheet.evaluate(async (panel) => {
+    await Promise.all(panel.getAnimations().map((animation) => animation.finished))
+  })
+  const picker = sheet.getByLabel('Installation')
+  await picker.selectOption('nixos')
+  await picker.focus()
+  // A native picker can leave the visual viewport shorter by a toolbar
+  // even though the layout viewport still extends behind the home indicator.
+  await page.evaluate(() => {
+    Object.defineProperty(visualViewport!, 'height', { value: innerHeight - 62, configurable: true })
+    visualViewport!.dispatchEvent(new Event('resize'))
+  })
+  const bottom = () => sheet.evaluate((panel) => panel.getBoundingClientRect().bottom)
+  assert.equal(await bottom(), 844)
+  await sheet.getByText('Server and profile').click()
+  await sheet.getByLabel('Signaling server').focus()
+  await page.evaluate(() => visualViewport!.dispatchEvent(new Event('resize')))
+  assert.equal(await bottom(), 844)
+  await page.evaluate(() => {
+    Object.defineProperty(visualViewport!, 'height', { value: 510, configurable: true })
+    visualViewport!.dispatchEvent(new Event('resize'))
+  })
+  assert.equal(await bottom(), 510)
+  await picker.focus()
+  assert.equal(await bottom(), 844)
+  await sheet.locator('.backup-body').evaluate((el) => (el.scrollTop = el.scrollHeight))
+  await click('I have a code')
+  await sheet.getByLabel('Storage peer code').waitFor()
+  assert.equal(await sheet.locator('.backup-body').evaluate((el) => el.scrollTop), 0)
+  assert.equal(await bottom(), 844)
 })
 
 test('native focus and keyboard dismissal do not scroll or resize a sliding sheet', async (t) => {

@@ -126,14 +126,6 @@
   display: grid;
   gap: 12px;
 }
-.storage-setup .backup-secret code {
-  font-size: 14px;
-  text-align: left;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: normal;
-  overflow-wrap: anywhere;
-}
 .storage-setup .live-device {
   color: var(--green);
 }
@@ -237,4 +229,70 @@
   border-radius: 12px;
   background: var(--surface);
   color: var(--sub);
+}
+.storage-install,
+.storage-options summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.storage-install select {
+  width: auto;
+  margin: 0;
+}
+.storage-options summary {
+  list-style: none;
+  cursor: pointer;
+  color: var(--purple);
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 40px;
+}
+.storage-options summary::-webkit-details-marker {
+  display: none;
+}
+.storage-options[open] summary svg {
+  transform: rotate(180deg);
+}
+.storage-options label,
+.storage-options p {
+  margin-top: 10px;
+}
+.storage-command {
+  min-width: 0;
+  display: grid;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.storage-command code {
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 12px 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.storage-command button {
+  border-top: 1px solid var(--line);
+  min-height: 44px;
+}
+.storage-setup .backup-body {
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.storage-setup.connection-sheet {
+  height: calc(39rem + var(--nav-gap));
+}
+.storage-create {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+.storage-create input {
+  margin: 0;
+  padding: 0;
 }

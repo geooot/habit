@@ -66,6 +66,10 @@ function ConnectionSheet(props: { sync: SyncController; pairing: boolean; close:
 export function Settings(props: { sync: SyncController }) {
   const sync = props.sync
   const [setup, setSetup] = createSignal<'storage' | 'key' | 'pair' | 'agent'>()
+  function openAgent() {
+    if (sync.agent.phase() === 'idle' || sync.agent.phase() === 'ended') sync.agent.start()
+    setSetup('agent')
+  }
   const profile = () => sync.current()?.profile
   const owner = () => profile()?.ownerId === profile()?.deviceId
   const others = () =>
@@ -182,7 +186,7 @@ export function Settings(props: { sync: SyncController }) {
                 Storage peers <Icon name="next" size={18} />
               </button>
               <Show when={owner()}>
-                <button onClick={() => setSetup('agent')}>
+                <button onClick={openAgent}>
                   Agent access
                   <Show when={sync.agent.phase() === 'active'}>
                     <small class="live-device">Connected</small>

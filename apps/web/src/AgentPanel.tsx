@@ -74,7 +74,7 @@ Send this header only to that endpoint. Never repeat the code in replies or save
           }
         }}
       >
-        {ready() ? feedback() || 'Copy setup prompt' : 'Get pairing code'}
+        {canStart() ? 'Get pairing code' : feedback() || 'Copy setup prompt'}
       </button>
     </>
   )

@@ -5,7 +5,7 @@ import { PairDevice } from './PairDevice'
 import type { SyncController } from './sync'
 
 type Host = 'project' | 'installed' | 'nixos'
-const headings = ['Start the peer', 'Pair the device', 'Check the connection', 'Storage is ready']
+const headings = ['Get a pairing code', 'Pair the device', 'Check the connection', 'Storage is ready']
 
 export function StorageSetup(props: { sync: SyncController; close: (showKey: boolean) => void }) {
   const sync = props.sync
@@ -17,6 +17,7 @@ export function StorageSetup(props: { sync: SyncController; close: (showKey: boo
   const [error, setError] = createSignal('')
   const [peer, setPeer] = createSignal<Member>()
   const [checking, setChecking] = createSignal(false)
+  let body!: HTMLDivElement
   let dialog!: HTMLDialogElement
   let showKey = false
   const [address, setAddress] = createSignal(location.origin)
@@ -29,12 +30,22 @@ export function StorageSetup(props: { sync: SyncController; close: (showKey: boo
     }
   }
   const system = () => host() === 'nixos'
-  const command = () =>
-    system()
-      ? 'sudo -u habit-peer /run/current-system/sw/bin/habit --dir /var/lib/habit-peer storage pair --label Homelab --server ' +
-        server()
-      : (host() === 'project' ? 'pnpm habit' : 'habit') + ' storage --server ' + server()
-  const startService = 'sudo systemctl start habit-peer.service'
+  const [name, setName] = createSignal('')
+  const [createProfile, setCreateProfile] = createSignal(true)
+  const validName = () =>
+    !name() || (/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(name()) && !['default', 'hosted'].includes(name()))
+  function command() {
+    const cli = system()
+      ? 'sudo -u habit-peer /run/current-system/sw/bin/habit --dir /var/lib/habit-peer'
+      : host() === 'project'
+        ? 'pnpm habit'
+        : 'habit'
+    const create = name() && createProfile() ? cli + ' profile create ' + name() + ' &&\n' : ''
+    const target = name() ? ' --profile ' + name() : system() ? ' --profile default' : ''
+    const action = system() ? ' storage pair' : ' storage'
+    const label = name() ? ' --label ' + name() : ''
+    return create + cli + target + action + label + ' --server ' + server()
+  }
   const local = () => server() && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(address()).hostname)
   onSettled(() => {
     dialog.showModal()
@@ -43,6 +54,7 @@ export function StorageSetup(props: { sync: SyncController; close: (showKey: boo
     }
   })
   function go(index: number) {
+    body.scrollTop = 0
     setStep(index)
     setNotice('')
     setError('')
@@ -90,7 +102,12 @@ export function StorageSetup(props: { sync: SyncController; close: (showKey: boo
             ))}
           </div>
         </Show>
-        <div class="backup-body">
+        <div
+          class="backup-body"
+          ref={(el) => {
+            body = el
+          }}
+        >
           <Show when={step() >= 0}>
             <h3 aria-live="polite">{headings[step()]}</h3>
           </Show>
@@ -98,11 +115,8 @@ export function StorageSetup(props: { sync: SyncController; close: (showKey: boo
             <p>Set up storage on the owner device. You can sync with paired storage peers from Settings.</p>
           </Show>
           <Show when={step() === 0}>
-            <p>
-              On a computer you can leave running, open a terminal and run this command. Keep the terminal
-              open while you pair.
-            </p>
-            <label>
+            <p>Run this on the computer that will keep your encrypted copy. It can’t read your habits.</p>
+            <label class="storage-install">
               Installation
               <select
                 value={host()}
@@ -116,55 +130,83 @@ export function StorageSetup(props: { sync: SyncController; close: (showKey: boo
                 <option value="nixos">NixOS service</option>
               </select>
             </label>
-            <Show when={system()}>
+            <details class="storage-options">
+              <summary>
+                Server and profile <Icon name="down" size={16} />
+              </summary>
+              <label>
+                Signaling server
+                <input
+                  type="url"
+                  autocapitalize="off"
+                  autocomplete="off"
+                  spellcheck={false}
+                  value={address()}
+                  onInput={(event) => {
+                    setAddress(event.currentTarget.value)
+                    setNotice('')
+                  }}
+                />
+              </label>
+              <label>
+                Profile name (optional)
+                <input
+                  placeholder={system() ? 'Use default profile' : 'Use active profile'}
+                  autocapitalize="off"
+                  autocomplete="off"
+                  spellcheck={false}
+                  maxlength={64}
+                  value={name()}
+                  onInput={(event) => {
+                    setName(event.currentTarget.value)
+                    setNotice('')
+                  }}
+                />
+              </label>
+              <Show when={name() && validName()}>
+                <label class="storage-create">
+                  <input
+                    type="checkbox"
+                    checked={createProfile()}
+                    onChange={(event) => {
+                      setCreateProfile(event.currentTarget.checked)
+                      setNotice('')
+                    }}
+                  />
+                  Create this profile first
+                </label>
+              </Show>
+              <p class="sub">If this computer already stores another account, give this one a new name.</p>
+            </details>
+            <Show when={local()}>
               <p class="sub">
-                Enable <strong>services.habit.storagePeer.enable</strong> in the Habit NixOS module first.
+                On another computer, change the server to its HTTPS address. Localhost only works here.
               </p>
             </Show>
-            <label>
-              Signaling server
-              <input
-                type="url"
-                autocapitalize="off"
-                autocomplete="off"
-                spellcheck={false}
-                value={address()}
-                onInput={(event) => {
-                  setAddress(event.currentTarget.value)
-                  setNotice('')
-                }}
-              />
-            </label>
-            <p class="sub">
-              Use the address this peer can reach for the same Habit server. The server connects your devices.
-              Encrypted data goes directly to the peer.
-            </p>
-            <Show
-              when={server()}
-              fallback={
-                <p role="alert" class="remove">
-                  Use an HTTPS address or localhost, without a path or credentials.
-                </p>
-              }
-            >
-              <div class="backup-secret">
+            <Show when={!server()}>
+              <p role="alert" class="remove">
+                Use HTTPS or localhost, without a path or credentials.
+              </p>
+            </Show>
+            <Show when={!validName()}>
+              <p role="alert" class="remove">
+                Start with a letter or number. Use letters, numbers, underscores or hyphens. Names “default”
+                and “hosted” are reserved.
+              </p>
+            </Show>
+            <Show when={server() && validName()}>
+              <div class="storage-command">
                 <code aria-label="Setup command">{command()}</code>
                 <button class="link" onClick={() => void copy(command())}>
-                  Copy command
+                  {notice() === 'Command copied' ? notice() : 'Copy command'}
                 </button>
               </div>
             </Show>
-            <Show when={local()}>
-              <p class="sub">
-                This address works on this computer. On another machine, replace it with the HTTPS address for
-                this Habit server.
-              </p>
-            </Show>
-            <Show when={!system()}>
-              <p class="sub">
-                A new peer shows a code for two minutes. Running the command again resumes an existing peer.
-              </p>
-            </Show>
+            <p class="sub">
+              {system()
+                ? 'Enable services.habit.storagePeer.enable first. The service picks up new profiles automatically.'
+                : 'Keep the terminal open to sync. The pairing code expires in two minutes.'}
+            </p>
           </Show>
           <Show when={step() === 1}>
             <Show
@@ -212,13 +254,10 @@ export function StorageSetup(props: { sync: SyncController; close: (showKey: boo
                 </p>
               }
             >
-              <p>Start the service on your NixOS host, then check the connection.</p>
-              <div class="backup-secret">
-                <code>{startService}</code>
-                <button class="link" onClick={() => void copy(startService)}>
-                  Copy command
-                </button>
-              </div>
+              <p>
+                Once the pairing command finishes, the NixOS service starts syncing automatically. Check the
+                connection here.
+              </p>
             </Show>
           </Show>
           <Show when={step() === 3}>
@@ -233,7 +272,7 @@ export function StorageSetup(props: { sync: SyncController; close: (showKey: boo
               your devices.
             </p>
           </Show>
-          <Show when={notice()}>
+          <Show when={notice() && notice() !== 'Command copied'}>
             <p class="sub" role="status">
               {notice()}
             </p>
