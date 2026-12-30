@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 import { startTelemetry } from '@habit/telemetry'
 import { parseArgs } from 'node:util'
-import { join } from 'node:path'
-import { homedir } from 'node:os'
+import { profiles, serveAll } from './profiles.ts'
 import { createInterface } from 'node:readline/promises'
 import { checkStorage, listenForPeers } from './listeners.ts'
 import { installPolyfill } from 'werift/polyfill/dom'
@@ -19,11 +18,14 @@ import {
   type Installation,
 } from '@habit/client'
 import { actions } from '@habit/client/actions'
-import { openStore } from './store.ts'
+import { openStore, readStore } from './store.ts'
 
-const help = `habit [--dir DIRECTORY] COMMAND
+const help = `habit [--dir DIRECTORY] [--profile NAME] COMMAND
+  profile list | create NAME | switch NAME
   pair --server https://habit.example --access sync|read|log|edit --label NAME
-  storage-host --socket PATH [--server ORIGIN]  Host a paired profile from --dir, or allow setup with --server
+  storage pair --server ORIGIN [--label NAME]   Pair a sync-only peer and exit
+  storage status                 Show the selected peer and last sync
+  storage serve [--all]          Listen for one or all enrolled storage profiles
   storage --server ORIGIN [--label NAME]   Pair a sync-only peer and serve it, or resume its profile
   mcp pair --server ORIGIN [--access read|log|edit] [--label NAME]
                                   Pair a separate agent profile interactively
@@ -39,7 +41,8 @@ async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
-      socket: { type: 'string' },
+      profile: { type: 'string' },
+      all: { type: 'boolean' },
       dir: { type: 'string' },
       server: { type: 'string' },
       access: { type: 'string' },
@@ -62,14 +65,32 @@ async function main() {
     return
   }
   if (mcp && (positionals.length !== 2 || !['pair', 'serve'].includes(command))) throw new Error(help)
-  const hosted = command === 'storage-host'
-  if (hosted && (!values.dir || !values.socket)) throw new Error(help)
-  const storage = command === 'storage' || hosted
+  const storage = command === 'storage'
+  const action = storage ? positionals[1] : undefined
+  if (storage && (positionals.length > 2 || (action && !['pair', 'status', 'serve'].includes(action))))
+    throw new Error(help)
+  if (values.all && (action !== 'serve' || values.profile || values.server))
+    throw new Error('Use storage serve --all without --profile or --server.')
   if (storage && values.access && values.access !== 'sync')
     throw new Error('Storage requires sync-only access.')
-  const store = await openStore(
-    values.dir ?? join(homedir(), '.local', 'share', storage ? 'habit-storage' : mcp ? 'habit-mcp' : 'habit'),
-  )
+  const registry = await profiles(values.dir)
+  if (command === 'profile') return registry.manage(positionals.slice(1))
+  const name = values.all ? undefined : await registry.select(values.profile)
+  const path = name && registry.path(name, storage ? 'storage' : mcp ? 'mcp' : 'cli')
+  if (action === 'status') {
+    const data = await readStore(path!)
+    if (data) checkStorage(data.state)
+    console.log(
+      JSON.stringify({
+        profile: name,
+        paired: !!data,
+        server: data?.server,
+        deviceId: data?.state.profile.deviceId,
+        lastSync: data?.state.lastSync,
+      }),
+    )
+    return
+  }
   const uninstall = installPolyfill({
     mediaRegister: [],
     peerConnectionConfig: {
@@ -82,9 +103,12 @@ async function main() {
   process.once('SIGINT', () => stop.abort())
   process.once('SIGTERM', () => stop.abort())
   const telemetry = storage || (!mcp && command === 'serve') ? await startTelemetry('habit-peer') : undefined
+  let store: Awaited<ReturnType<typeof openStore>> | undefined
   try {
-    if (hosted && !values.server && !store.data?.state)
-      throw new Error('Hosted storage requires an existing paired profile when --server is omitted.')
+    if (values.all) return await serveAll(registry, stop.signal, telemetry)
+    const opened = await openStore(path!)
+    store = opened
+    if (action === 'serve' && !store.data) throw new Error('Pair first with storage pair --server ORIGIN.')
     const server = store.data?.server ?? values.server
     if (mcp && !store.data && command === 'serve')
       throw new Error('Pair first with habit mcp pair --server ORIGIN --access edit.')
@@ -100,15 +124,11 @@ async function main() {
       )
     let state = store.data?.state
     async function persist(next: Installation) {
-      await store.save({ server: server!, state: next })
+      if (storage) checkStorage(next)
+      await opened.save({ server: server!, state: next })
       state = next
     }
-    if (hosted) {
-      const { hostStorage } = await import('./hosted.ts')
-      await hostStorage(server, values.socket!, () => state, persist, stop.signal, telemetry)
-      return
-    }
-    if (command === 'pair' || (storage && !state)) {
+    if (command === 'pair' || action === 'pair' || (storage && !state)) {
       if (state) throw new Error('Already paired. Use another profile directory to keep this one.')
       const access = storage ? 'sync' : (values.access ?? 'read')
       if (!['sync', 'read', 'log', 'edit'].includes(access))
@@ -149,7 +169,7 @@ async function main() {
       } finally {
         link.close()
       }
-      if (!storage) return
+      if (!storage || action === 'pair') return
     }
     if (!state) throw new Error('No paired profile.')
     if (storage) checkStorage(state)
@@ -191,7 +211,7 @@ async function main() {
     throw new Error(help)
   } finally {
     uninstall()
-    store.close()
+    store?.close()
     await telemetry?.shutdown()
   }
 }

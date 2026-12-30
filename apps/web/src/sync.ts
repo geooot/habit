@@ -1,4 +1,3 @@
-import { reserveStorage } from './hosted'
 import { snapshotActions } from '@habit/client/actions'
 import { agentSession, executeTool } from './agent'
 import { createSignal } from 'solid-js'
@@ -32,6 +31,7 @@ import { livePeers } from './live'
 export async function createController(store: Awaited<ReturnType<typeof openPreview>>) {
   const [current, setCurrent] = createSignal(store.state)
   const [busy, setBusy] = createSignal('')
+  const [syncing, setSyncing] = createSignal<string>()
   const [message, setMessage] = createSignal('')
   const [code, setCode] = createSignal('')
   const [approval, setApproval] = createSignal<Parameters<Review>[0] & { approved?: boolean }>()
@@ -179,6 +179,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
       setApproval(undefined)
       setCode('')
       setBusy('')
+      setSyncing(undefined)
       controller = undefined
       live.update(state)
     }
@@ -219,6 +220,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
             ...state,
             pending: state.pending.filter((id) => !delivered.has(id)),
             lastSync: next.lastSync,
+            peerSync: next.peerSync,
           }
           base = state
         }
@@ -227,11 +229,10 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
       base = next
     }
   }
-  async function pair(input: string | { hosted: true }, storageOnly = false) {
+  async function pair(input: string, storageOnly = false) {
     let paired: Member | undefined
     const success = await run('Pairing', async (signal) => {
-      const hosted = typeof input !== 'string'
-      const manualRoom = hosted ? undefined : await pairingRoom(input.trim())
+      const room = await pairingRoom(input.trim())
       const count = store.operations.length
       const commit = writer()
       const owner =
@@ -244,30 +245,24 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
           store.recoveryKey,
         ))
       const review: Review = (details) => {
-        if ((storageOnly || hosted) && details.access !== 'sync')
+        if (storageOnly && details.access !== 'sync')
           throw new Error('This code requests access to your habits. Use a sync-only storage code.')
         return confirm(details)
       }
       // Owners created before recovery support need a signed recovery package
       // in the directory the peer receives during the initial exchange.
       const prepared =
-        (storageOnly || hosted) && !owner.profile.recoveryKey
+        storageOnly && !owner.profile.recoveryKey
           ? { ...owner, profile: await enableRecovery(owner.profile, store.recoveryKey) }
           : owner
 
-      const reservation = hosted ? await reserveStorage(prepared.profile, signal) : undefined
-      try {
-        const room = manualRoom ?? (await pairingRoom(reservation!.code))
-        await withChannel(room, true, signal, async (link) => {
-          const joined = await sponsor(prepared, link, reservation?.review ?? review, async (next) => {
-            if (count !== store.operations.length) throw new Error('Local data changed. Pair again.')
-            await commit(reservation ? { ...next, hostedPeerId: reservation.deviceId } : next)
-          })
-          paired = joined.profile.members.at(-1)
+      await withChannel(room, true, signal, async (link) => {
+        const joined = await sponsor(prepared, link, review, async (next) => {
+          if (count !== store.operations.length) throw new Error('Local data changed. Pair again.')
+          await commit(next)
         })
-      } finally {
-        if (!paired) await reservation?.cancel()
-      }
+        paired = joined.profile.members.at(-1)
+      })
       return 'Device paired and synced'
     })
     return success ? paired : undefined
@@ -310,6 +305,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   }
   function sync(id: string, automatic = false) {
     return run('Syncing', async (signal) => {
+      setSyncing(id)
       const peer = state!.profile.members.find((m) => m.device.deviceId === id)
       if (!peer || peer.device.revokedAt) throw new Error('Device is no longer paired.')
       if (connected().includes(id)) {
@@ -420,6 +416,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     current,
     connected,
     busy,
+    syncing,
     message,
     approval,
     code,

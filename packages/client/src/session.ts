@@ -11,8 +11,7 @@ export type Installation = {
   pending: string[]
   automatic: boolean
   lastSync?: string
-  // Local owner metadata for reconciling interrupted hosted enrollment.
-  hostedPeerId?: string
+  peerSync?: Record<string, string>
 }
 export type Persist = (value: Installation) => Promise<void>
 
@@ -52,7 +51,15 @@ export async function synchronize(
   const peer = await exchange(state.peer, profile, remote, link, async (next) => {
     if (next.update !== state.peer.update) await persist({ ...state, peer: next })
   })
-  const synced = { ...state, profile, peer, pending: [], lastSync: new Date().toISOString() }
+  const lastSync = new Date().toISOString()
+  const synced = {
+    ...state,
+    profile,
+    peer,
+    pending: [],
+    lastSync,
+    peerSync: { ...state.peerSync, [remote.deviceId]: lastSync },
+  }
   await persist(synced)
   return synced
 }

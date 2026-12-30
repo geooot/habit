@@ -221,18 +221,6 @@
 .connection-panel form :is(label, .wide) {
   margin: 0;
 }
-.storage-host {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-}
-.storage-host svg {
-  padding: 10px;
-  border-radius: 14px;
-  background: var(--tint);
-  color: var(--purple);
-}
-
 .agent-panel textarea,
 .agent-panel .agent-placeholder {
   min-height: calc(5lh + 24px);

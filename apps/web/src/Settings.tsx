@@ -72,6 +72,7 @@ export function Settings(props: { sync: SyncController }) {
     profile()?.members.filter((m) => !m.device.revokedAt && m.device.deviceId !== profile()?.deviceId) ?? []
   const group = (read: boolean) => others().filter((m) => m.device.capabilities.includes('decrypt') === read)
   function row(m: Member) {
+    const lastSync = () => sync.current()?.peerSync?.[m.device.deviceId]
     const canRead = m.device.capabilities.includes('decrypt')
     return (
       <div class="device-row">
@@ -95,9 +96,14 @@ export function Settings(props: { sync: SyncController }) {
                     : 'Read only'
                 : 'Encrypted storage'}
             </small>
+            <Show when={!canRead}>
+              <small>
+                {lastSync() ? 'Last sync ' + new Date(lastSync()!).toLocaleString() : 'No recorded sync'}
+              </small>
+            </Show>
           </div>
           <button class="link" disabled={!!sync.busy()} onClick={() => void sync.sync(m.device.deviceId)}>
-            Sync now
+            {sync.syncing() === m.device.deviceId ? 'Syncing…' : 'Sync now'}
           </button>
         </div>
         <div class="split">

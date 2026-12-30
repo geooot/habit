@@ -56,10 +56,6 @@ Automatic sync reconnects visible browsers and checks for missed changes on laun
 
 ## Pair the CLI or a storage peer
 
-On a private site with [hosted storage enabled](nix/README.md#hosted-storage-on-a-private-site), choose **Settings → Connections → Storage peers → Pair with this site**. Wait for **Storage is ready**, then save the recovery key and full peer ID outside Habit. The site can store one account. Anyone who can reach it can claim an empty peer. Pairing gives the peer sync-only access.
-
-For a separate machine, choose **Set up my own storage peer**. Sites without hosted storage open manual setup directly.
-
 Run each command from the checkout. Use separate private directories owned by your user. The CLI creates a missing directory with mode 0700. Keep the directory outside the repository.
 
 ```sh
@@ -71,6 +67,27 @@ On the owner device, open **Settings → Connections → Storage peers**. Pick t
 The `storage` command pairs with sync-only access and starts serving immediately. Leave it running. It uses a separate profile at `~/.local/share/habit-storage`. Run `pnpm habit storage` again to resume that profile. Use `--dir` to select a different private folder. For a managed service follow the [NixOS guide](nix/README.md). Once the peer is listening, choose **Check connection**, then **View recovery key** and save the key and full peer ID.
 
 The storage peer and signaling server are independent processes. The server introduces peers over WebSocket. Habit transfers encrypted changes directly over WebRTC. The storage machine needs a path to the signaling server and the other devices. It can run without serving the web app.
+
+### Named profiles and the storage daemon
+
+Use a different name for each account. Creating a profile leaves the active selection unchanged. Switch it for subsequent commands, or use `--profile` for one command.
+
+```sh
+pnpm habit profile create personal
+pnpm habit profile switch personal
+pnpm habit storage pair --server https://habit.example --label Homelab
+pnpm habit profile create family
+pnpm habit --profile family storage pair --server https://habit.example --label Homelab
+pnpm habit profile list
+pnpm habit storage status
+pnpm habit storage serve --all
+```
+
+`storage pair` exits after pairing. `storage serve` serves the selected peer. With `--all`, the daemon checks for newly paired profiles every two seconds, even when started empty. Changing your selection leaves running listeners alone. Use `storage status` while the daemon runs to read the saved peer ID, server and last successful sync. This reads the local snapshot. In Settings, use **Sync now** beside a peer to verify a new exchange.
+
+The selection applies to storage, regular CLI and MCP commands. Named profiles keep separate role directories under `~/.local/share/habit/profiles/NAME/`. The built-in `default` keeps the original CLI, storage and MCP paths. An explicit `--dir` selects a separate registry with its own active selection and uses that exact directory for the legacy default store. Use the same directory for pairing and serving. Protect the entire directory, including each profile’s `local.key` and `profile.blob`.
+
+### Pair a CLI client
 
 In a separate terminal pair a second profile with `log` access, or use `read` for read-only access.
 
@@ -159,13 +176,13 @@ To send OpenTelemetry metrics and traces to a collector that accepts OTLP/HTTP J
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 pnpm start
 ```
 
-The server reports as `habit-server`. The `storage-host`, `storage` and standalone `serve` commands report as `habit-peer`. See the [NixOS configuration](nix/README.md#opentelemetry). A hosted storage status request should produce a server span and a peer span in the same trace. The server starts a fresh trace at the public boundary. Habit uses fixed route and operation labels and omits request bodies, credentials, raw URLs, peer IDs and exception messages.
+The server reports as `habit-server`. The `storage` and standalone `serve` commands report as `habit-peer`. See the [NixOS configuration](nix/README.md#opentelemetry). The server starts a fresh trace at the public boundary. Habit uses fixed route and operation labels and omits request bodies, credentials, raw URLs, peer IDs and exception messages.
 
 The base endpoint receives `/v1/metrics` and `/v1/traces`. To export only one signal, set just `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to its full URL. With a base endpoint, set `OTEL_TRACES_EXPORTER=none` for metrics only. Metrics export every 30 seconds by default. Set `OTEL_METRIC_EXPORT_INTERVAL` in milliseconds to change it. `OTEL_SDK_DISABLED=true` disables both signals.
 
 ### Reading load and spotting anomalies
 
-Group by service so a proxied request doesn't count twice. Start with five-minute windows and compare against normal traffic for the same service and route.
+Start with five-minute windows and compare against normal traffic for the same service and route.
 
 | Question | What to check |
 | --- | --- |
@@ -174,7 +191,7 @@ Group by service so a proxied request doesn't count twice. Start with five-minut
 | Are clients being turned away? | Watch `habit.signal.upgrades` by status. 429 indicates rate limiting and 503 indicates capacity pressure. Check `habit.agent.sessions` and `habit.operation.active` for signaling rooms and outstanding agent calls. |
 | Is peer work failing? | Use the count and p95 from `habit.operation.duration` by `operation` and `outcome`. Sync and recovery timing starts after connection. Idle listeners normally retry about once per minute each. A sustained jump in `habit.peer.connect.retries` can indicate signaling trouble. |
 
-Configure alerts in your monitoring backend. As a starting point, investigate repeated 503s on storage status, or a doubling of p95 latency over baseline for ten minutes while active requests climb. On low-traffic instances, check the request count before interpreting percentiles. Signaling duration includes time waiting for another peer.
+Configure alerts in your monitoring backend. As a starting point, investigate a doubling of p95 latency over baseline for ten minutes while active requests climb. On low-traffic instances, check the request count before interpreting percentiles. Signaling duration includes time waiting for another peer.
 
 ### WebSocket traffic
 
