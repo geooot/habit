@@ -327,14 +327,7 @@ export function BackupSheet(props: {
                     {new Date(restore().savedAt).toLocaleString()}
                   </p>
                 </div>
-                <p>
-                  This will replace all local data, including unsynced edits and device keys. This device will
-                  own a new account with the restored history.
-                </p>
-                <p>
-                  Other devices keep their own copies. Pair them again and save your new recovery key after
-                  restoring.
-                </p>
+                <p>This will replace all local data, including unsynced edits and device keys.</p>
               </>
             )}
           </Show>
@@ -344,8 +337,8 @@ export function BackupSheet(props: {
               return you to setup.
             </p>
             <p>
-              Other devices and backups keep their copies. Save your key and a backup first, especially if
-              this is the owner device.
+              Other devices and backups keep their copies. Export a backup first, especially if this is the
+              owner device.
             </p>
           </Show>
           <Show when={working()}>
