@@ -844,7 +844,7 @@ test('native focus and keyboard dismissal do not scroll or resize a sliding shee
 })
 
 test(
-  'offline encrypted export, import, cancellation and reset replace only the local installation',
+  'offline JSON export, import, cancellation and reset replace only the local installation',
   { timeout: 45000 },
   async (t) => {
     const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
@@ -886,10 +886,12 @@ test(
     await click('Done')
     await click('Export backup')
     const downloaded = page.waitForEvent('download')
-    await page.getByText('Download encrypted backup').click()
+    await page.getByText('Download backup').click()
+    assert.equal(await sheet.locator('code').count(), 0)
     const file = await downloaded
     const buffer = await readFile(await file.path())
-    assert.ok(!buffer.includes('Private habit') && !buffer.includes(secret))
+    assert.ok(file.suggestedFilename().endsWith('.json'))
+    assert.ok(buffer.includes('Private habit') && !buffer.includes(secret))
     await click('Done')
     await click('Reset Habit')
     await click('Close')
@@ -901,12 +903,8 @@ test(
     await click('Import backup file')
     await sheet
       .locator('input[type=file]')
-      .setInputFiles({ name: file.suggestedFilename(), mimeType: 'application/octet-stream', buffer })
-    await sheet.getByLabel('Recovery key').fill('habit1.' + 'A'.repeat(43))
-    await click('Check backup')
-    await sheet.getByText(/Could not unlock/).waitFor()
-    assert.equal(await sheet.getByText('Replace and restore').count(), 0)
-    await sheet.getByLabel('Recovery key').fill(secret)
+      .setInputFiles({ name: file.suggestedFilename(), mimeType: 'application/json', buffer })
+    assert.equal(await sheet.getByLabel('Recovery key').count(), 0)
     await click('Check backup')
     await sheet.getByText(/1 goal.*1 check-in/).waitFor()
     await click('Replace and restore')
