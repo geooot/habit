@@ -76,7 +76,7 @@ export function PairDevice(props: {
               : 'Review device'}
         </button>
 
-        <Show when={!props.storage && !sync.current() && !sync.localCount()}>
+        <Show when={!props.storage && sync.canJoin()}>
           <button
             class="link wide"
             disabled={!!sync.busy()}

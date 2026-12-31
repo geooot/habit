@@ -2,7 +2,6 @@ import { snapshotActions } from '@habit/client/actions'
 import { agentSession, executeTool } from './agent'
 import { createSignal } from 'solid-js'
 import {
-  addLocal,
   enableRecovery,
   exportBackup,
   verifiedArchive,
@@ -12,10 +11,8 @@ import {
   connect,
   enroll,
   enrollment,
-  initialize,
   pairingCode,
   pairingRoom,
-  projectPeer,
   removeDevice,
   sponsor,
   synchronize,
@@ -38,12 +35,14 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   const [unreadable, setUnreadable] = createSignal(0)
   let decision: ((choice: boolean) => void) | undefined
   let controller: AbortController | undefined
+  const { journal } = store
   let state = store.state
-  let snapshot = store.initial
+  let snapshot!: Snapshot
   let callback: ((next: Snapshot) => void) | undefined
   const [connected, setConnected] = createSignal<string[]>([])
   const live = livePeers({
-    state: () => state!,
+    journal,
+    state: () => state,
     writer,
     changed(id, online) {
       setConnected((ids) =>
@@ -61,35 +60,39 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     )
     return result
   }
-  const [localCount, setLocalCount] = createSignal(snapshot.pendingCount)
+  const [localCount, setLocalCount] = createSignal(0)
+  const paired = () => current().profile.members.length > 1
+  const canJoin = () => !paired() && !current().peer.accountId
   let timer: number | undefined
   async function show(next: Installation) {
-    const view = await projectPeer(next.peer, next.profile)
+    const view = await journal.project(next.peer, next.profile)
+    store.scheduleCheckpoint()
     snapshot = view.snapshot
+    setLocalCount(view.operations.length)
     setUnreadable(view.unreadable)
     setCurrent(next)
     callback?.(snapshot)
   }
-  if (state) await show(state)
-  async function commit(next: Installation, base: Installation | undefined, source?: string) {
+  await show(state)
+  async function commit(next: Installation, base: Installation, source?: string) {
     if (state !== base) throw new Error('Data changed while syncing. Please retry.')
-    await store.write(undefined, next)
+    await store.write(next)
     state = next
-    const membership = next.profile.directory !== base?.profile.directory
-    if (membership || next.peer.update !== base?.peer.update) {
+    const membership = next.profile.directory !== base.profile.directory
+    if (membership || next.peer !== base.peer) {
       await show(next)
       if (membership && !controller) live.update(next)
       live.notify(source)
     } else setCurrent(next)
   }
-  function persist(next: Installation, base: Installation | undefined, source?: string) {
+  function persist(next: Installation, base: Installation, source?: string) {
     return enqueue(() => commit(next, base, source))
   }
   function status() {
     const active = current()
-    if (!active)
-      return 'This device only · ' + localCount() + ' local ' + (localCount() === 1 ? 'change' : 'changes')
     if (unreadable()) return 'Some updates could not be verified'
+    if (!paired())
+      return 'This device only · ' + localCount() + ' local ' + (localCount() === 1 ? 'change' : 'changes')
     if (active.pending.length) return active.pending.length + ' pending · Saved on this device'
     if (!active.lastSync) return 'Saved on this device'
     return (
@@ -115,36 +118,28 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
       throw new Error('Data changed. Reopen this item and try again.')
     const original = state
     const op = next.lastOperation
-    if (!original) {
-      await store.write(op)
-      snapshot = next
-      setLocalCount(next.pendingCount)
-    } else {
-      const peer = await addLocal(original.peer, original.profile, op)
-      await commit({ ...original, peer, pending: [...original.pending, op.id] }, original)
-      schedule()
-    }
+    const peer = await journal.add(original.peer, original.profile, [op])
+    await commit({ ...original, peer, pending: [...original.pending, op.id] }, original)
+    schedule()
     return snapshot
   }
   const agent = agentSession(store, (name, args, active) =>
     enqueue(async () => {
       // Recheck inside the same queue as user edits and peer commits.
-      if (!active() || (state && state.profile.deviceId !== state.profile.ownerId))
-        throw new Error('Session ended')
-      const operations = state ? (await projectPeer(state.peer, state.profile)).operations : store.operations
+      if (!active() || state.profile.deviceId !== state.profile.ownerId) throw new Error('Session ended')
+      const { operations } = await journal.project(state.peer, state.profile)
       if (!active()) throw new Error('Session ended')
       return executeTool(name, args, (date) =>
         snapshotActions(
           {
             snapshot,
             operations,
-            pending: state?.pending ?? operations.map((o) => o.id),
-            lastSync: state?.lastSync,
+            pending: state.pending,
+            lastSync: state.lastSync,
             unreadable: unreadable(),
             async save(next, id) {
               if (!active()) throw new Error('Session ended')
               await saveLocal({ ...next, lastOperation: { ...next.lastOperation!, id } })
-              if (!state) callback?.(snapshot)
             },
           },
           date,
@@ -206,8 +201,6 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
         // An acknowledgement can arrive after another local edit. Only
         // clear the operations included in the acknowledged exchange.
         if (
-          state &&
-          base &&
           state !== base &&
           next.lastSync &&
           !next.pending.length &&
@@ -233,17 +226,8 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     let paired: Member | undefined
     const success = await run('Pairing', async (signal) => {
       const room = await pairingRoom(input.trim())
-      const count = store.operations.length
       const commit = writer()
-      const owner =
-        state ??
-        (await initialize(
-          snapshot.accountId,
-          snapshot.timeZone,
-          store.operations.slice(),
-          'This device',
-          store.recoveryKey,
-        ))
+      const owner = state
       const review: Review = (details) => {
         if (storageOnly && details.access !== 'sync')
           throw new Error('This code requests access to your habits. Use a sync-only storage code.')
@@ -257,10 +241,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
           : owner
 
       await withChannel(room, true, signal, async (link) => {
-        const joined = await sponsor(prepared, link, review, async (next) => {
-          if (count !== store.operations.length) throw new Error('Local data changed. Pair again.')
-          await commit(next)
-        })
+        const joined = await sponsor(prepared, link, review, commit)
         paired = joined.profile.members.at(-1)
       })
       return 'Device paired and synced'
@@ -269,8 +250,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   }
   function request() {
     return run('Waiting for owner', async (signal) => {
-      if (state || store.operations.length)
-        throw new Error('Use a fresh browser profile to preserve local work.')
+      if (!canJoin()) throw new Error('Use a fresh browser profile to preserve local work.')
       const keys = await enrollment('Web device', 'edit')
       const value = pairingCode()
       setCode(value)
@@ -279,12 +259,8 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
         false,
         signal,
         (link) => {
-          if (state || store.operations.length) throw new Error('This profile already has local work.')
-          const commit = writer()
-          return enroll(keys, link, confirm, async (next) => {
-            if (store.operations.length) throw new Error('This profile already has local work.')
-            await commit(next)
-          })
+          if (!canJoin()) throw new Error('This profile already has local work.')
+          return enroll(keys, link, confirm, writer())
         },
         120000,
       )
@@ -294,10 +270,10 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   function listen() {
     return run('Listening', async (signal) => {
       await withChannel(
-        state!.profile.deviceId,
+        state.profile.deviceId,
         false,
         signal,
-        (link) => synchronize(state!, link, writer()),
+        (link) => synchronize(state, link, writer(), undefined, undefined, journal),
         120000,
       )
       return 'Synced with device'
@@ -306,7 +282,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   function sync(id: string, automatic = false) {
     return run('Syncing', async (signal) => {
       setSyncing(id)
-      const peer = state!.profile.members.find((m) => m.device.deviceId === id)
+      const peer = state.profile.members.find((m) => m.device.deviceId === id)
       if (!peer || peer.device.revokedAt) throw new Error('Device is no longer paired.')
       if (connected().includes(id)) {
         await live.request(id, signal)
@@ -320,7 +296,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
             id,
             true,
             abort,
-            (link) => synchronize(state!, link, writer(id), id),
+            (link) => synchronize(state, link, writer(id), id, undefined, journal),
             automatic ? 7000 : 18000,
           )
           if (peer.device.capabilities.includes('decrypt'))
@@ -336,7 +312,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   function schedule() {
     clearTimeout(timer)
     timer = window.setTimeout(async () => {
-      if (!state?.automatic || !navigator.onLine || document.hidden || controller) return
+      if (!state.automatic || !navigator.onLine || document.hidden || controller) return
       for (const peer of state.profile.members) {
         if (
           !peer.device.revokedAt &&
@@ -359,7 +335,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   resume()
   async function recoveryKey() {
     return enqueue(async () => {
-      if (state && state.profile.ownerId === state.profile.deviceId && !state.profile.recoveryKey) {
+      if (state.profile.ownerId === state.profile.deviceId && !state.profile.recoveryKey) {
         const base = state
         const profile = await enableRecovery(base.profile, store.recoveryKey)
         await commit({ ...base, profile }, base)
@@ -371,15 +347,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   async function download() {
     return enqueue(async () => {
       const savedAt = new Date().toISOString()
-      const archive = state
-        ? await verifiedArchive(state, savedAt)
-        : {
-            accountId: snapshot.accountId,
-            timeZone: snapshot.timeZone,
-            operations: store.operations.slice(),
-            savedAt,
-          }
-      return exportBackup(archive)
+      return exportBackup(await verifiedArchive(state, savedAt))
     })
   }
   async function retrieve(id: string, key: string, signal: AbortSignal) {
@@ -422,6 +390,8 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     code,
     unreadable,
     localCount,
+    paired,
+    canJoin,
     subscribe(fn: (value: Snapshot) => void) {
       callback = fn
       return () => {
@@ -441,7 +411,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     },
     revoke(id: string) {
       return run('Revoking', async () => {
-        const base = state!
+        const base = state
         await persist(await removeDevice(base, id), base)
         schedule()
         return 'Device revoked here. Sync remaining devices to distribute the change.'
@@ -449,7 +419,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     },
     automatic(value: boolean) {
       return run('Saving', async () => {
-        await persist({ ...state!, automatic: value }, state)
+        await persist({ ...state, automatic: value }, state)
         if (value) schedule()
         return ''
       })

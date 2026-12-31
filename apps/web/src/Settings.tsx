@@ -146,9 +146,9 @@ export function Settings(props: { sync: SyncController }) {
             <div class="block box sync-status">
               <div>
                 <strong>{sync.status()}</strong>
-                <small>{profile() ? 'End-to-end encrypted' : 'Encrypted locally on this device'}</small>
+                <small>{sync.paired() ? 'End-to-end encrypted' : 'Encrypted locally on this device'}</small>
               </div>
-              <Show when={profile()}>
+              <Show when={sync.paired()}>
                 <label class="split">
                   Automatic sync
                   <input
