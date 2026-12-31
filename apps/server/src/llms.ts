@@ -105,9 +105,11 @@ Examples of habit_create_goal inputs:
 - Use habit_update_goal with goalId, a new key and only the changed settings.
   Example: {"goalId":"<id>","emoji":"🪥","key":"update-brushing-emoji"}.
   Omitted settings stay intact. Supplying items or fields replaces that list.
-  Edits append a revision after today and any scheduled changes. Changes to
-  or from weekly schedules start on Monday. Report the returned effectiveFrom
-  date and verify with habit_goals for that date. Earlier check-ins stay intact.
+  Name, emoji and preferred time apply immediately across history. Unused goals
+  and scheduled changes can be edited in place. Use cancelUpcoming:true with
+  goalId and key alone to cancel a scheduled change. Other rule edits start
+  after today, on Monday for changes to or from weekly schedules. Verify the
+  rules with habit_goals for the returned effectiveFrom date.
 - Use habit_log only for requested completions. Pass itemId from habit_due,
   key and optional date. Use habit_goals for fieldId, groupId and choice IDs.
   For measurements pass values keyed by fieldId. For sets pass rows keyed

@@ -55,9 +55,14 @@ export function authorize(author: Member, account: string, operation: Operation)
   )
     throw new Error('Invalid operation')
   for (const change of batch) {
-    if (change.kind === 'revision' || change.kind === 'metric') {
+    if (change.kind === 'appearance' || change.kind === 'cancel') {
       requireCapability(author.device, account, 'goals')
-      if (change.kind === 'revision' ? !change.revision?.goalId : !change.metric?.metricId)
+      if (!change.goalId) throw new Error('Missing goal identity')
+      continue
+    }
+    if (change.kind === 'revision' || change.kind === 'edit' || change.kind === 'metric') {
+      requireCapability(author.device, account, 'goals')
+      if (change.kind === 'metric' ? !change.metric?.metricId : !change.revision?.goalId)
         throw new Error('Missing goal or metric identity')
       continue
     }

@@ -83,11 +83,21 @@ export type Snapshot = {
   revisions: readonly GoalRevision[]
   entries: readonly Entry[]
   retractedIds: readonly string[]
+  // When an offline replacement becomes a dated revision, later operations
+  // from its author still reference the original ID.
+  splitFrom?: Readonly<Record<string, string>>
 }
 
 export type Change =
   | { kind: 'metric'; metric: Metric }
   | { kind: 'revision'; revision: GoalRevision }
+  | {
+      kind: 'appearance'
+      goalId: string
+      patch: Partial<Pick<GoalRevision, 'title' | 'emoji' | 'preferredTime'>>
+    }
+  | { kind: 'edit'; revision: GoalRevision; previousId: string; today: LocalDate; replace: boolean }
+  | { kind: 'cancel'; goalId: string; revisionId: string; today: LocalDate }
   | { kind: 'log'; entry: Entry }
   | { kind: 'correct'; previous: Entry; entry: Entry }
   | { kind: 'retract'; previous: Entry }

@@ -1,5 +1,6 @@
 export type * from './types.ts'
 export * from './calendar.ts'
+export * from './goals.ts'
 export * from './validate.ts'
 export * from './snapshot.ts'
 export { dayView, goalProgress, metricHistory, type Sample } from './projection.ts'

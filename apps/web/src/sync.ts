@@ -20,6 +20,7 @@ import {
   type Installation,
   type Review,
   type Snapshot,
+  type Entry,
   type Channel,
 } from '@habit/client'
 import type { openPreview } from './storage'
@@ -32,6 +33,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   const [message, setMessage] = createSignal('')
   const [code, setCode] = createSignal('')
   const [approval, setApproval] = createSignal<Parameters<Review>[0] & { approved?: boolean }>()
+  const [unmatched, setUnmatched] = createSignal<Entry[]>([])
   const [unreadable, setUnreadable] = createSignal(0)
   let decision: ((choice: boolean) => void) | undefined
   let controller: AbortController | undefined
@@ -70,6 +72,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     snapshot = view.snapshot
     setLocalCount(view.operations.length)
     setUnreadable(view.unreadable)
+    setUnmatched(view.unmatched)
     setCurrent(next)
     callback?.(snapshot)
   }
@@ -90,6 +93,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   }
   function status() {
     const active = current()
+    if (unmatched().length) return 'Offline check-ins need attention in Settings'
     if (unreadable()) return 'Some updates could not be verified'
     if (!paired())
       return 'This device only · ' + localCount() + ' local ' + (localCount() === 1 ? 'change' : 'changes')
@@ -389,6 +393,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     approval,
     code,
     unreadable,
+    unmatched,
     localCount,
     paired,
     canJoin,

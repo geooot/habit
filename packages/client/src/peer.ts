@@ -1,4 +1,4 @@
-import { requireCapability, type Device } from '@habit/domain'
+import { requireCapability, revisionAt, type Device, type Entry } from '@habit/domain'
 import { applyOperation, createSnapshot, type Snapshot, type Operation } from './index.ts'
 import type { Link, Profile } from './protocol.ts'
 import {
@@ -45,6 +45,40 @@ type Projection = {
   accepted: string[]
   pending: string[]
   proposals: [string, Operation[]][]
+}
+
+// Scheduled edits can displace readings without splitting a revision.
+// Keep those readings visible, but leave ordinary same-rule conflicts alone.
+function unmatchedReadings(snapshot: Snapshot, proposals: Map<string, Operation[]>): Entry[] {
+  if (!proposals.size) return []
+  const rejected = [...proposals.values()].flat().flatMap(changes)
+  const disputed = new Set(Object.values(snapshot.splitFrom ?? {}))
+  // Competing in-place edits reuse the same revision ID for different layouts.
+  for (const change of rejected) {
+    if (change.kind === 'edit' && change.replace) disputed.add(change.previousId)
+  }
+  const unmatched: Entry[] = []
+  for (const change of rejected) {
+    if (change.kind !== 'log') continue
+    const { entry } = change
+    if (
+      snapshot.entries.some((e) => e.entryId === entry.entryId) ||
+      snapshot.retractedIds.includes(entry.entryId)
+    )
+      continue
+    const timeline = snapshot.revisions.filter((r) => r.goalId === entry.goalId)
+    if (!timeline.length) continue
+    let active
+    try {
+      active = revisionAt(timeline, entry.activityDate)
+    } catch {
+      // A rejected log with an invalid date must not block journal replay.
+      continue
+    }
+    if (active?.revisionId !== entry.revisionId || disputed.has(entry.revisionId))
+      unmatched.push(structuredClone(entry))
+  }
+  return unmatched
 }
 
 function replay(profile: Profile, events: Authored[], saved?: Projection) {
@@ -227,6 +261,7 @@ function replay(profile: Profile, events: Authored[], saved?: Projection) {
     },
     get result() {
       return {
+        unmatched: unmatchedReadings(snapshot, proposals),
         snapshot: {
           ...snapshot,
           pendingCount: 0,
@@ -291,8 +326,11 @@ async function upgrade(state: PeerState, profile: Profile, cached?: Loaded): Pro
   return savePeer(doc, profile.accountId)
 }
 
+// Older clients cached unrecognized goal operations as unreadable. Reverify
+// the journal when the set of supported operations changes.
+const checkpointVersion = 2
 export type JournalCheckpoint = {
-  version: 1
+  version: typeof checkpointVersion
   accountId: string
   deviceId: string
   epoch: number
@@ -330,7 +368,7 @@ export class PeerJournal {
     if (!loaded) return
     const { accountId, deviceId, epoch, revision } = profile
     return {
-      version: 1,
+      version: checkpointVersion,
       accountId,
       deviceId,
       epoch,
@@ -351,7 +389,7 @@ export class PeerJournal {
   async resume(profile: Profile, saved: JournalCheckpoint, updates: string[]) {
     const { accountId, deviceId, epoch, revision } = profile
     if (
-      saved.version !== 1 ||
+      saved.version !== checkpointVersion ||
       saved.accountId !== accountId ||
       saved.deviceId !== deviceId ||
       saved.epoch !== epoch ||

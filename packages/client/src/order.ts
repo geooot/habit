@@ -1,3 +1,4 @@
+import { validateEntry, type Metric, type Entry, type Change } from '@habit/domain'
 import { changes, type Authored } from './journal.ts'
 import { record } from './records.ts'
 
@@ -51,6 +52,70 @@ function causal(
   return ordered
 }
 
+// Only compare edits and check-ins from independent branches. An edit can
+// retain the revision ID when the original check-in is still valid. Otherwise
+// play all concurrent readings first so the dated fallback covers them all.
+function orderGoalEdits(ordered: Authored[], preferred: Map<Authored, Authored[]>) {
+  // A linear journal has no offline branches to reconcile.
+  if (ordered.every((event, i) => !i || event.parents.includes(ordered[i - 1].operation.id))) return
+  const edits: [Authored, Extract<Change, { kind: 'edit' | 'cancel' }>][] = []
+  const readings = new Map<string, [Authored, Entry][]>()
+  const metrics: Metric[] = []
+  for (const event of ordered) {
+    for (const change of changes(event.operation)) {
+      if ((change.kind === 'edit' && change.replace) || change.kind === 'cancel') edits.push([event, change])
+      if (change.kind === 'metric') metrics.push(change.metric)
+      if (change.kind === 'log' || change.kind === 'correct') {
+        const list = readings.get(change.entry.revisionId) ?? []
+        list.push([event, change.entry])
+        readings.set(change.entry.revisionId, list)
+      }
+    }
+  }
+  if (!edits.length) return
+  const byId = new Map(ordered.map((event) => [event.operation.id, event]))
+  function ancestors(event: Authored) {
+    const ids = new Set(event.parents)
+    for (const id of ids) for (const parent of byId.get(id)!.parents) ids.add(parent)
+    return ids
+  }
+  function prefer(first: Authored, second: Authored) {
+    const list = preferred.get(second) ?? []
+    list.push(first)
+    preferred.set(second, list)
+  }
+  for (const [edit, change] of edits) {
+    const logs = readings.get(change.kind === 'edit' ? change.previousId : change.revisionId)
+    if (!logs?.length) continue
+    const before = ancestors(edit)
+    const after = new Set([edit.operation.id])
+    for (const event of ordered) {
+      if (event.parents.some((id) => after.has(id))) after.add(event.operation.id)
+    }
+    const concurrent = logs.filter(([log]) => !before.has(log.operation.id) && !after.has(log.operation.id))
+    const occupants = new Map<string, string>()
+    const protect = concurrent.some(([log, entry]) => {
+      if (change.kind === 'cancel' || (log.editedAt ?? 0) <= (edit.editedAt ?? 0)) return true
+      try {
+        validateEntry(entry, { ...change.revision, revisionId: change.previousId }, metrics)
+        const item = change.revision.items.find((i) => i.itemId === entry.itemId)
+        if (item?.mode === 'onePerWindow') {
+          const key = JSON.stringify([entry.itemId, entry.windowStart])
+          if (occupants.has(key) && occupants.get(key) !== entry.entryId) return true
+          occupants.set(key, entry.entryId)
+        }
+        return false
+      } catch {
+        return true
+      }
+    })
+    for (const [log] of concurrent) {
+      if (protect) prefer(log, edit)
+      else prefer(edit, log)
+    }
+  }
+}
+
 export function replayOrder(events: Authored[], owner?: string) {
   // Exclude missing parents and cycles before comparing edits.
   const legacy = new Set(events.flatMap((event) => (event.resolution ? [event.resolution.id] : [])))
@@ -62,7 +127,8 @@ export function replayOrder(events: Authored[], owner?: string) {
   const singleton = new Set<string>()
   for (const { operation } of ordered) {
     for (const change of changes(operation)) {
-      if (change.kind !== 'revision' || !Array.isArray(change.revision.items)) continue
+      if ((change.kind !== 'revision' && change.kind !== 'edit') || !Array.isArray(change.revision.items))
+        continue
       for (const item of change.revision.items) {
         if (item?.mode === 'onePerWindow')
           singleton.add(JSON.stringify([change.revision.revisionId, item.itemId]))
@@ -122,5 +188,6 @@ export function replayOrder(events: Authored[], owner?: string) {
       preferred.set(event, list)
     }
   }
+  orderGoalEdits(ordered, preferred)
   return preferred.size ? causal(ordered, order, preferred) : ordered
 }

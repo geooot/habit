@@ -1,6 +1,7 @@
 import {
   isoWeek,
-  nextStart,
+  goalEdit,
+  appearanceChanges,
   saveChanges,
   type Change,
   type Field,
@@ -158,16 +159,40 @@ export function buildGoal(snapshot: Snapshot, input: Input, today: string) {
     previous = snapshot.revisions
       .filter((r) => r.goalId === input.goalId)
       .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0]
-    if (!previous || previous.state !== 'active') throw new ActionError('unknown_goal')
-    if (!Object.keys(input).some((k) => !['goalId', 'key', 'date'].includes(k)))
-      throw new ActionError('empty_update')
+    if (!previous) throw new ActionError('unknown_goal')
+    if (input.cancelUpcoming) {
+      if (
+        Object.keys(input).some((k) => !['goalId', 'key', 'cancelUpcoming'].includes(k)) ||
+        !goalEdit(snapshot, today, previous, false).canCancel
+      )
+        throw new ActionError('invalid_cancellation')
+      return saveChanges(snapshot, [
+        { kind: 'cancel', goalId: input.goalId, revisionId: previous.revisionId, today },
+      ])
+    }
+    const keys = Object.keys(input).filter((k) => !['goalId', 'key'].includes(k))
+    if (!keys.length) throw new ActionError('empty_update')
+    if (keys.every((k) => ['title', 'emoji', 'preferredTime'].includes(k))) {
+      const appearance = appearanceChanges(previous, input)
+      if (!appearance.length) throw new ActionError('empty_update')
+      try {
+        return saveChanges(snapshot, appearance)
+      } catch {
+        throw new ActionError('invalid_goal')
+      }
+    }
+    if (previous.state !== 'active') throw new ActionError('unknown_goal')
   }
-  const weekly = input.repeat === 'weekly' || previous?.schedule.kind === 'week'
-  const minimum = nextStart(today, previous, weekly)
-  const start = input.date ?? minimum
-  if (previous && (start < minimum || (weekly && isoWeek(start).start !== start)))
+  const weekly =
+    input.repeat === 'weekly' ||
+    (!input.repeat && !input.weekdays && !input.everyDays && previous?.schedule.kind === 'week')
+  const plan = previous && goalEdit(snapshot, today, previous, weekly)
+  const start = input.date ?? plan?.start ?? today
+  if (plan && ((plan.minimum && start < plan.minimum) || (plan.monday && isoWeek(start).start !== start)))
     throw new ActionError('invalid_effective_date')
-  const schedule = scheduleFor(input, start, previous?.schedule)
+  let schedule = scheduleFor(input, start, previous?.schedule)
+  if (schedule.kind === 'interval' && plan?.replace && start !== previous?.effectiveFrom)
+    schedule = { ...schedule, anchor: start }
   const title = input.title ?? previous!.title
   const changes: Change[] = []
   const layout = input.fields && buildFields(input.fields, snapshot, changes, previous?.items[0])
@@ -218,7 +243,21 @@ export function buildGoal(snapshot: Snapshot, input: Input, today: string) {
     ...(input.emoji !== undefined ? { emoji: input.emoji } : previous ? {} : { emoji: '🎯' }),
     ...(input.preferredTime ? { preferredTime: input.preferredTime } : {}),
   }
-  changes.push({ kind: 'revision', revision })
+  if (!previous || !plan) changes.push({ kind: 'revision', revision })
+  else {
+    const appearance = appearanceChanges(previous, revision)
+    changes.push(...appearance)
+    const was = previous.items.map((item) =>
+      previous!.items.length === 1 && item.label === previous!.title && !input.items
+        ? { ...item, label: title }
+        : item,
+    )
+    const rules = canonical(items) !== canonical(was) || canonical(schedule) !== canonical(previous.schedule)
+    if (input.date && !rules && !plan.replace) throw new ActionError('invalid_effective_date')
+    if (rules || (input.date && start !== previous.effectiveFrom)) {
+      changes.push({ kind: 'edit', revision, previousId: previous.revisionId, today, replace: plan.replace })
+    } else if (!appearance.length) throw new ActionError('empty_update')
+  }
   try {
     return saveChanges(snapshot, changes)
   } catch {

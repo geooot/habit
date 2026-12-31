@@ -56,6 +56,10 @@ const settings = {
 const createGoal = z.strictObject({ title: label, repeat, ...settings })
 const updateGoal = z.strictObject({
   goalId: label,
+  cancelUpcoming: z
+    .literal(true)
+    .optional()
+    .describe('Cancel the latest scheduled change. Supply only goalId and key with this flag.'),
   title: label.optional(),
   repeat: repeat.optional(),
   ...settings,
@@ -92,7 +96,7 @@ export const tools = {
   },
   habit_update_goal: {
     description:
-      'Patch the latest rule, retaining omitted settings and history. Defaults to the next day after today and the latest revision, rounded up to Monday for weekly changes. Returns effectiveFrom.',
+      'Title, emoji and preferred time change immediately. Edit unused goals or scheduled changes in place. Other rule changes start tomorrow or next Monday for weekly schedules. Date overrides the start. Returns effectiveFrom.',
     inputSchema: updateGoal,
   },
   habit_log: {

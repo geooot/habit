@@ -35,6 +35,12 @@ Choose **Start fresh** on first launch. You can copy a prompt asking a trusted a
 
 Items in a goal have independent progress and share a target and metric definitions. Each goal supports one repeatable group. A dated edit or archive keeps earlier rules in history. Pull down on the day list to see the month. Progress lets you open and correct individual check-ins.
 
+## Edit a goal
+
+Name, emoji and preferred time changes apply immediately across history. Before the first check-in, or after undoing all check-ins, you can change the rules and start date in place. Changing the schedule can affect past scores for days without entries. Once a goal has check-ins, new rules start tomorrow at the earliest, or on a Monday when switching to or from weekly tracking. Edit or cancel an upcoming change from **Goals**.
+
+When devices reconnect, a concurrent check-in keeps its original rules if it was saved first, tied with the edit, or incompatible with the new rules. Habit schedules the edit after the protected activity. Otherwise the updated rules apply. If both devices recorded incompatible readings in the same period, Settings shows any unmatched check-ins separately. Update paired clients together so they understand the new operations.
+
 ## Pair another device
 
 Connect both clients to the same signaling server. A desktop can use localhost while the phone uses the server's Tailscale HTTPS address. Keep using each device's original address so its browser can find the same local records and keys. Only the owner can approve new installations.
@@ -116,7 +122,7 @@ Choose **Start fresh** and copy the setup prompt to a trusted agent. It points t
 3. Return to the same browser and approve the bottom sheet within 30 minutes of generating the code. Closing or reloading Habit preserves the code and any pending approval. The client name is self-reported. Each code authorizes one MCP session. Both the bearer code and the session header are required after initialization.
 4. Agree on goals with the agent and check the results in Day. You can close Habit and keep prompting the same MCP session from your phone. Reopen Habit in the original browser to apply queued changes. Select **Disconnect** above the navigation bar or disconnect in Settings when finished. Access ends 30 minutes after approval. Disconnect, expiry or server restart discards pending work.
 
-The agent can read goal rules and task progress (`habit_goals`, `habit_due`), create goals (`habit_create_goal`), schedule partial revisions (`habit_update_goal`) and log check-ins, readings or repeated rows (`habit_log`). Approval grants all five tools for the session. Goals support weekdays, intervals, independent items and typed fields, including time or calorie totals. Edits preserve history and take effect after today and any previous revision, on a Monday for changes involving weekly schedules. The browser saves writes directly and syncs with paired devices as usual. Use unique keys per write and reuse them for retries.
+The agent can read goal rules and task progress (`habit_goals`, `habit_due`), create goals (`habit_create_goal`), edit goals (`habit_update_goal`) and log check-ins, readings or repeated rows (`habit_log`). Approval grants all five tools for the session. Goals support weekdays, intervals, independent items and typed fields, including time or calorie totals. The same editing rules apply as in the app. Use `cancelUpcoming: true` with the goal ID and key to cancel a scheduled change. The browser saves writes directly and syncs with paired devices as usual. Use unique keys per write and reuse them for retries.
 
 **Trust the signaling server and the agent.** The server sees tool arguments and results in transit. It holds the routing credential and session in memory and receives no store keys. The server can hold up to eight pending calls per session. Reads wait for the browser and may time out. A write marked `queued: true` still needs to be saved. Retry with identical inputs after reconnecting to verify it. The browser stores a separate encrypted resume credential. It connects via `/signal/agent` and `/signal/agent/resume`. Route both and `/mcp` to the same process and forward the Authorization and MCP session headers. Avoid logging these headers or bodies.
 

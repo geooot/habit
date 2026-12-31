@@ -1,6 +1,8 @@
 import { createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import {
   isoWeek,
+  goalEdit,
+  appearanceChanges,
   type Change,
   type Field,
   type GoalRevision,
@@ -24,7 +26,7 @@ export function GoalForm(
   props: CommonProps & {
     snapshot: Snapshot
     previous?: GoalRevision
-    save: (changes: Change[], archive?: boolean) => void
+    save: (changes: Change[]) => void
     backLabel: string
   },
 ) {
@@ -77,8 +79,31 @@ export function GoalForm(
   const [message, setMessage] = createSignal('')
   const selected = createMemo(() => measurements().find((field) => field.fieldId === counts())?.metric)
   const number = () => selected()?.valueType === 'number'
-  const minimum = () => nextStart(props.date, previous, repeat() === 'week')
-  const start = () => date() || minimum()
+  const plan = createMemo(
+    () => previous && goalEdit(props.snapshot, props.date, previous, repeat() === 'week'),
+  )
+  const start = () => date() || plan()?.start || props.date
+  const layout = () => JSON.stringify([counts(), rule(), measurements().map((m) => m.fieldId)])
+  const initialLayout = untrack(layout)
+  const initialAmount = untrack(amount)
+  const ruleValues = () =>
+    JSON.stringify([
+      repeat(),
+      repeat() === 'days' && days(),
+      repeat() === 'interval' && every(),
+      items().trim(),
+      layout(),
+      Number(amount()),
+    ])
+  const initial = untrack(ruleValues)
+  const [reactivate, setReactivate] = createSignal(false)
+  const rulesChanged = () => ruleValues() !== initial || reactivate()
+  const appearanceChanged = () =>
+    previous && (title().trim() !== previous.title || emoji() !== (previous.emoji ?? '🎯'))
+  const showDate = () =>
+    !previous || rulesChanged() || (plan()?.replace && (!appearanceChanged() || !!date()))
+  const [archiveDate, setArchiveDate] = createSignal('')
+  const archiveMinimum = () => nextStart(props.date, previous, false)
   const available = () =>
     props.snapshot.metrics.filter(
       (metric) => !metric.archivedAt && !measurements().some((m) => m.metric.metricId === metric.metricId),
@@ -91,7 +116,9 @@ export function GoalForm(
     if (repeat() === 'week') return { kind: 'week' }
     if (repeat() === 'interval') {
       const anchor =
-        oldSchedule?.kind === 'interval' && oldSchedule.everyDays === Number(every())
+        oldSchedule?.kind === 'interval' &&
+        oldSchedule.everyDays === Number(every()) &&
+        !(plan()?.replace && start() !== previous?.effectiveFrom)
           ? oldSchedule.anchor
           : start()
       return { kind: 'interval', anchor, everyDays: Number(every()) }
@@ -104,43 +131,59 @@ export function GoalForm(
     setChanged(true)
   }
   function build(archive = false) {
-    if (
-      previous &&
-      (repeat() === 'week' || oldSchedule?.kind === 'week') &&
-      isoWeek(start()).start !== start()
-    ) {
-      setMessage('Choose a Monday for changes to a weekly goal.')
-      return
-    }
-    if (start() < minimum() && previous) {
-      setMessage('Select a date on or after ' + displayDate(minimum()) + '.')
-      return
-    }
     if (archive && previous) {
+      const day = archiveDate() || archiveMinimum()
+      if (day < archiveMinimum() || (previous.schedule.kind === 'week' && isoWeek(day).start !== day)) {
+        setMessage(
+          'Choose a valid archive date' + (previous.schedule.kind === 'week' ? ' on a Monday.' : '.'),
+        )
+        return
+      }
       if (
         window.confirm(
           'Archive ' +
             previous.title +
             ' from ' +
-            displayDate(start()) +
+            displayDate(day) +
             '? Earlier check-ins will stay in history.',
         )
       ) {
-        props.save(
-          [
-            {
-              kind: 'revision',
-              revision: {
-                ...previous,
-                revisionId: crypto.randomUUID(),
-                effectiveFrom: start(),
-                state: 'archived',
-              },
+        props.save([
+          {
+            kind: 'edit',
+            previousId: previous.revisionId,
+            today: props.date,
+            replace: false,
+            revision: {
+              ...previous,
+              revisionId: crypto.randomUUID(),
+              effectiveFrom: day,
+              state: 'archived',
             },
-          ],
-          true,
-        )
+          },
+        ])
       }
+      return
+    }
+    const edit = plan()
+    const goalTitle = title().trim()
+    const changes: Change[] = previous
+      ? appearanceChanges(previous, {
+          title: goalTitle,
+          emoji: emoji() === '🎯' && !previous.emoji ? undefined : emoji(),
+        })
+      : []
+    if (previous && !rulesChanged() && !(edit?.replace && start() !== previous.effectiveFrom)) {
+      if (changes.length) props.save(changes)
+      else props.back()
+      return
+    }
+    if (edit?.monday && isoWeek(start()).start !== start()) {
+      setMessage('Choose a Monday for changes to a weekly goal.')
+      return
+    }
+    if (edit?.minimum && start() < edit.minimum) {
+      setMessage('Select a date on or after ' + displayDate(edit.minimum) + '.')
       return
     }
     const labels = items()
@@ -167,7 +210,6 @@ export function GoalForm(
       setMessage('Enter a target greater than zero.')
       return
     }
-    const goalTitle = title().trim()
     const required: Item['target'] = record()
       ? {
           measure: { op: 'present', fieldId: counts() },
@@ -179,14 +221,30 @@ export function GoalForm(
           test: { op: ceiling ? 'atMost' : 'atLeast', value: Number(amount()) },
           requireConfirmation: ceiling,
         }
-    const changes: Change[] = active
-      .filter(({ metric }) => !props.snapshot.metrics.some((m) => m.metricId === metric.metricId))
-      .map(({ metric }) => ({ kind: 'metric', metric }))
+    changes.push(
+      ...active
+        .filter(({ metric }) => !props.snapshot.metrics.some((m) => m.metricId === metric.metricId))
+        .map(({ metric }) => ({ kind: 'metric' as const, metric })),
+    )
     const savedItems: Item[] = (labels.length ? labels : [goalTitle]).map((label) => {
       const existing =
         !labels.length && previous?.items.length === 1
           ? original
           : previous?.items.find((item) => item.label === label)
+      // Keep constraints, row settings and progress rules authored outside
+      // this form when only the schedule, date or target value changed.
+      if (existing && layout() === initialLayout) {
+        const { test } = existing.target
+        const target =
+          amount() !== initialAmount && (test.op === 'atLeast' || test.op === 'atMost')
+            ? { ...existing.target, test: { ...test, value: Number(amount()) } }
+            : existing.target
+        return {
+          ...existing,
+          target,
+          label: !labels.length && existing.label !== previous?.title ? existing.label : label,
+        }
+      }
       return {
         itemId: existing?.itemId ?? crypto.randomUUID(),
         label,
@@ -205,19 +263,27 @@ export function GoalForm(
         target: required,
       }
     })
-    changes.push({
-      kind: 'revision',
-      revision: {
-        goalId: previous?.goalId ?? crypto.randomUUID(),
-        revisionId: crypto.randomUUID(),
-        effectiveFrom: start(),
-        state: 'active',
-        title: goalTitle,
-        emoji: emoji(),
-        schedule: schedule(),
-        items: savedItems,
-      },
-    })
+    const revision: GoalRevision = {
+      goalId: previous?.goalId ?? crypto.randomUUID(),
+      revisionId: crypto.randomUUID(),
+      effectiveFrom: start(),
+      state: previous?.state === 'archived' && !reactivate() ? 'archived' : 'active',
+      title: goalTitle,
+      emoji: emoji(),
+      schedule: schedule(),
+      items: savedItems,
+    }
+    changes.push(
+      previous && edit
+        ? {
+            kind: 'edit',
+            previousId: previous.revisionId,
+            today: props.date,
+            replace: edit.replace,
+            revision,
+          }
+        : { kind: 'revision', revision },
+    )
     props.save(changes)
   }
   return (
@@ -261,6 +327,16 @@ export function GoalForm(
                   />
                 </label>
               </div>
+              <Show when={previous?.state === 'archived'}>
+                <label class="toggle">
+                  <input
+                    type="checkbox"
+                    checked={reactivate()}
+                    onChange={(e) => setReactivate(e.currentTarget.checked)}
+                  />
+                  Reactivate goal
+                </label>
+              </Show>
               <label>
                 Repeat
                 <select
@@ -311,25 +387,28 @@ export function GoalForm(
                   />
                 </label>
               </Show>
-              <label>
-                {previous ? 'Effective from' : 'Starts on'}
-                <input
-                  type="date"
-                  required
-                  min={previous ? minimum() : undefined}
-                  value={start()}
-                  onInput={(e) => setDate(e.currentTarget.value)}
-                />
-              </label>
-              <Show when={previous}>
-                <p class="sub hint">
-                  Earlier check-ins keep their original rules.{' '}
-                  {oldSchedule?.kind === 'week' || repeat() === 'week'
-                    ? 'Weekly changes start on Mondays.'
-                    : ''}
-                </p>
+              <Show when={showDate()}>
+                <label>
+                  {previous && (!plan()?.replace || plan()?.upcoming) ? 'Effective from' : 'Starts on'}
+                  <input
+                    type="date"
+                    required
+                    min={plan()?.minimum}
+                    value={start()}
+                    onInput={(e) => setDate(e.currentTarget.value)}
+                  />
+                </label>
+                <Show when={previous && (!plan()?.replace || plan()?.upcoming)}>
+                  <p class="sub hint">
+                    Earlier check-ins keep their original rules.{' '}
+                    {plan()?.monday ? 'Weekly changes start on Mondays.' : ''}
+                  </p>
+                </Show>
               </Show>
-              <Show when={!previous && repeat() === 'week'}>
+              <Show when={appearanceChanged()}>
+                <p class="sub hint">Name and icon changes apply immediately, including in history.</p>
+              </Show>
+              <Show when={showDate() && !plan()?.minimum && repeat() === 'week'}>
                 <p class="sub hint">
                   The first week runs from your start date through Sunday. The full target applies.
                 </p>
@@ -441,13 +520,48 @@ export function GoalForm(
                   : amount() + ' ' + (amount() === '1' ? 'check-in' : 'check-ins')}{' '}
                 · {scheduleName(schedule())}
               </small>
-              <small>Starts {displayDate(start())}</small>
+              <Show when={showDate()}>
+                <small>Starts {displayDate(start())}</small>
+              </Show>
             </span>
           </div>
-          <Show when={previous?.state === 'active'}>
-            <button type="button" disabled={props.busy} class="danger wide" onClick={() => build(true)}>
-              Archive goal
+          <Show when={plan()?.canCancel}>
+            <button
+              type="button"
+              disabled={props.busy}
+              class="danger wide"
+              onClick={() => {
+                if (previous && window.confirm('Cancel the scheduled change for ' + previous.title + '?'))
+                  props.save([
+                    {
+                      kind: 'cancel',
+                      goalId: previous.goalId,
+                      revisionId: previous.revisionId,
+                      today: props.date,
+                    },
+                  ])
+              }}
+            >
+              Cancel scheduled change
             </button>
+          </Show>
+          <Show when={previous?.state === 'active'}>
+            <details>
+              <summary>Archive goal</summary>
+              <label>
+                Archive from
+                <input
+                  type="date"
+                  form="archive-goal"
+                  min={archiveMinimum()}
+                  value={archiveDate() || archiveMinimum()}
+                  onInput={(e) => setArchiveDate(e.currentTarget.value)}
+                />
+              </label>
+              <button type="button" disabled={props.busy} class="danger wide" onClick={() => build(true)}>
+                Confirm archive
+              </button>
+            </details>
           </Show>
         </div>
       </Form>

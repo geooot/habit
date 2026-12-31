@@ -170,6 +170,18 @@ export function Settings(props: { sync: SyncController }) {
             <Show when={setup() !== 'storage' && setup() !== 'pair'}>
               <SyncActivity sync={sync} />
             </Show>
+            <Show when={sync.unmatched().length}>
+              <details class="sync-message">
+                <summary>View unmatched offline check-ins</summary>
+                <p>
+                  These check-ins used different goal rules for the same period. They remain on this device
+                  but are excluded from progress and backups. Copy the details before replacing your data.
+                </p>
+                <For each={sync.unmatched()}>
+                  {(entry) => <p style="overflow-wrap:anywhere">{JSON.stringify(entry)}</p>}
+                </For>
+              </details>
+            </Show>
             <Show when={sync.unreadable()}>
               <p role="alert" class="sync-message">
                 {sync.unreadable()} updates could not be verified and are excluded from progress.

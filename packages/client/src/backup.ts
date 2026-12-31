@@ -68,7 +68,7 @@ export async function prepareRestore(archive: unknown) {
   const { accountId, timeZone, operations, savedAt } = result.data
   const nextId = crypto.randomUUID()
   function rehome(change: Change): Change {
-    if (change.kind === 'metric' || change.kind === 'revision') return change
+    if (change.kind !== 'log' && change.kind !== 'retract' && change.kind !== 'correct') return change
     if (change.kind === 'log') return { ...change, entry: { ...change.entry, accountId: nextId } }
     const previous = { ...change.previous, accountId: nextId }
     if (change.kind === 'retract') return { ...change, previous }

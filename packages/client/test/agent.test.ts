@@ -73,13 +73,15 @@ test('weekly minute targets retain field identities across scheduled refinements
   await log({ ...first, key: 'second', values: { [field.fieldId]: 75 } })
   assert.equal((await local()).due().weekly[0].score, 1)
   const updated = await update({ goalId: goal.goalId, emoji: '🏃', key: 'icon' })
-  assert.equal(updated.effectiveFrom, addDays(isoWeek(before.date).start, 7))
+  assert.equal(updated.effectiveFrom, goal.effectiveFrom)
+  assert.equal((await local()).due().weekly[0].emoji, '🏃')
   const later = await update({ goalId: goal.goalId, target: 150, key: 'raise' })
+  assert.equal(later.effectiveFrom, addDays(isoWeek(before.date).start, 7))
   const future = (await local(later.effectiveFrom)).goals().goals[0]
   assert.equal(future.emoji, '🏃')
   assert.deepEqual(future.items[0].fields, [field])
   assert.deepEqual(future.items[0].target.test, { op: 'atLeast', value: 150 })
-  assert.equal((await local()).goals().upcoming.length, 2)
+  assert.equal((await local()).goals().upcoming.length, 1)
   assert.equal((await local()).due().weekly[0].target, 120)
 })
 
@@ -129,4 +131,43 @@ test('single readings, confirmed limits and independent repeated workout sets', 
   const tasks = (await local()).due().weekly
   assert.equal(tasks.find((t) => t.label === 'Squats')!.score, 1)
   assert.equal(tasks.find((t) => t.label === 'Presses')!.score, 0)
+})
+
+test('unused goals can move their start and change rules without accumulating revisions', async () => {
+  const { create, update, local, log } = await store()
+  const goal = await create({ title: 'Walk', key: 'walk', repeat: 'daily', date: '2025-01-01' })
+  const goalId = goal.goalId
+  const edit = await update({ goalId, repeat: 'weekly', target: 3, date: '2025-01-08', key: 'edit' })
+  assert.equal(edit.revisionId, goal.revisionId)
+  assert.equal(edit.effectiveFrom, '2025-01-08')
+  assert.equal((await local('2025-01-01')).due().daily.length, 0)
+  assert.equal((await local('2025-01-08')).due().weekly[0].target, 3)
+  await log({ itemId: goal.itemId, date: '2025-01-08', key: 'first' })
+  const change = await update({
+    goalId,
+    title: 'Outside',
+    emoji: '🌱',
+    preferredTime: '12:30',
+    target: 4,
+    key: 'change',
+  })
+  const history = (await local('2025-01-08')).due().weekly[0]
+  assert.equal(history.title, 'Outside')
+  assert.equal(history.label, 'Outside')
+  assert.equal(history.emoji, '🌱')
+  assert.equal(history.target, 3)
+  assert.equal(history.entries.length, 1)
+  const edited = await update({ goalId, target: 6, key: 'revise' })
+  assert.equal(edited.effectiveFrom, change.effectiveFrom)
+  assert.equal(edited.revisionId, change.revisionId)
+  const view = (await local()).goals()
+  assert.equal(view.upcoming.length, 1)
+  assert.equal(view.goals[0].preferredTime, '12:30')
+  assert.deepEqual(view.upcoming[0].items[0].target.test, { op: 'atLeast', value: 6 })
+  await update({ goalId, cancelUpcoming: true, key: 'cancel' })
+  assert.equal((await local()).goals().upcoming.length, 0)
+  assert.deepEqual(await update({ goalId, target: 6, key: 'revise' }), edited)
+  await assert.rejects(update({ goalId, cancelUpcoming: true, key: 'cancel-again' }), {
+    code: 'invalid_cancellation',
+  })
 })
