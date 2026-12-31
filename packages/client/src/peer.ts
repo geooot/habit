@@ -517,6 +517,8 @@ export async function exchange(
   if (remote.deviceId === profile.deviceId) throw new Error('Cannot sync to self')
   const doc = openPeer(await journal.upgrade(state, profile), profile.accountId)
   await merge(doc, link)
+  requireCapability(member(profile, remote.deviceId).device, profile.accountId, 'sync')
+  requireCapability(member(profile, profile.deviceId).device, profile.accountId, 'sync')
   const next = savePeer(doc, profile.accountId)
   await commit(next)
   link.send('stored')

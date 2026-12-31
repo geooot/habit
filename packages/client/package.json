@@ -7,6 +7,10 @@
       "development": "./src/index.ts",
       "default": "./dist/index.js"
     },
+    "./mail": {
+      "development": "./src/mail.ts",
+      "default": "./dist/mail.js"
+    },
     "./tools": {
       "development": "./src/tools.ts",
       "default": "./dist/tools.js"

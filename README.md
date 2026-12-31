@@ -3,7 +3,7 @@
 
 # Habit
 
-A local-first habit tracker for daily routines and flexible weekly goals. The installable Solid 2 web app works offline. You can pair browsers and command-line clients over WebRTC. An optional always-on device can store encrypted changes for devices that come online at different times.
+A local-first habit tracker for daily routines and flexible weekly goals. The installable Solid 2 web app works offline. Browsers and command-line clients pair over WebRTC and sync through encrypted HTTPS inboxes. Devices can come online at different times. An optional storage peer keeps a separate encrypted backup.
 
 [Data model](plans/01-data-model.md) · [Implementation plan](plans/README.md) · [NixOS guide](nix/README.md)
 
@@ -16,13 +16,13 @@ pnpm install --frozen-lockfile
 pnpm start
 ```
 
-Open [Habit on loopback](http://127.0.0.1:8787). This serves the production PWA and signaling together. Load once online before going offline. A physical phone needs a stable HTTPS origin. See the [private Tailscale deployment guide](nix/README.md).
+Open [Habit on loopback](http://127.0.0.1:8787). This serves the production PWA, pairing and encrypted inboxes together. Load once online before going offline. A physical phone needs a stable HTTPS origin. See the [private Tailscale deployment guide](nix/README.md).
 
 Keep a [file backup](#backup-and-recovery) somewhere private. If you use a storage peer, save the owner’s recovery key outside Habit from **Settings → Backup & recovery → Recovery key**. Sync and recovery are experimental. Test a restore with synthetic data before relying on them. Passkeys remain planned.
 
 ## Try a few goals
 
-Choose **Start fresh** on first launch. You can copy a prompt asking a trusted agent to plan and create goals you approve or choose **Skip and set up manually** to go straight to Day. Copying the prompt gives no access to your store. Use **Create goal** to set a recurring rule. Day shows the tasks due under that rule.
+Choose **Start fresh** on first launch. You can copy a prompt asking a trusted agent to plan and create goals you approve or choose **Skip and set up manually** to go straight to Day. Copying the prompt gives no access to your store. After approval, onboarding shows your agent’s permissions and end time. Switch back to chat to plan, then return to see incoming goals or tap **Continue to Habit**. In **Settings → Agent access**, you can see when access ends, disconnect or pair another agent. Use **Create goal** to set a recurring rule. Day shows the tasks due under that rule.
 
 | Goal | How to set it up |
 | --- | --- |
@@ -42,17 +42,17 @@ Connect both clients to the same signaling server. A desktop can use localhost w
 1. In a fresh second browser profile, choose **Sync or restore → Sync an existing setup**. If you already finished setup, choose **Settings → Connections → Pair a device → Join an existing account**. A profile with local edits cannot join another account.
 2. On the owner device, open **Settings → Connections → Pair a device → Scan QR code** and point the camera at the joining device. Camera images stay local. You can also type the device code and choose **Review device**.
 3. Check the requested access and compare the verification text on both displays. Approve on both devices only if the full text matches. The first sync starts immediately.
-4. Leave **Automatic sync** on in both browsers. When Settings shows **Connected**, edits and undo sync immediately over the open WebRTC channel. You can return to Day on both devices.
+4. Leave **Automatic sync** on. Habit checks the mailbox while open, after edits and when returning online. Once a sender has queued its changes it can close. Open the other device to pick them up.
 
 When two devices edit the same record offline, Habit keeps the latest edit automatically. It compares the devices’ edit times in milliseconds. An exact tie goes to the account owner, then the lowest device ID in alphabetical order. Keep device clocks accurate. Separate check-ins still count independently, and a task that allows only one reading per window keeps one value.
 
-If automatic sync is off, tap **Sync now** on both browsers, or choose **Listen for a connection** on one and **Sync now** on the other. The listen option also accepts a one-time connection from the CLI. When both browsers are connected, tapping **Sync now** on either device requests another exchange.
+If automatic sync is off, tap **Sync now** beside a device in **Settings → Paired devices** to receive changes and send pending edits. **Sync now** checks which journal operations the selected device still needs and requests a fresh receipt. Selecting a storage peer also waits for that peer to confirm the backup.
 
 If pairing reports a signaling error behind a TLS proxy, check that both addresses reach the same process and the proxy passes WebSocket upgrades on `/signal/`. Tailscale Serve preserves the hostname and port. Leave `ORIGIN` unset to support both localhost and Tailscale. Setting it to an HTTPS origin restricts browser connections to that exact origin.
 
-The channel verification format changed to support different addresses. Update all clients together, including any CLI or storage peer. Open the PWA online. Once an update is cached, each window refreshes on its current screen. An open goal form, check-in form or dialog delays that window's refresh until you close it. Keep site data intact. Existing pairings and keys are preserved.
+The server upgrades existing mailbox deliveries in place. The incremental mailbox protocol requires an updated app and CLI. Update all clients together, including any CLI or storage peer. Open the PWA online. Once an update is cached, each window refreshes on its current screen. An open goal form, check-in form or dialog delays that window's refresh until you close it. Keep site data intact. Existing pairings and keys are preserved.
 
-Automatic sync reconnects visible browsers and checks for missed changes on launch, returning to the app and coming online. Keep both apps visible for live updates. It also checks paired sync-only devices on those events and after local edits. A last-sync time means one peer acknowledged durable storage. Other peers may still need to connect. Revocation takes effect as each device receives the new signed device list. Removing a device with read access rotates the content key. Previously downloaded copies remain readable on that device.
+The server commits encrypted messages in SQLite. Set `HABIT_MAILBOX_PATH` to a private writable path outside the web root. The default is `habit-mailbox.sqlite` in the server working directory. **Awaiting receipt** means a device has yet to confirm durable storage. Each device gets an ordered queue of encrypted operations. A new device receives the existing journal once. Later edits send only what the recipient is missing, accounting for changes already queued. The server retains the latest signed directory and device progress, and keeps outstanding messages for up to seven days. If a queue expires, the sender must sync again to rebuild the missing part. Review the [sync design](plans/02-sync.md) before deploying.
 
 ## Pair the CLI or a storage peer
 
@@ -66,7 +66,7 @@ On the owner device, open **Settings → Connections → Storage peers**. Pick t
 
 The `storage` command pairs with sync-only access and starts serving immediately. Leave it running. It uses a separate profile at `~/.local/share/habit-storage`. Run `pnpm habit storage` again to resume that profile. Use `--dir` to select a different private folder. For a managed service follow the [NixOS guide](nix/README.md). Once the peer is listening, choose **Check connection**, then **View recovery key** and save the key and full peer ID.
 
-The storage peer and signaling server are independent processes. The server introduces peers over WebSocket. Habit transfers encrypted changes directly over WebRTC. The storage machine needs a path to the signaling server and the other devices. It can run without serving the web app.
+The storage peer is a separate process. After pairing it checks the same mailbox as the other devices. Recovery uses a live WebSocket relay on the Habit server.
 
 ### Named profiles and the storage daemon
 
@@ -97,28 +97,27 @@ pnpm habit devices
 pnpm habit due
 ```
 
-The default profile is `~/.local/share/habit`. Use the sync-only device ID from `devices` and a simple check-in item ID from `due`. A caller key identifies one check-in on this installation. Reuse it for retries and use a fresh key for each new occurrence.
+The default profile is `~/.local/share/habit`. Use a simple check-in item ID from `due`. Run `sync` to refresh your local copy and queue edits. The compatibility flag `--peer DEVICE_ID` checks that member’s progress and requests a fresh receipt, even when there are no new operations. A caller key identifies one check-in on this installation. Reuse it for retries and use a fresh key for each new occurrence.
 
 ```sh
-pnpm habit sync --peer DEVICE_ID
+pnpm habit sync
 pnpm habit log --item ITEM_ID --key morning-brush-2027-01-06 --date 2027-01-06
-pnpm habit sync --peer DEVICE_ID
+pnpm habit sync
 ```
 
 Use a scheduled date for your own goal. Logging and reading work offline. The CLI supports simple check-ins and daily or weekly check-in goals. Use the web app for typed entries, repeated rows and corrections. The Lose It! client remains planned.
 
 ## Create goals with an agent
 
-Choose **Start fresh** and copy the setup prompt to a trusted agent. It points to [the connection guide](apps/server/src/llms.ts) at `/llms.txt` on this Habit server. The guide includes the full MCP URL using `ORIGIN` when configured, otherwise the validated request host with HTTP for loopback and HTTPS elsewhere. The prompt includes the MCP URL and a temporary bearer code. Paste it only into a trusted agent because the code may remain in chat history.
+The web build bundles the CLI with esbuild and publishes it at `/habit.mjs`, with a SHA-256 checksum at `/habit.mjs.sha256`. Neither file is precached on phones. The [agent guide](apps/server/src/llms.ts) at `/llms.txt` uses the configured public origin or the validated request host. The agent needs Node.js 24+, a private working directory, background processes and direct WebRTC connectivity. A sandbox limited to HTTP may be unable to pair.
 
-1. Choose **Start fresh** or open **Settings → Connections → Agent access** on the owner browser. Habit requests a pairing code automatically.
-2. Select **Copy setup prompt** and paste it into your agent. An agent that can use Streamable HTTP MCP directly can connect from the prompt. For clients requiring manual configuration, Settings also shows the endpoint and bearer token under **Manual MCP setup**. Use HTTPS or same-machine loopback. The agent must be able to reach this server.
-3. Return to the same browser and approve the bottom sheet within 30 minutes of generating the code. Closing or reloading Habit preserves the code and any pending approval. The client name is self-reported. Each code authorizes one MCP session. Both the bearer code and the session header are required after initialization.
-4. Agree on goals with the agent and check the results in Day. You can close Habit and keep prompting the same MCP session from your phone. Reopen Habit in the original browser to apply queued changes. Select **Disconnect** above the navigation bar or disconnect in Settings when finished. Access ends 30 minutes after approval. Disconnect, expiry or server restart discards pending work.
+1. Choose **Start fresh** or **Settings → Agent access** on the owner browser. Copy the prompt to a trusted agent. It contains public download instructions and no account credential.
+2. The agent downloads the CLI, checks the digest and runs `pair --kind agent --background` in a private directory. The CLI returns the device code, worker PID and private log path once signaling is connected. The worker can outlive the invoking shell. Environments that stop all processes between calls may still prevent pairing. Use **I have a code**, enter its device code and select **Review device**. Review the agent name, permissions and duration, then tap **Approve agent**. Keep Habit open until pairing finishes. The agent needs no terminal input. The device code is private and valid for one pairing attempt of about two minutes.
+3. Temporary agents request one hour by default. You can shorten that before approving. Read, log and edit access all share your full history, including notes. **Only pair an agent you trust with a copy of your data.**
+4. Once paired, the agent can use `goals`, `due`, `create-goal`, `update-goal` and `log` with `--json` while Habit is closed. Use unique keys and identical inputs on retries. Run `sync --owner` after each batch. A successful upload lets the agent exit. A positive `pending` count means local changes remain. `awaitingOwner: true` means the phone still needs to confirm receipt. You can keep planning and editing in chat. The agent checks for signed receipts with `sync --owner` and only needs to remind you once if changes are still queued near expiry or when you finish. Open Habit before access ends to collect them. If automatic sync is off, tap **Sync now** beside the agent in **Settings → Paired devices**. `sync --status` reports the last known state offline.
+5. **Disconnect** revokes the displayed agent. Settings lists all paired devices. Expiry blocks future sync and the owner rotates content keys when it processes the expiry. Neither expiry nor revocation can erase prior copies. Reuse the same profile for follow-up edits. Discard it after delivery and disconnection or expiry.
 
-The agent can read goal rules and task progress (`habit_goals`, `habit_due`), create goals (`habit_create_goal`), schedule partial revisions (`habit_update_goal`) and log check-ins, readings or repeated rows (`habit_log`). Approval grants all five tools for the session. Goals support weekdays, intervals, independent items and typed fields, including time or calorie totals. Edits preserve history and take effect after today and any previous revision, on a Monday for changes involving weekly schedules. The browser saves writes directly and syncs with paired devices as usual. Use unique keys per write and reuse them for retries.
-
-**Trust the signaling server and the agent.** The server sees tool arguments and results in transit. It holds the routing credential and session in memory and receives no store keys. The server can hold up to eight pending calls per session. Reads wait for the browser and may time out. A write marked `queued: true` still needs to be saved. Retry with identical inputs after reconnecting to verify it. The browser stores a separate encrypted resume credential. It connects via `/signal/agent` and `/signal/agent/resume`. Route both and `/mcp` to the same process and forward the Authorization and MCP session headers. Avoid logging these headers or bodies.
+The checksum detects a damaged download. It comes from the same site as the CLI, so the site must be trusted. Update all peers before using temporary memberships. Older clients with strict membership validation cannot parse the new fields.
 
 ### Optional persistent stdio peer
 
@@ -138,16 +137,16 @@ Choose **Pair a device** in Settings. Scan the QR or enter the code, compare the
 }
 ```
 
-Keep Habit visible on the owner device with automatic sync enabled. The agent can call `habit_sync` before reading and after saving, `habit_goals` and `habit_due` to inspect rules and tasks, `habit_create_goal` and `habit_update_goal` to configure goals and `habit_log` for check-ins and measurements. Writes save locally until synced. Use one unique key per write and reuse it on retries. Review results in Day. Revoke the device in Settings to block future sync. Previously shared data stays on that device.
+The agent can call `habit_sync` before reading and after saving, `habit_goals` and `habit_due` to inspect rules and tasks, `habit_create_goal` and `habit_update_goal` to configure goals and `habit_log` for check-ins and measurements. Writes save locally until synced. Use one unique key per write and reuse it on retries. Review results in Day. Revoke the device in Settings to block future sync. Previously shared data stays on that device.
 
 ### CLI alternative
 
 ```sh
-pnpm habit --dir "$HOME/.local/share/habit-agent" pair --server http://127.0.0.1:8787 --access edit --label Agent
+pnpm habit --dir "$HOME/.local/share/habit-agent" pair --server http://127.0.0.1:8787 --access edit --label Agent --kind agent --duration 1h
 pnpm habit --dir "$HOME/.local/share/habit-agent" create-goal --title "Morning walk" --repeat weekly --target 3 --key morning-walk
 ```
 
-Use `daily` or `weekly` and a positive whole number of check-ins. The start date defaults to today in the account time zone. Optional flags include `--date YYYY-MM-DD` and `--emoji`. Reuse the same key for retries only. Goals save locally. To deliver them, select **Listen for a connection** in Settings, then use `devices` and `sync --peer DEVICE_ID` with the same CLI profile. Check Day in Habit.
+Use `daily` or `weekly` and a positive whole number of check-ins. The start date defaults to today in the account time zone. Optional flags include `--date YYYY-MM-DD` and `--emoji`. Reuse the same key for retries only. Goals save locally. Run `sync --owner` with the same CLI profile to queue them. Check Day in Habit.
 
 ## Backup and recovery
 
@@ -163,11 +162,11 @@ Backups and storage transfers are limited to 32 MiB each. A peer can serve an ol
 
 ## Storage and trust
 
-- For device sync the signaling process serves static assets and exchanges session descriptions in short-lived rooms. Browser MCP uses the separate relay described above. It sees connection metadata and network candidates. WebRTC needs a direct network path. No external STUN or TURN server is configured.
-- The shared client signs changes with device keys, encrypts them with AES-GCM and exchanges Yjs deltas over authenticated WebRTC channels. The owner signs membership and wraps content keys for each authorized reader. A peer with only the sync capability receives ciphertext and membership metadata. It cannot read goals, notes or values.
+- Only pairing requires direct WebRTC connectivity. The server sees network candidates during pairing, public membership information, encrypted packages, message sizes and delivery timing. No external STUN or TURN server is configured.
+- The shared client signs changes with device keys, encrypts them with AES-GCM and uploads signed Yjs updates containing encrypted journal operations over HTTPS. The owner signs membership and wraps content keys for each authorized reader. A peer with only the sync capability receives ciphertext and membership metadata. It cannot read goals, notes or values.
 - IndexedDB holds encrypted records and a non-extractable local key. Code served by the app origin can use that key. The CLI stores an encrypted file and a local key side by side, so protect the whole directory and host. A sync-only profile has no habit content key even with access to both files.
 - The browser uses the same signed, encrypted journal from the first edit, even if you never pair a device. Pairing grants access to the existing journal. IndexedDB appends encrypted Yjs updates and saves sync metadata separately. Older installations migrate automatically when opened.
-- The browser saves one encrypted local checkpoint during idle time after 100 new operations or 1 MiB of updates. Startup loads that checkpoint and verifies later edits. Concurrent edits can trigger replay to resolve conflicts. The full journal remains available if the checkpoint is missing, damaged or invalidated by a membership change. Checkpoints stay on the device and are excluded from sync and backups. Deltas are limited to 16 MiB per exchange and the signed device list to 1 MiB. There is no automatic history compaction. This implementation has not had an independent security audit.
+- The browser saves one encrypted local checkpoint during idle time after 100 new operations or 1 MiB of updates. Startup loads that checkpoint and verifies later edits. Concurrent edits can trigger replay to resolve conflicts. The full journal remains available if the checkpoint is missing, damaged or invalidated by a membership change. Checkpoints stay on the device and are excluded from sync and backups. Encoded uploads are limited to 24 MiB per update, queued payloads to 64 MiB and 8,192 packets per account and the signed device list to 1 MiB. There is no automatic history compaction. This implementation has not had an independent security audit.
 
 ## Backend observability
 
@@ -189,14 +188,14 @@ Start with five-minute windows and compare against normal traffic for the same s
 | --- | --- |
 | Is traffic backing up? | Plot the rate of the count in `http.server.request.duration` alongside its p95 in seconds and `http.server.active_requests`. Break out `http.route` and `http.response.status_code`. Aborted requests have `error.type=aborted`. |
 | Is the process saturated? | The rate of `process.cpu.time` in seconds per second gives cores used. Compare with resident bytes in `process.memory.usage` and `nodejs.eventloop.delay.p99` in seconds per export interval. |
-| Are clients being turned away? | Watch `habit.signal.upgrades` by status. 429 indicates rate limiting and 503 indicates capacity pressure. Check `habit.agent.sessions` and `habit.operation.active` for signaling rooms and outstanding agent calls. |
-| Is peer work failing? | Use the count and p95 from `habit.operation.duration` by `operation` and `outcome`. Sync and recovery timing starts after connection. Idle listeners normally retry about once per minute each. A sustained jump in `habit.peer.connect.retries` can indicate signaling trouble. |
+| Are clients being turned away? | Watch `habit.signal.upgrades` by status. 429 indicates rate limiting and 503 indicates capacity pressure. Check `habit.operation.active` for signaling rooms. |
+| Is peer work failing? | Use the count and p95 from `habit.operation.duration` by `operation` and `outcome`. Sync measures mailbox exchanges. Storage peers check the inbox every 1.5 seconds while online. A sustained jump in `habit.peer.connect.retries` can indicate signaling trouble. |
 
 Configure alerts in your monitoring backend. As a starting point, investigate a doubling of p95 latency over baseline for ten minutes while active requests climb. On low-traffic instances, check the request count before interpreting percentiles. Signaling duration includes time waiting for another peer.
 
 ### WebSocket traffic
 
-On `habit-server`, group by `channel` (`signaling` or `agent`). Compare the rates of `habit.websocket.messages` and `habit.websocket.bytes` by `direction` (`inbound` or `outbound`) with p95 of `habit.websocket.message.size` in bytes. If traffic spikes while `habit.websocket.connections` stays flat, check whether each connection is sending more messages or larger ones.
+On `habit-server`, compare the rates of `habit.websocket.messages` and `habit.websocket.bytes` by `direction` (`inbound` or `outbound`) with p95 of `habit.websocket.message.size` in bytes. If traffic spikes while `habit.websocket.connections` stays flat, check whether each connection is sending more messages or larger ones.
 
 Counts include complete inbound messages even when Habit rejects them, and outbound messages once the local write succeeds. Bytes measure application payloads, excluding framing, ping/pong, TLS and direct WebRTC transfers. A successful write doesn't confirm receipt by the peer.
 

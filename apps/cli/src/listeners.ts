@@ -1,12 +1,13 @@
 import type { Telemetry } from '@habit/telemetry'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
-  connect,
+  recoveryChannel,
   member,
-  recoveryRoom,
   serveBackup,
-  synchronize,
+  syncMailbox,
+  deliveryStatus,
   requireCapability,
+  type Persist,
   type Installation,
 } from '@habit/client'
 
@@ -29,16 +30,15 @@ export async function listenForPeers(
   current: () => Installation,
   persist: (next: Installation) => Promise<void>,
   signal: AbortSignal,
-  target?: string,
   telemetry?: Telemetry,
 ) {
   // Keep recovery separate from replication. An interrupted download can
   // neither write a replica nor block a normal sync connection.
-  async function recoveryListener(origin: string, room: string) {
+  async function recoveryListener(origin: string, id: string) {
     while (!signal.aborted) {
       let end: ReturnType<Telemetry['operation']> | undefined
       try {
-        const link = await connect(origin, room, false, signal, 60000)
+        const link = await recoveryChannel(origin, id, false, signal)
         try {
           end = telemetry?.operation('recovery')
           await serveBackup(current(), link)
@@ -53,36 +53,34 @@ export async function listenForPeers(
       }
     }
   }
-  if (!target) {
-    if (!member(current().profile).device.capabilities.includes('decrypt'))
-      void recoveryListener(server, recoveryRoom(current().profile.deviceId))
-    console.error('Listening as ' + current().profile.deviceId)
-  }
-  do {
-    let end: ReturnType<Telemetry['operation']> | undefined
+  if (!member(current().profile).device.capabilities.includes('decrypt'))
+    void recoveryListener(server, current().profile.deviceId)
+  console.error('Listening as ' + current().profile.deviceId)
+  let retry = 1000
+  while (!signal.aborted) {
+    const end = telemetry?.operation('sync')
     try {
-      const link = await connect(
+      const before = current()
+      const next = await syncMailbox(
         server,
-        target ?? current().profile.deviceId,
-        !!target,
-        signal,
-        target ? 15000 : 60000,
+        before,
+        persist,
+        AbortSignal.any([signal, AbortSignal.timeout(25000)]),
       )
-      try {
-        end = telemetry?.operation('sync')
-        await synchronize(current(), link, persist, target)
-        end?.('success')
-        console.log('Synchronized')
-      } finally {
-        link.close()
-      }
-    } catch (error) {
-      if (end) end(signal.aborted ? 'cancelled' : 'error')
-      else if (!signal.aborted) telemetry?.retries.add(1, { operation: 'sync' })
-      if (signal.aborted) break
-      if (target) throw error
-      console.error('Waiting for a peer. Retrying.')
-      await delay(1000)
+      if (next !== before) console.log('Synchronized')
+      end?.('success')
+      retry = 1500
+    } catch {
+      end?.(signal.aborted ? 'cancelled' : 'error')
+      if (!signal.aborted) telemetry?.retries.add(1, { operation: 'sync' })
+      retry = Math.min(15000, retry * 2)
     }
-  } while (!target && !signal.aborted)
+    await delay(retry, undefined, { signal }).catch(() => {})
+  }
+}
+
+export async function syncOwner(server: string, state: Installation, persist: Persist, signal: AbortSignal) {
+  const { ownerId, deviceId } = state.profile
+  if (!ownerId || ownerId === deviceId) throw new Error('Expected a paired device.')
+  return deliveryStatus(await syncMailbox(server, state, persist, signal))
 }

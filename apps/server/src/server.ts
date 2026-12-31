@@ -1,7 +1,7 @@
+import { mailboxes } from './mailbox.ts'
 import { websocketTraffic } from './websocket.ts'
 import type { Telemetry } from '@habit/telemetry'
 import { agentGuide } from './llms.ts'
-import { agentRelay } from './agents.ts'
 import helmet from '@fastify/helmet'
 import rateLimit from '@fastify/rate-limit'
 import websocket from '@fastify/websocket'
@@ -24,10 +24,9 @@ type Options = {
   origin?: string
   webRoot?: string
   maxRooms?: number
+  mailboxPath?: string
   roomTtlMs?: number
   attemptsPerMinute?: number
-  agentPairMs?: number
-  agentSessionMs?: number
 }
 
 type Room = {
@@ -55,16 +54,14 @@ export async function listen({
   telemetry,
   origin,
   webRoot = fileURLToPath(new URL('../../web/dist/', import.meta.url)),
+  mailboxPath = ':memory:',
   maxRooms = 64,
   roomTtlMs = 120_000,
   attemptsPerMinute = 240,
-  agentPairMs,
-  agentSessionMs,
 }: Options = {}) {
   if (origin !== undefined && (!origin.startsWith('https://') || new URL(origin).origin !== origin)) {
     throw new Error('Expected an HTTPS origin without a path')
   }
-  const agents = agentRelay(maxRooms, agentPairMs, agentSessionMs, telemetry)
   const app = Fastify()
   await app.register(websocket, {
     options: { maxPayload: 64 * 1024 },
@@ -107,7 +104,12 @@ export async function listen({
   )
   app.addHook('onRequest', async (request, reply) => {
     reply.raw.setHeader('Cache-Control', 'no-store')
-    if (!request.ws) return telemetry?.request(request.raw, reply.raw)
+    if (!request.ws) {
+      const { host, origin: source } = request.headers
+      if (request.routeOptions.url === '/mailbox' && source && !browserOrigins(host, origin).includes(source))
+        return reply.code(403).send()
+      return telemetry?.request(request.raw, reply.raw)
+    }
     if (request.method !== 'GET' || !request.routeOptions.url?.startsWith('/signal/'))
       return reply.code(404).send()
   })
@@ -115,28 +117,7 @@ export async function listen({
     if (request.ws && reply.statusCode >= 400) telemetry?.upgrade(reply.statusCode)
   })
 
-  // The MCP transport consumes the original request stream, including its own body limit.
-  app.register(async (mcp) => {
-    mcp.removeAllContentTypeParsers()
-    mcp.addContentTypeParser('*', (_request, stream, done) => done(null, stream))
-    mcp.all('/mcp', async (request, reply) => {
-      const req = request.raw
-      if (req.url !== '/mcp') return reply.code(404).send()
-      if (
-        req.headers.origin !== undefined &&
-        !browserOrigins(req.headers.host, origin).includes(req.headers.origin)
-      )
-        return reply.code(403).send()
-      reply.hijack()
-      try {
-        await agents.handle(req, reply.raw)
-      } catch {
-        if (!reply.raw.headersSent) reply.raw.writeHead(400)
-        reply.raw.end()
-      }
-    })
-  })
-
+  mailboxes(app, mailboxPath)
   app.get('/llms.txt', (request, reply) => {
     const [local, secure] = browserOrigins(request.headers.host, origin)
     if (!local) return reply.code(400).send()
@@ -146,7 +127,9 @@ export async function listen({
 
   await app.register(fastifyStatic, {
     root: webRoot,
-    allowedPath: (file) => matchesGlob(file, '**/*.{html,js,css,webmanifest,png,jpg,svg,woff2,wasm}'),
+    allowedPath: (file) =>
+      /^\/?habit\.mjs(?:\.sha256)?$/.test(file) ||
+      matchesGlob(file, '**/*.{html,js,css,webmanifest,png,jpg,svg,woff2,wasm}'),
     cacheControl: false,
     setHeaders(reply) {
       reply.header(
@@ -165,24 +148,6 @@ export async function listen({
 
   const traffic = websocketTraffic(telemetry, 'signaling')
   const rooms = new Map<string, Room>()
-  for (const path of ['/signal/agent', '/signal/agent/resume']) {
-    const resume = path === '/signal/agent/resume'
-    app.get(
-      path,
-      {
-        websocket: true,
-        preValidation: async (request, reply) => {
-          if (!request.ws || request.url !== path) return reply.code(404).send()
-          const headers = request.headers
-          if (!headers.origin || !browserOrigins(headers.host, origin).includes(headers.origin))
-            return reply.code(403).send()
-          if (!resume && agents.full()) return reply.code(503).send()
-        },
-      },
-      (ws) => agents.attach(ws, resume),
-    )
-  }
-
   app.get<{ Params: { id: string } }>(
     '/signal/:id',
     {
@@ -227,6 +192,11 @@ export async function listen({
       ws.on('message', (data, binary) => {
         const other = room.peers.find((peer) => peer !== ws)
         if (binary || other?.readyState !== WebSocket.OPEN || room.answered) return invalid()
+        if (id.startsWith('habit-recovery-v1-')) {
+          if (data.toString().length > 16384 || other.bufferedAmount > 65536) return invalid()
+          traffic.send(other, data.toString())
+          return
+        }
         try {
           const signal = signalSchema.parse(JSON.parse(data.toString()))
           if (!room.offerer && signal.type === 'offer') room.offerer = ws
@@ -253,7 +223,6 @@ export async function listen({
         room.end?.('cancelled')
       }
       rooms.clear()
-      agents.close()
       await app.close()
     },
   }

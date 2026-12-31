@@ -1,166 +1,196 @@
-import { createSignal, onSettled, Show } from 'solid-js'
+import type { Member } from '@habit/client'
+import { createSignal, For, Show } from 'solid-js'
 import type { SyncController } from './sync'
+import { PairDevice } from './PairDevice'
+import { SyncActivity } from './SyncActivity'
+import { Icon } from './Icon'
 
-function AgentPrompt(props: { sync: SyncController; setup?: boolean }) {
-  const agent = props.sync.agent
-  const ready = () => agent.phase() === 'waiting' && !!agent.code()
-  const canStart = () => agent.phase() === 'idle' || agent.phase() === 'ended'
+export function deviceAccess(m: Member) {
+  const grants = m.device.capabilities
+  if (!grants.includes('decrypt')) return 'Encrypted storage'
+  if (grants.includes('goals')) return 'Edit goals and entries'
+  return grants.includes('entries') ? 'Read and log' : 'Read only'
+}
+
+export async function disconnectAgent(sync: SyncController, agent: Member) {
+  if (
+    confirm(
+      `Disconnect ${agent.label}? Any uncollected changes from this agent will be lost. Previously shared data stays on that device.`,
+    )
+  )
+    return sync.revoke(agent.device.deviceId)
+}
+
+function localTime(value: string) {
+  const date = new Date(value)
+  const today = date.toDateString() === new Date().toDateString()
+  return date.toLocaleString(undefined, {
+    ...(today ? {} : { month: 'short', day: 'numeric' }),
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
+function AgentSessions(props: { sync: SyncController; setup?: boolean; add: () => void }) {
+  const sync = props.sync
+  const [notice, setNotice] = createSignal('')
+  return (
+    <div class="agent-sessions">
+      <Show
+        when={sync.agents().length}
+        fallback={<p role="status">Agent access has ended. Changes already received are saved in Habit.</p>}
+      >
+        <For each={sync.agents()}>
+          {(agent) => {
+            const lastSync = () => sync.current().peerSync?.[agent.device.deviceId]
+            return (
+              <div class="block agent-session">
+                <div class="agent-identity">
+                  <span class="agent-mark">
+                    <Icon name="tick" size={23} />
+                  </span>
+                  <div>
+                    <strong>{agent.label}</strong>
+                    <small>{deviceAccess(agent)}</small>
+                  </div>
+                  <Show when={!props.setup}>
+                    <button
+                      class="link remove"
+                      disabled={!!sync.busy()}
+                      onClick={async () => {
+                        const revoked = await disconnectAgent(sync, agent)
+                        if (revoked !== undefined) setNotice(sync.message())
+                      }}
+                    >
+                      Disconnect
+                    </button>
+                  </Show>
+                </div>
+                <dl>
+                  <div>
+                    <dt>Access ends</dt>
+                    <dd>
+                      <time datetime={agent.device.expiresAt}>{localTime(agent.device.expiresAt!)}</time>
+                    </dd>
+                  </div>
+                  <Show when={!props.setup}>
+                    <div>
+                      <dt>Last sync</dt>
+                      <dd>{lastSync() ? localTime(lastSync()!) : 'Awaiting first sync'}</dd>
+                    </div>
+                  </Show>
+                </dl>
+              </div>
+            )
+          }}
+        </For>
+        <Show when={!props.setup}>
+          <p class="sub">
+            {sync.current().automatic
+              ? 'Habit syncs automatically when you return while access is active.'
+              : 'Automatic sync is off. Use Sync now beside your agent in Paired devices.'}
+          </p>
+        </Show>
+      </Show>
+      <Show when={notice()}>
+        <p role="status" class="sub">
+          {notice()}
+        </p>
+      </Show>
+      <Show when={!props.setup}>
+        <button class="link" disabled={!!sync.busy()} onClick={props.add}>
+          <Icon name="plus" size={18} />
+          {sync.agents().length ? 'Pair another agent' : 'Pair an agent'}
+        </button>
+      </Show>
+    </div>
+  )
+}
+
+export function AgentPanel(props: { sync: SyncController; setup?: boolean }) {
+  const sync = props.sync
   const [feedback, setFeedback] = createSignal('')
-  function status() {
-    switch (agent.phase()) {
-      case 'idle':
-        return 'Give a trusted MCP agent temporary access to goals and check-ins in this browser.'
-      case 'ended':
-        return 'Connection ended or expired. Check that the Habit server is online.'
-      case 'reconnecting':
-        return 'Reconnecting to the agent session…'
-      case 'review':
-        return 'Waiting for approval…'
-      default:
-        return 'Connecting…'
-    }
-  }
+  const [view, setView] = createSignal<'sessions' | 'prompt' | 'code'>(
+    sync.agents().length || (props.setup && sync.paired()) ? 'sessions' : 'prompt',
+  )
+  const [error, setError] = createSignal('')
   const request = props.setup
-    ? 'Ask about my routine and what I want to achieve. If I’m unsure, suggest up to three achievable goals. If I have specific goals in mind, help me set up as many as I want. Choose a distinct, relevant emoji for each unless I specify otherwise. Show me the plan and wait for my approval before creating goals. Verify them in Habit and ask if I want refinements before disconnecting.'
-    : 'Ask how you can help with my goals and check-ins. Get my approval before making changes.'
-  const prompt =
-    () => `Follow the instructions in ${location.origin}/llms.txt. Connect now to my Habit session via Streamable HTTP MCP using this temporary pairing code.
-
-MCP endpoint: ${location.origin}/mcp
-Authorization: Bearer ${agent.code()}
-
-Send this header only to that endpoint. Never repeat the code in replies or save it in files. Start the connection and wait for me to approve it in Habit. ${request}`
+    ? 'Ask about my routine and help me plan achievable goals. Show me the plan before making changes.'
+    : 'Ask how you can help with my goals and check-ins. Confirm changes with me first.'
+  const prompt = `Follow the instructions at ${location.origin}/llms.txt to pair as a temporary Habit device. Use the bundled Node.js CLI from ${location.origin}/habit.mjs in a private temporary directory. Run pair with --kind agent --background directly, without nohup or shell backgrounding. Show me only the device code from the JSON response. I’ll review permissions and approve in Habit. No terminal input is needed. ${request} Run sync --owner after each batch. Keep going while edits are queued. Only say they arrived once my device confirms. If edits are still queued when we wrap up or access is nearly over, remind me once to open Habit before access ends. Keep this profile for follow-up edits until I disconnect or access expires.`
   async function copy() {
     try {
-      await navigator.clipboard.writeText(prompt())
+      await navigator.clipboard.writeText(prompt)
       setFeedback('Prompt copied')
     } catch {
       setFeedback('Select and copy manually')
     }
   }
   return (
-    <>
-      <p>Paste this prompt into a trusted agent. Return to Habit on this device to approve the connection.</p>
+    <Show when={sync.busy() !== 'Pairing'} fallback={<SyncActivity sync={sync} inSheet={!props.setup} />}>
       <Show
-        when={ready()}
+        when={view() !== 'sessions'}
         fallback={
-          <p class="agent-placeholder" role="status">
-            {status()}
-          </p>
+          <AgentSessions
+            sync={sync}
+            setup={props.setup}
+            add={() => {
+              setFeedback('')
+              setError('')
+              setView('prompt')
+            }}
+          />
         }
       >
-        <textarea
-          aria-label="Setup prompt"
-          readonly
-          rows={5}
-          spellcheck={false}
-          value={prompt()}
-          onFocus={(e) => e.currentTarget.select()}
-        />
-      </Show>
-      <small>
-        The prompt contains a private pairing code that may stay in chat history. Approve within 30 minutes.
-        The code works for one session.
-      </small>
-      <button
-        class="primary"
-        aria-live="polite"
-        disabled={!ready() && !canStart()}
-        onClick={() => {
-          if (ready()) void copy()
-          else if (canStart()) {
-            setFeedback('')
-            agent.start()
+        <Show
+          when={view() === 'code'}
+          fallback={
+            <div class="block box agent-panel">
+              <p>
+                Paste this prompt into a trusted agent with a terminal and Node.js 24 or later. Return here
+                with its device code.
+              </p>
+              <textarea
+                aria-label="Setup prompt"
+                readonly
+                rows={5}
+                spellcheck={false}
+                value={prompt}
+                onFocus={(e) => e.currentTarget.select()}
+              />
+              <small>
+                Pairing shares a local copy of your history, including notes. Expiry stops future sync. It
+                cannot erase copies.
+              </small>
+              <button class="primary" aria-live="polite" onClick={copy}>
+                {feedback() || 'Copy setup prompt'}
+              </button>
+              <button
+                class="link"
+                onClick={() => {
+                  setError('')
+                  setView('code')
+                }}
+              >
+                I have a code
+              </button>
+              <Show when={sync.agents().length}>
+                <button class="link" onClick={() => setView('sessions')}>
+                  Back to paired agents
+                </button>
+              </Show>
+            </div>
           }
-        }}
-      >
-        {canStart() ? 'Get pairing code' : feedback() || 'Copy setup prompt'}
-      </button>
-    </>
-  )
-}
-
-export function AgentPanel(props: { sync: SyncController; setup?: boolean }) {
-  const agent = props.sync.agent
-  return (
-    <div class="block box agent-panel">
-      <Show when={agent.phase() !== 'active' && agent.phase() !== 'elsewhere'}>
-        <AgentPrompt sync={props.sync} setup={props.setup} />
+        >
+          <PairDevice sync={sync} agent paired={() => setView('sessions')} setError={setError} />
+          <Show when={error()}>
+            <p role="alert">{error()}</p>
+          </Show>
+          <button class="link" onClick={() => setView('prompt')}>
+            Show setup prompt
+          </button>
+        </Show>
       </Show>
-      <Show when={agent.phase() === 'elsewhere'}>
-        <p role="status">Agent session open in another tab.</p>
-        <button class="link" onClick={() => location.reload()}>
-          Resume here
-        </button>
-      </Show>
-      <Show when={agent.phase() === 'active'}>
-        <h2>Agent connected</h2>
-        <p>
-          You can close Habit. Reopen it here within the 30-minute session to apply queued changes.
-          Disconnecting discards unsaved requests.
-        </p>
-      </Show>
-      <Show
-        when={
-          agent.phase() === 'active' ||
-          (!props.setup && ['waiting', 'connecting', 'reconnecting'].includes(agent.phase()))
-        }
-      >
-        <button class="link" onClick={agent.stop}>
-          {agent.phase() === 'active' ? 'Disconnect agent' : 'Cancel'}
-        </button>
-      </Show>
-      <Show when={!props.setup && agent.phase() === 'waiting' && agent.code()}>
-        <details>
-          <summary>Manual MCP setup</summary>
-          <code aria-label="MCP endpoint">{location.origin}/mcp</code>
-          <label>
-            Bearer token
-            <input readonly value={agent.code()} onFocus={(e) => e.currentTarget.select()} />
-          </label>
-        </details>
-      </Show>
-    </div>
-  )
-}
-
-export function AgentApproval(props: { sync: SyncController }) {
-  const agent = props.sync.agent
-  let dialog!: HTMLDialogElement
-  onSettled(() => dialog.showModal())
-  return (
-    <dialog
-      ref={(el) => {
-        dialog = el
-      }}
-      aria-labelledby="agent-title"
-      onCancel={(event) => {
-        event.preventDefault()
-        agent.stop()
-      }}
-    >
-      <div class="panel agent-approval">
-        <div class="handle" />
-        <h2 id="agent-title">Allow this agent?</h2>
-        <p>
-          The client identifies itself as{' '}
-          <strong>
-            <bdi>{agent.client()}</bdi>
-          </strong>
-          . Only approve if you just connected it.
-        </p>
-        <p>
-          For 30 minutes it can read goals and progress, create or edit goals, and log check-ins and
-          measurements. The Habit server sees requests and results.
-        </p>
-        <p>Access continues when you close Habit. Queued changes apply when you reopen it on this device.</p>
-        <button class="link" onClick={agent.stop}>
-          Deny access
-        </button>
-        <button class="primary" onClick={agent.approve}>
-          Approve agent
-        </button>
-      </div>
-    </dialog>
+    </Show>
   )
 }

@@ -34,12 +34,12 @@ Start with daily entry counts, then add weekday, anchored interval and weekly wi
 
 ## M2 · Decide how to persist and replicate
 
-Continue the [P2P experiment](../prototypes/p2p/README.md) and run the [exit checks](02-sync.md#prototype-exit-checks). The optional storage peer is a normal device granted only `sync`. Verify a filesystem-backed replica can be replaced and reopened through the blob interface. The signaling service handles connection setup only. Keep the [PowerSync findings](05-sync-prototype.md) for comparison.
+Run the [encrypted inbox exit checks](02-sync.md#prototype-exit-checks). The server persists queued updates and the latest public membership directory in SQLite. Keep the [P2P experiment](../prototypes/p2p/README.md) and [PowerSync findings](05-sync-prototype.md) for comparison.
 
-- Prove direct WebRTC pairing, incremental sync, concurrent edits and undo without storage. Repeat with the signaling socket closed during transfer.
-- With storage enabled, exit Node after a durable acknowledgement, restart storage and deliver to a later phone session. Disable storage and verify that undelivered changes remain pending across a CLI restart.
+- Pair using WebRTC, then disable WebRTC and test automatic and manual HTTPS delivery, concurrent edits and undo.
+- Verify that each recipient gets only missing journal operations, including after an interrupted upload. Queue edits, exit Node after the mailbox commits and restart the server before the phone opens. Test an unavailable mailbox across a CLI restart. Repeat with a sync-only backup peer and verify its separate receipt.
 - Verify independent device identities, author grants, rekeying, account isolation, recovery and deterministic conflict decisions. Exercise lost acknowledgements, large histories and untrusted updates.
-- Test a physical iPhone on the tailnet and mobile data, including ICE failure, TURN fallback, force-quit, offline launch and a service worker update. Check Solid 2 and the selected shadcn components on device.
+- Test a physical iPhone on the tailnet and mobile data. Check WebRTC failures during pairing, then switch apps, force-quit, relaunch offline and receive queued work over HTTPS after a service worker update. Check Solid 2 and the selected shadcn components on device.
 - Record versions, failure behavior, storage and network costs and backup procedures. Select production libraries only after these tests. No Postgres provisioning is required for this path.
 
 ## M3 · Install and use the day view offline
@@ -78,7 +78,7 @@ Follow the [NixOS guide](../nix/README.md). Package the foreground server and bu
 
 ## M7 · Ship CLI, then stdio MCP
 
-Give `apps/cli` and `apps/mcp` separate revocable installations and persistent Node stores by default. Reuse pairing, validation, due lists, metric discovery, logging, correction and explicit sync through `packages/client`.
+Give the CLI and its stdio MCP mode separate revocable installations and persistent Node stores by default. Reuse pairing, validation, due lists, metric discovery, logging, correction and explicit sync through `packages/client`.
 
 Run the same scenario through each interface. Compare due tasks with the phone, log a multi-set workout offline, exit, restart and retry with the same caller key. Expect one pending performance, then one accepted performance on the phone. Check invalid input leaves no entry, credentials stay out of prompts and output, and revoking one installation leaves the other working.
 

@@ -68,7 +68,10 @@ export function savePeer(doc: Y.Doc, accountId: string): PeerState {
 
 // A local edit only needs the new Yjs structs. Keep immutable snapshots for
 // in-flight syncs and materialize the full wire format only when requested.
-const increments = new WeakMap<PeerState, { base: PeerState; delta: string }>()
+const increments = new WeakMap<
+  PeerState,
+  { base: PeerState; delta: string; before: Uint8Array; after: Uint8Array }
+>()
 export function checkpoint(doc: Y.Doc) {
   return Y.encodeStateVector(doc)
 }
@@ -93,8 +96,57 @@ export function appendPeer(doc: Y.Doc, accountId: string, base: PeerState, vecto
       return full
     },
   })
-  increments.set(next, { base: Object.isFrozen(base) ? base : { ...base }, delta })
+  increments.set(next, {
+    base: Object.isFrozen(base) ? base : { ...base },
+    delta,
+    before: vector,
+    after: checkpoint(doc),
+  })
   return next
+}
+
+// A vector describes Yjs structs, never the decrypted operation contents.
+// The recipient can already have some changes from another device. Earlier
+// packets still in its ordered inbox will arrive before the next delta.
+export function peerVector(peer: PeerState) {
+  const part = increments.get(peer)
+  if (part) return base64url.encode(part.after)
+  return base64url.encode(
+    peer.update
+      ? Y.encodeStateVectorFromUpdate(base64url.decode(peer.update))
+      : Y.encodeStateVector(new Map()),
+  )
+}
+
+export function missingUpdates(peer: PeerState, received?: string, queued?: string) {
+  const clocks = new Map<number, number>()
+  for (const vector of [received, queued]) {
+    if (!vector) continue
+    for (const [id, clock] of Y.decodeStateVector(base64url.decode(vector)))
+      clocks.set(id, Math.max(clock, clocks.get(id) ?? 0))
+  }
+  if (!clocks.size) return peer.update
+  // In the common case the recipient has the prefix from the last save.
+  // Diff the local append without materializing the rest of the journal.
+  const part = increments.get(peer)
+  const covers = (vector: Uint8Array) => {
+    for (const [id, clock] of Y.decodeStateVector(vector)) if ((clocks.get(id) ?? 0) < clock) return false
+    return true
+  }
+  if (part && covers(part.after)) return ''
+  const source = part && covers(part.before) ? part.delta : peer.update
+  if (!source) return ''
+  const delta = Y.diffUpdate(base64url.decode(source), Y.encodeStateVector(clocks))
+  return Y.parseUpdateMeta(delta).to.size ? base64url.encode(delta) : ''
+}
+
+export function receiveUpdate(peer: PeerState, accountId: string, update: string) {
+  if (!update) return peer
+  const doc = openPeer(peer, accountId)
+  const vector = checkpoint(doc)
+  const count = messages(doc).length
+  apply(doc, base64url.decode(update))
+  return messages(doc).length === count ? peer : appendPeer(doc, accountId, peer, vector)
 }
 
 export function peerDelta(base: PeerState, next: PeerState) {
@@ -102,9 +154,7 @@ export function peerDelta(base: PeerState, next: PeerState) {
   const part = increments.get(next)
   if (part && (part.base === base || part.base.update === base.update)) return part.delta
   if (base.update === next.update) return ''
-  if (!base.update) return next.update
-  const vector = Y.encodeStateVectorFromUpdate(base64url.decode(base.update))
-  return base64url.encode(Y.diffUpdate(base64url.decode(next.update), vector))
+  return missingUpdates(next, peerVector(base))
 }
 
 // Only for authenticated local updates already validated at commit time.

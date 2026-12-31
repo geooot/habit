@@ -1,7 +1,13 @@
+import { actions } from '../src/actions.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   admit,
+  requireCapability,
+  removeDevice,
+  sponsor,
+  enroll,
+  synchronize,
   approve,
   authenticate,
   createOwner,
@@ -29,6 +35,7 @@ import {
   revoke,
   type Channel,
   type Review,
+  type Installation,
 } from '../src/index.ts'
 
 test('a QR invitation can only supply a valid Habit code', () => {
@@ -295,4 +302,104 @@ test('existing owners can enable recovery without adding another device or shari
   assert.equal(updated.recoveryKey, undefined)
   assert.equal(updated.secret, undefined)
   assert.ok(!updated.directory!.includes(key))
+})
+
+test('temporary agents have owner-signed deadlines and expire without erasing accepted edits', async (t) => {
+  const now = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const initial = await initialize('house', 'UTC', [], 'Phone')
+  for (const durationMinutes of [undefined, 0, -1, 1.5, 1441])
+    await assert.rejects(enrollment('Bad request', 'edit', { kind: 'agent', durationMinutes }))
+  const keys = await enrollment('Agent', 'edit', { kind: 'agent', durationMinutes: 60 })
+  const [a, b] = channels()
+  const code = pairingCode()
+  const [phone, agent] = await Promise.all([
+    sponsor(
+      initial,
+      a,
+      async (request) => {
+        assert.equal(request.kind, 'agent')
+        assert.equal(request.durationMinutes, 60)
+        return { durationMinutes: 5 }
+      },
+      save,
+      code,
+    ),
+    enroll(keys, b, ok, save, code),
+  ])
+  const device = member(agent.profile).device
+  assert.equal(device.expiresAt, new Date(now + 300000).toISOString())
+  assert.deepEqual(member(phone.profile, device.deviceId).device, device)
+  let edited: Installation = agent
+  const local = await actions(agent, async (next) => {
+    edited = next
+  })
+  await local.create({ title: 'Walk', repeat: 'daily', key: 'walk' })
+  const [c, d] = channels()
+  const [synced] = await Promise.all([
+    synchronize(phone, c, save, device.deviceId),
+    synchronize(edited, d, save),
+  ])
+  t.mock.timers.tick(300000)
+  await assert.rejects(actions(edited, save), /lacks decrypt/)
+  const [e] = channels()
+  await assert.rejects(authenticate(e, edited.profile), /lacks sync/)
+  assert.throws(() => requireCapability(member(synced.profile, device.deviceId).device, 'house', 'sync'))
+  assert.equal((await projectPeer(synced.peer, synced.profile)).operations.length, 1)
+  const rotated = await removeDevice(synced, device.deviceId)
+  assert.notEqual(rotated.profile.secret, synced.profile.secret)
+  assert.equal((await projectPeer(rotated.peer, rotated.profile)).operations.length, 1)
+})
+
+test('temporary enrollment stops before sending a request to a legacy owner', async () => {
+  const keys = await enrollment('Agent', 'read', { kind: 'agent', durationMinutes: 60 })
+  const [a, b] = channels()
+  a.send(JSON.stringify({ binding: a.binding }))
+  await assert.rejects(join(b, keys, ok, save), /Update the owner device/)
+  a.close()
+  await assert.rejects(a.receive(), /Closed/)
+})
+
+test('one-code agent pairing requires the same code and owner approval before saving', async () => {
+  const phone = await owner()
+  for (const scenario of ['different code', 'changed request', 'denied', 'disconnected']) {
+    const [a, b] = channels()
+    const keys = await enrollment('Assistant', 'edit', { kind: 'agent', durationMinutes: 60 })
+    const code = pairingCode()
+    let reviews = 0
+    let writes = 0
+    const record = async () => {
+      writes++
+    }
+    if (scenario === 'changed request') {
+      const send = b.send
+      b.send = (message) => send(message.replace('"access":"edit"', '"access":"read"'))
+    }
+    const results = await Promise.allSettled([
+      approve(
+        a,
+        phone,
+        async () => {
+          reviews++
+          if (scenario === 'disconnected') b.close()
+          return scenario !== 'denied'
+        },
+        record,
+        code,
+      ).finally(a.close),
+      join(
+        b,
+        keys,
+        async () => assert.fail('unexpected terminal prompt'),
+        record,
+        scenario === 'different code' ? pairingCode() : code,
+      ).finally(b.close),
+    ])
+    assert.ok(
+      results.every((r) => r.status === 'rejected'),
+      scenario,
+    )
+    assert.equal(reviews, scenario === 'denied' || scenario === 'disconnected' ? 1 : 0, scenario)
+    assert.equal(writes, 0, scenario)
+  }
 })

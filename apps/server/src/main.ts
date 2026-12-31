@@ -1,9 +1,11 @@
 import { startTelemetry } from '@habit/telemetry'
 import { listen } from './server.ts'
 
+process.umask(0o077)
 const telemetry = await startTelemetry('habit-server')
 const service = await listen({
   telemetry,
+  mailboxPath: process.env.HABIT_MAILBOX_PATH ?? 'habit-mailbox.sqlite',
   host: process.env.HOST,
   port: Number(process.env.PORT ?? 8787),
   origin: process.env.ORIGIN,

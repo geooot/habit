@@ -1,13 +1,19 @@
 #!/usr/bin/env node
 import { startTelemetry } from '@habit/telemetry'
+import { fork } from 'node:child_process'
+import { open } from 'node:fs/promises'
+import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { profiles, serveAll } from './profiles.ts'
 import { createInterface } from 'node:readline/promises'
-import { checkStorage, listenForPeers } from './listeners.ts'
+import { checkStorage, listenForPeers, syncOwner } from './listeners.ts'
 import { installPolyfill } from 'werift/polyfill/dom'
 import encodeQR from 'qr'
 import {
   connect,
+  syncMailbox,
+  deliveryStatus,
+  requireCapability,
   enroll,
   enrollment,
   member,
@@ -17,12 +23,17 @@ import {
   type Access,
   type Installation,
 } from '@habit/client'
+import { tools, summary } from '@habit/client/tools'
 import { actions } from '@habit/client/actions'
-import { openStore, readStore } from './store.ts'
+import { openStore, readStore, privateDirectory } from './store.ts'
 
 const help = `habit [--dir DIRECTORY] [--profile NAME] COMMAND
   profile list | create NAME | switch NAME
-  pair --server https://habit.example --access sync|read|log|edit --label NAME
+  pair --server https://habit.example --access sync|read|log|edit --label NAME [--kind agent] [--duration 1h]
+  pair --kind agent --background  Return the device code and a private status log when listening
+  sync --owner                    Exchange encrypted updates through the account mailbox
+  sync --status                   Show last known queue and delivery status
+  goals | due | create-goal | update-goal | log --json JSON   Structured input and output
   storage pair --server ORIGIN [--label NAME]   Pair a sync-only peer and exit
   storage status                 Show the selected peer and last sync
   storage serve [--all]          Listen for one or all enrolled storage profiles
@@ -31,16 +42,49 @@ const help = `habit [--dir DIRECTORY] [--profile NAME] COMMAND
                                   Pair a separate agent profile interactively
   mcp serve                       Start the paired stdio MCP server
   devices                         List paired device IDs and capabilities
-  serve                           Serve sync and read-only storage recovery over WebRTC
-  sync --peer ID                  Connect to one listening device
+  serve                           Check the inbox and serve read-only storage recovery
+  sync --peer ID                  Sync changes and request a fresh receipt from this peer
   due [--date YYYY-MM-DD]         Read local progress as JSON
   create-goal --title NAME --repeat daily|weekly --target COUNT --key ID [--emoji EMOJI] [--date YYYY-MM-DD]
                                   Create a check-in goal offline (edit access)
   log --item ID --key ID [--date YYYY-MM-DD]   Log a simple check offline`
+// Start a separate process group. Shell runners can reap their entire group
+// on exit even when a job ignores SIGHUP. Never leave a pipe to the shell open.
+async function backgroundPair(path: string) {
+  const log = join(await privateDirectory(path), 'pair-' + crypto.randomUUID() + '.log')
+  const file = await open(log, 'wx', 0o600)
+  try {
+    const child = fork(
+      process.argv[1],
+      process.argv.slice(2).filter((arg) => arg !== '--background'),
+      {
+        detached: true,
+        stdio: ['ignore', file.fd, file.fd, 'ipc'],
+      },
+    )
+    const code = await new Promise<string>((resolve, reject) => {
+      child.once('error', reject)
+      child.once('exit', () => reject(new Error('Pairing failed to start. Check ' + log)))
+      child.once('message', (message) => resolve(String(message)))
+    })
+    child.disconnect()
+    child.unref()
+    console.log(JSON.stringify({ code, pid: child.pid, log }))
+  } finally {
+    await file.close()
+  }
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
+      kind: { type: 'string' },
+      status: { type: 'boolean' },
+      background: { type: 'boolean' },
+      duration: { type: 'string' },
+      json: { type: 'string' },
+      owner: { type: 'boolean' },
       profile: { type: 'string' },
       all: { type: 'boolean' },
       dir: { type: 'string' },
@@ -73,10 +117,27 @@ async function main() {
     throw new Error('Use storage serve --all without --profile or --server.')
   if (storage && values.access && values.access !== 'sync')
     throw new Error('Storage requires sync-only access.')
+  if (values.kind !== undefined && values.kind !== 'agent') throw new Error('Expected --kind agent')
+  if (values.kind && values.access === 'sync')
+    throw new Error('Agent devices require read, log or edit access.')
+  if ((values.kind || values.duration !== undefined) && command !== 'pair')
+    throw new Error('Device terms require pair')
+  if (values.status && (command !== 'sync' || values.owner || values.peer))
+    throw new Error('Use sync --status on its own.')
+  if (values.owner && (command !== 'sync' || values.peer))
+    throw new Error('Use sync --owner or sync --peer ID')
+  if (values.background && (command !== 'pair' || values.kind !== 'agent' || mcp))
+    throw new Error('Use --background with pair --kind agent.')
   const registry = await profiles(values.dir)
   if (command === 'profile') return registry.manage(positionals.slice(1))
   const name = values.all ? undefined : await registry.select(values.profile)
   const path = name && registry.path(name, storage ? 'storage' : mcp ? 'mcp' : 'cli')
+  if (values.background) return backgroundPair(path!)
+  if (values.status) {
+    const data = await readStore(path!)
+    if (!data) throw new Error('No paired profile.')
+    return console.log(JSON.stringify(deliveryStatus(data.state)))
+  }
   if (action === 'status') {
     const data = await readStore(path!)
     if (data) checkStorage(data.state)
@@ -91,14 +152,6 @@ async function main() {
     )
     return
   }
-  const uninstall = installPolyfill({
-    mediaRegister: [],
-    peerConnectionConfig: {
-      iceServers: [],
-      iceUseDefaultStunServer: false,
-      iceAdditionalHostAddresses: ['127.0.0.1'],
-    },
-  })
   const stop = new AbortController()
   process.once('SIGINT', () => stop.abort())
   process.once('SIGTERM', () => stop.abort())
@@ -134,17 +187,38 @@ async function main() {
       if (!['sync', 'read', 'log', 'edit'].includes(access))
         throw new Error('Choose sync, read, log or edit access.')
       if (mcp && access === 'sync') throw new Error('MCP requires read, log or edit access.')
+      const kind = values.kind
+      const duration = values.duration ?? (kind ? '1h' : undefined)
+      if (duration !== undefined && !/^[1-9]\d*[mh]$/.test(duration))
+        throw new Error('Use --duration 30m or 1h')
+      const durationMinutes = duration
+        ? Number(duration.slice(0, -1)) * (duration.endsWith('h') ? 60 : 1)
+        : undefined
       const keys = await enrollment(
-        values.label ?? (storage ? 'Homelab' : mcp ? 'Habit agent' : 'Habit CLI'),
+        values.label ?? (storage ? 'Homelab' : mcp || kind ? 'Habit agent' : 'Habit CLI'),
         access as Access,
+        { kind, durationMinutes },
       )
       const code = pairingCode()
-      const linkPromise = connect(server, await pairingRoom(code), false, stop.signal, 120000)
-      if (process.stderr.isTTY && process.stderr.columns >= 74)
-        console.error(encodeQR(pairingQR(code), 'term', { border: 4 }))
-      console.error('Device code ' + code)
-      const link = await linkPromise
+      const uninstall = installPolyfill({
+        mediaRegister: [],
+        peerConnectionConfig: {
+          iceServers: [],
+          iceUseDefaultStunServer: false,
+          iceAdditionalHostAddresses: ['127.0.0.1'],
+        },
+      })
+      let link: Awaited<ReturnType<typeof connect>> | undefined
       try {
+        link = await connect(server, await pairingRoom(code), false, stop.signal, 120000, () => {
+          if (kind === 'agent' && process.send) {
+            process.send(code)
+            return
+          }
+          if (process.stderr.isTTY && process.stderr.columns >= 74)
+            console.error(encodeQR(pairingQR(code), 'term', { border: 4 }))
+          console.error('Device code ' + code)
+        })
         state = await enroll(
           keys,
           link,
@@ -164,10 +238,18 @@ async function main() {
             }
           },
           persist,
+          code,
+        )
+        state = await syncMailbox(
+          server,
+          state,
+          persist,
+          AbortSignal.any([stop.signal, AbortSignal.timeout(25000)]),
         )
         console.log('Paired and synchronized')
       } finally {
-        link.close()
+        link?.close()
+        uninstall()
       }
       if (!storage || action === 'pair') return
     }
@@ -183,12 +265,62 @@ async function main() {
       console.log(JSON.stringify(state.profile.members.map((m) => ({ ...m.device, label: m.label }))))
       return
     }
+    if (command === 'sync' && values.owner) {
+      const result = await syncOwner(
+        server,
+        state,
+        persist,
+        AbortSignal.any([stop.signal, AbortSignal.timeout(25000)]),
+      )
+      return console.log(JSON.stringify(result))
+    }
     if (storage || command === 'serve' || command === 'sync') {
-      const target = command === 'sync' ? values.peer : undefined
-      if (command === 'sync' && !target) throw new Error('Specify --peer with a device ID.')
-      if (target) member(state.profile, target)
-      await listenForPeers(server, () => state!, persist, stop.signal, target, telemetry)
+      if (command === 'sync') {
+        if (values.peer)
+          requireCapability(member(state.profile, values.peer).device, state.profile.accountId, 'sync')
+        const next = await syncMailbox(
+          server,
+          state,
+          persist,
+          AbortSignal.any([stop.signal, AbortSignal.timeout(25000)]),
+          values.peer,
+        )
+        return console.log(JSON.stringify(deliveryStatus(next)))
+      }
+      await listenForPeers(server, () => state!, persist, stop.signal, telemetry)
       return
+    }
+    if (values.json !== undefined || command === 'goals' || command === 'update-goal') {
+      const input = values.json === undefined ? { date: values.date } : JSON.parse(values.json)
+      const local = (date?: string) => actions(state!, persist, date)
+      switch (command) {
+        case 'goals':
+          return console.log(
+            JSON.stringify((await local(tools.habit_goals.inputSchema.parse(input).date)).goals()),
+          )
+        case 'due': {
+          const { daily, weekly, ...status } = (
+            await local(tools.habit_due.inputSchema.parse(input).date)
+          ).due()
+          return console.log(
+            JSON.stringify({ ...status, daily: daily.map(summary), weekly: weekly.map(summary) }),
+          )
+        }
+        case 'create-goal': {
+          const goal = tools.habit_create_goal.inputSchema.parse(input)
+          return console.log(JSON.stringify(await (await local(goal.date)).create(goal)))
+        }
+        case 'update-goal':
+          return console.log(
+            JSON.stringify(await (await local()).update(tools.habit_update_goal.inputSchema.parse(input))),
+          )
+        case 'log': {
+          const log = tools.habit_log.inputSchema.parse(input)
+          return console.log(JSON.stringify(await (await local(log.date)).log(log)))
+        }
+        default:
+          throw new Error(help)
+      }
     }
     const local = await actions(state, persist, values.date)
     if (command === 'create-goal') {
@@ -210,7 +342,6 @@ async function main() {
     }
     throw new Error(help)
   } finally {
-    uninstall()
     store?.close()
     await telemetry?.shutdown()
   }

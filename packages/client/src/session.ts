@@ -20,6 +20,15 @@ export type Installation = {
   automatic: boolean
   lastSync?: string
   peerSync?: Record<string, string>
+  mailbox?: {
+    revision: number
+    queuedAt?: string
+    waiting: string[]
+    // The old snapshot protocol kept one generation for all destinations.
+    sent?: string
+    outgoing?: Record<string, { nonce: string; vector: string }>
+    posting?: { recipient: string; nonce: string; vector: string }
+  }
 }
 export type Persist = (value: Installation) => Promise<void>
 
@@ -80,15 +89,24 @@ export async function synchronize(
   return synced
 }
 
-export async function sponsor(state: Installation, link: Channel, review: Review, save: Persist) {
-  const profile = await approve(link, state.profile, review, (profile) => save({ ...state, profile }))
-  const remote = profile.members.at(-1)!.device
-  return synchronize({ ...state, profile }, link, save, remote.deviceId)
+export async function sponsor(
+  state: Installation,
+  link: Channel,
+  review: Review,
+  save: Persist,
+  code?: string,
+) {
+  const profile = await approve(link, state.profile, review, (profile) => save({ ...state, profile }), code)
+  return { ...state, profile }
 }
-export async function enroll(keys: Enrollment, link: Channel, review: Review, save: Persist) {
-  const profile = await join(link, keys, review, (profile) =>
-    save({ profile, peer: emptyPeer(), pending: [], automatic: true }),
+export async function enroll(keys: Enrollment, link: Channel, review: Review, save: Persist, code?: string) {
+  const profile = await join(
+    link,
+    keys,
+    review,
+    (profile) => save({ profile, peer: emptyPeer(), pending: [], automatic: true }),
+    code,
   )
   const state = { profile, peer: emptyPeer(), pending: [], automatic: true }
-  return synchronize(state, link, save)
+  return state
 }

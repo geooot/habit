@@ -6,6 +6,7 @@ import type { Member } from '@habit/client'
 export function PairDevice(props: {
   sync: SyncController
   storage?: boolean
+  agent?: boolean
   paired?: (device: Member) => void
   joined?: () => void
   setError?: (message: string) => void
@@ -16,7 +17,7 @@ export function PairDevice(props: {
   async function review(code: string) {
     props.setError?.('')
     setInput(code)
-    const device = await sync.pair(code, props.storage)
+    const device = await sync.pair(code, props.storage, props.agent)
     if (device) {
       setInput('')
       props.paired?.(device)
@@ -76,7 +77,7 @@ export function PairDevice(props: {
               : 'Review device'}
         </button>
 
-        <Show when={!props.storage && sync.canJoin()}>
+        <Show when={!props.storage && !props.agent && sync.canJoin()}>
           <button
             class="link wide"
             disabled={!!sync.busy()}

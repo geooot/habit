@@ -1,3 +1,4 @@
+habit-mailbox.sqlite*
 node_modules/
 dist/
 .vite/

@@ -10,8 +10,8 @@ import {
   type Task,
 } from '@habit/client'
 import { createEffect, createSignal, createMemo, For, Show, onSettled } from 'solid-js'
-import { AgentApproval } from './AgentPanel'
 import { Toast } from './Toast'
+import { disconnectAgent } from './AgentPanel'
 import { Introduction } from './Introduction'
 import { Calendar } from './Calendar'
 import { EntryForm } from './EntryForm'
@@ -168,7 +168,7 @@ export function App(props: {
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal('')
   const [notice, setNotice] = createSignal<Notice>()
-  const agentConnected = () => props.sync.agent.phase() === 'active'
+  const agentConnected = () => props.sync.agents()[0]
   let saving = false
   const focused = () => !!detail() || building()
   // Only the single-column Day view has a calendar flush with the top edge.
@@ -398,10 +398,10 @@ export function App(props: {
       <TabArt />
       <Show
         when={intro() !== 'welcome'}
-        fallback={<Introduction sync={props.sync} finish={finish} error={introError()} />}
+        fallback={<Introduction goals={goals()} sync={props.sync} finish={finish} error={introError()} />}
       >
         <div
-          class={['app', { 'agent-connected': agentConnected() }]}
+          class={['app', { 'agent-connected': !!agentConnected() }]}
           inert={focused()}
           aria-hidden={focused() ? 'true' : undefined}
         >
@@ -516,8 +516,16 @@ export function App(props: {
               <Show when={agentConnected()}>
                 <div class="toast-area">
                   <div class="toast agent-status">
-                    <span role="status">Agent connected</span>
-                    <button onClick={props.sync.agent.stop}>Disconnect</button>
+                    <span role="status">{agentConnected()?.label} · Agent paired</span>
+                    <button
+                      disabled={!!props.sync.busy()}
+                      onClick={() => {
+                        const agent = agentConnected()
+                        if (agent) void disconnectAgent(props.sync, agent)
+                      }}
+                    >
+                      Disconnect
+                    </button>
                   </div>
                 </div>
               </Show>
@@ -571,9 +579,6 @@ export function App(props: {
             }
           />
         )}
-      </Show>
-      <Show when={props.sync.agent.phase() === 'review'}>
-        <AgentApproval sync={props.sync} />
       </Show>
     </>
   )

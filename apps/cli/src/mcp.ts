@@ -2,43 +2,13 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
-import {
-  PeerJournal,
-  connect,
-  liveChannel,
-  liveRoom,
-  synchronize,
-  type Installation,
-  type Persist,
-} from '@habit/client'
+import { syncOwner } from './listeners.ts'
+import { PeerJournal, type Installation, type Persist } from '@habit/client'
 import { ActionError, actions } from '@habit/client/actions'
 import { tools, summary } from '@habit/client/tools'
 
 function result(data: Record<string, unknown>, isError = false): CallToolResult {
   return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data, isError }
-}
-
-// Join one round of the browser's live protocol. Pin both WebRTC roles to the owner.
-async function syncOwner(
-  server: string,
-  state: Installation,
-  persist: Persist,
-  signal: AbortSignal,
-  journal: PeerJournal,
-) {
-  const { accountId, deviceId, ownerId } = state.profile
-  if (!ownerId || ownerId === deviceId) throw new Error('Expected a paired agent profile')
-  const offer = deviceId < ownerId
-  const room = await liveRoom(accountId, deviceId, ownerId)
-  const link = liveChannel(await connect(server, room, offer, signal, 15000))
-  try {
-    link.send('!sync')
-    if ((await link.receive()) !== '!sync') throw new Error('Unexpected live sync frame')
-    const next = await synchronize(state, link, persist, offer ? ownerId : undefined, ownerId, journal)
-    return { pending: next.pending.length, lastSync: next.lastSync }
-  } finally {
-    link.close()
-  }
 }
 
 export async function serve(
@@ -98,7 +68,7 @@ export async function serve(
     'habit_sync',
     {
       description:
-        'Exchange changes with the paired owner. Keep Habit visible there with automatic sync enabled.',
+        'Check the inbox and queue encrypted changes. awaitingOwner means the owner has not acknowledged the upload.',
       inputSchema: z.strictObject({}),
     },
     (_args, { signal }) =>
@@ -109,7 +79,6 @@ export async function serve(
             current(),
             persist,
             AbortSignal.any([signal, stop.signal, AbortSignal.timeout(25000)]),
-            journal,
           )
         } catch {
           throw new ActionError('sync_failed', 'Could not sync with owner.')

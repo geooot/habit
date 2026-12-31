@@ -1,25 +1,24 @@
-# 02 · Offline storage and peer-to-peer sync
+# 02 · Offline storage and encrypted inbox sync
 
-**Decision.** Use direct WebRTC between trusted clients. For asynchronous delivery, keep an ordinary device online on the homelab with only the `sync` capability. We call this deployment a storage peer. Both paths exchange the same encrypted operations. The signaling service helps peers connect and never carries the habit journal. There is no required central database or global transaction counter.
-
-**Status.** The web preview encrypts its local journal. The [P2P experiment](../prototypes/p2p/README.md) exercises Chrome and Node with synthetic records. Production enrollment, iPhone durability, access control, membership changes and deployment remain open. The [PowerSync experiment](05-sync-prototype.md) is historical evidence.
+**Decision.** Use WebRTC only for initial device verification, identity exchange and key installation. Every paired device uses the same HTTPS mailbox on the Habit server. A sender can exit as soon as the server commits its upload. The recipient can come online later. A separate sync-only device remains useful for backups and recovery.
 
 ## How a change reaches another device
 
 | Situation | Behavior |
 | --- | --- |
-| Both devices are active | Rendezvous over authenticated WSS, establish a [WebRTC data channel](https://webrtc.org/getting-started/peer-connections), verify identities and exchange missing records. Close signaling after connection setup. |
-| The CLI runs while the phone sleeps | Commit locally, sync to the optional storage peer and wait for its durable acknowledgement. The phone catches up on foreground, even after the CLI exits. |
-| Storage is disabled or unreachable | Continue working offline. Keep pending data until another peer connects. The CLI must run again if it exited before delivering its changes. A signaling server cannot deliver yesterday's update. |
-| Direct connectivity fails | Retry when reachable or use a configured [TURN service](https://webrtc.org/getting-started/turn-server) for live encrypted traffic. TURN retains no offline journal. Test ICE paths over Tailscale and mobile networks. |
-| Storage is lost | Reseed from verified trusted copies. A change that existed only on a lost device and a lost storage peer is unrecoverable. |
+| A device is offline | Persist edits locally with pending operation IDs. Retry when the browser is visible and online or the CLI next syncs. |
+| Only the sender is online | Compute the missing operations for each recipient. Once SQLite commits the encrypted updates, the CLI can exit. |
+| A recipient comes online | Check signed membership, drain its inbox, merge updates, persist each one and sign a receipt. The sender can collect receipts on a later sync. |
+| Both devices are online | The app checks the inbox while visible and after edits. There is no standing peer connection. |
+| A phone sleeps past retention | The sender must sync again to rebuild the expired queue from the phone’s last confirmed progress. Keep a trusted local or storage copy. |
+| The server is unavailable | Existing installations still work locally. Transfers resume through the same server. Pairing also requires a direct WebRTC path. |
 
 ## Trust boundary
 
-- **Trusted clients** hold content keys, authenticate authors, enforce grants, validate domain rules, resolve conflicts and compute progress. CLI, MCP and the connector use the same protocol.
-- **Signaling** handles ephemeral rendezvous and WebRTC descriptions. Persist no SDP, ICE candidates, contact labels, journal or group keys. A separate optional account service can provide device login, passkeys and admission to signaling. A successful login never establishes cryptographic trust in a peer.
-- **Sync-only devices** appear in the same account membership list as other devices. With `sync` alone they can receive, persist and forward ciphertext. Never include them in the group that receives decryption keys. The same transport and replication API works between any two authorized devices. Persistence is a local choice, independent of capabilities.
-- **Network and deployment** use HTTPS/WSS over the tailnet and the encrypted WebRTC transport. Keep application encryption across relays and storage. IP addresses, connection times, sizes and replication metadata may be visible. Keep names, goal IDs, activity dates, notes, health data and source identifiers inside ciphertext. Avoid logging messages, codes and peer descriptions. A hostile peer can withhold data. A compromised trusted client or PWA host can expose plaintext. Protect the app origin and deployment credentials.
+- **Trusted clients** hold content keys, authenticate authors, enforce capability grants, validate changes, resolve conflicts and compute progress. An authenticated transport receipt confirms a stored replica. A client still verifies each operation before applying it.
+- **Habit server** serves the PWA, introduces pairing peers, holds bounded encrypted messages and relays sealed recovery transfers. The mailbox sees the owner-signed public directory, opaque account and device IDs, public keys, grants, expiration dates, encrypted key packages, Yjs replica IDs and clocks, message sizes, timing and receipts. Changes in these clocks can reveal how many journal items were added. Device labels are blank in the directory. Goals, check-ins, notes, operation IDs, content keys and private credentials stay inside encryption or on devices.
+- **Sync-only devices** use the same mailbox as other members and store ciphertext without receiving content keys. They can make a durable backup even if other devices are never online together.
+- **Deployment** requires a trusted app origin and HTTPS outside loopback. A compromised app host can change the code that uses the browser's keys. A relay can delay or withhold data. Protect the SQLite directory and avoid logging bodies, room IDs or codes. This preview assumes a private deployment and has no hosted account admission service.
 
 ## Keys and pairing
 
@@ -27,19 +26,25 @@ Separate transport authentication, local storage protection and shared sync encr
 
 1. **First launch.** Generate device-local storage protection offline. On enabling sync, create the first client identity and encrypted group locally. Register only public authentication material when using a hosted account. Keep private state out of server configuration, the Nix store, backups of the storage peer and agent output.
 2. **Join.** A requester generates fresh device key material locally and submits a public join package. A short-lived code finds the request. An existing owner and requester verify the intended devices directly, using a QR exchange or the selected protocol's independently computed comparison value. Bind both public identities, deployment, account, requested grants and fresh session to that verification. The signaling service cannot supply the trusted comparison value. Abort a mismatch before sharing access. The owner authorizes the device. For a device granted `decrypt`, also send an encrypted content invitation over the live data channel. A sync-only device finishes pairing without that invitation.
-3. **History.** Give an approved installation with `decrypt` a freshly encrypted, authenticated snapshot from a trusted client at a verified set of operation heads. Include the calendar, definitions, live entries, tombstones, versions, source keys, unresolved proposals, deduplication state and a membership checkpoint. Keep local credentials and pending private edits out. Verify the snapshot and merge subsequent envelopes before marking the new client current. The joining device needs explicit history transfer even when it can read new messages.
+3. **History.** A new member has an empty journal. The owner queues the existing encrypted operations for that member before releasing the signed directory over the pairing channel. The new device installs its keys and downloads history from the inbox. If interrupted after installation, sync the same profile again. Local credentials, pending flags and recovery keys never enter a journal update.
 4. **Revocation.** An owner signs a membership change and excludes the device. Rotate content keys if the device had decryption access. Revoking a sync-only device requires transport revocation and no content key rotation. Close known sessions and revoke signaling and storage access. Bind a verified cutoff for each old author to the transition. Quarantine unknown or competing membership histories. A disconnected client cannot know of a removal immediately. Before sharing new work, reconcile membership, reauthorize pending edits and protect them for the current epoch. Document the exposure window between stale peers. Previously delivered history cannot be recalled.
-5. **Recovery.** [Restore an encrypted file or storage copy](../README.md#backup-and-recovery) using a user-held key. Validate and replay the history before confirmation. Atomically install a fresh account, owner identity and key on this device. Preserve record identities and history. Drop old memberships, transport acknowledgements and credentials. A passkey alone cannot unlock a backup.
+5. **Recovery.** [Restore a file or encrypted storage copy](../README.md#backup-and-recovery) using a user-held key. Validate and replay the history before confirmation. Atomically install a fresh account, owner identity and key on this device. Preserve record identities and history. Drop old memberships, transport acknowledgements and credentials. A passkey alone cannot unlock a backup.
+
+### Temporary device membership
+
+A joining peer can include `durationMinutes` (a whole number from 1 to 1440) in its pairing request. Devices marked `kind: "agent"` must request a duration. The CLI defaults to 60 minutes for agents. For agents, both sides use the random 96-bit device code to authenticate the request, public keys, capabilities and WebRTC channel binding with role-specific HMAC-SHA-256 proofs. Signaling sees only the derived room identifier. The owner verifies the agent before showing the review, then sends its proof on approval and waits for confirmation before saving. Keep the code private. Other peers continue comparing verification text. The owner can shorten the duration. The owner signs the resulting UTC `expiresAt` and optional agent marker in the membership directory. A device without a deadline stays paired until revoked. The marker controls display only. Capabilities govern access.
+
+Each client and the server check expiry against their clocks. The owner processes expired memberships on startup and at the deadline through ordinary removal and key rotation. A new directory invalidates old membership at the server. Outstanding messages to or from an expired or revoked device are dropped. Collect temporary edits before the session ends. Previously accepted edits remain readable, and expiry cannot recall downloaded copies. The pairing code has a separate two-minute lifetime.
 
 ### Storage recovery API
 
-A sync-only client running `serve` also listens in the WebRTC room `habit-recovery-v1-<deviceId>`. The [shared client](../packages/client/src/recovery.ts) exposes `serveBackup` and `recoverBackup`. This read-only transfer is independent of ordinary sync. The signaling service only introduces peers.
+A sync-only client running `serve` also listens in the WSS relay room `habit-recovery-v1-<deviceId>`. The [shared client](../packages/client/src/recovery.ts) exposes `serveBackup` and `recoverBackup`. This read-only transfer is independent of ordinary sync. The server relays bounded frames for this live restore. Both endpoints contribute a fresh challenge to the session binding.
 
 The owner signs a directory containing a public recovery verifier and a JWE package protected with the owner's random 256-bit recovery key. The package holds the owner public key, account and epoch information, content keys and a dedicated signing key for backup requests. It contains no owner signing credential. Each new directory refreshes that proof key.
 
 The peer sends the sealed package first. The requester unlocks it locally and signs a request bound to the channel, peer ID and revision. The peer checks that proof before sending the signed directory, a signed receipt and the encrypted replica in acknowledged chunks. The requester checks the directory against the recovered owner key, verifies the active storage identity, and authenticates and replays journal messages locally. No recovery key travels through signaling or to storage. A fresh client cannot prove freshness against a peer that withholds newer data.
 
-Evaluate a maintained implementation of [Messaging Layer Security](https://www.rfc-editor.org/rfc/rfc9420.html) for asynchronous group membership, key agreement and authenticated messages. Follow the [MLS architecture](https://www.rfc-editor.org/rfc/rfc9750.html) when separating delivery from identity verification. Selection remains open. Require supported browser and Node bindings, safe durable state transitions, a reviewed identity verification flow and recovery tests. Do not invent a handshake or derive keys from the device code.
+Keep recovery separate from the inbox. A database copy of queued messages is incomplete as soon as devices acknowledge them.
 
 ## Local storage
 
@@ -49,11 +54,15 @@ For production, protect private protocol state, local indexes, pending changes a
 
 ## One write from start to finish
 
-1. Validate a change offline. Atomically persist the protected edit, random operation ID, author, signed edit time, causal dependencies and pending state. Generate IDs once, including for corrections and retries.
-2. Connect on foreground, reconnect, a bounded CLI sync or explicit request. Authenticate the remote role before sharing state. Never send invitations or readable history to storage. Keep credentials independent of the signaling server's description of a peer.
-3. Reconcile membership and compare state vectors. Exchange missing encrypted updates in bounded chunks. Retry after interruption by comparing vectors again. Commit verified replication state before promising durability. Distinguish saved locally, received in memory, stored on a peer and applied by a trusted client.
-4. Merge the union of authenticated operations. Validate account, epoch, author, authorization, dependencies and schema locally. A vector describes transport coverage only. Defer missing dependencies, quarantine duplicate IDs with different contents and retain encrypted history. Recompute after late arrivals. Every peer with the same valid operations and membership history must derive the same result.
-5. Preserve encrypted snapshots, tombstones, pending edits and deduplication information during compaction. Verify a trusted checkpoint before trusting a fresh storage replica. Never treat a stale storage snapshot as authority to discard local work.
+1. Atomically save the protected change and pending ID. Preserve the same ID on retry. Each journal item is signed by its author and encrypted for the current account epoch.
+2. Send a signed HTTPS mailbox request. The owner signing key thumbprint identifies the mailbox. Verify the owner-signed device list and require an active signing identity. A stale device refreshes its directory and upgrades its journal before uploading.
+3. Drain incoming messages first. Advertise a signed Yjs state vector when preparing uploads or acknowledging a delivery. This compact list of replica IDs and clocks describes which encrypted operations the device has committed. It contains no application snapshot or local checkpoint.
+4. For each active recipient, verify its signed vector. Combine it with the sender’s record of what is already queued, but only if the server still reports the same last packet for that recipient. Compute a Yjs delta against that combined progress. If neither source is available, every journal operation is potentially missing. This happens on first pairing and can also happen after loss of delivery metadata.
+5. Sign the recipient, update digest and previous packet ID. Save the new packet ID and its coverage locally before posting. SQLite appends the packet only if the previous ID still matches. A lost response can be reconciled on retry. Keep pending IDs until all active destinations are covered. Two edits while the phone sleeps can be two ordered packets. An idle check sends no journal data.
+6. The recipient verifies the sender, destination, membership, digest and encrypted Yjs structure, then merges and saves the update before signing a receipt for that packet. The server deletes the acknowledged packet and records the signed receipt and updated vector in one transaction. A lost receipt allows safe redelivery. Clients deduplicate operations and apply the normal journal conflict rules. A manual check can queue an empty packet to request a fresh receipt.
+7. Retain the latest signed directory and active members’ progress. Expire receipts after seven days. If the oldest outstanding packet reaches seven days, discard the dependent queue from that sender to that recipient. On its next sync the sender detects the missing packet and recomputes the delta from confirmed progress. Other recipients’ queues continue independently.
+
+Limits are 24 MiB per encoded update, 512 KiB per encoded vector, 64 MiB or 8,192 queued packets per mailbox, 1 MiB per directory, 128 members, 1,024 mailboxes per instance and 131,072 database pages. The initial history must fit the update limit. Journal compaction remains future work. Keep the server clock and device clocks within two minutes.
 
 ### Conflict rules
 
@@ -68,11 +77,12 @@ For offline chains, compare the newest edit to that record on each branch. Unrel
 
 ## Library fit
 
-Use [Yjs state vectors and updates](https://docs.yjs.dev/api/document-updates) as the first P2P candidate. A grow-only collection contains opaque signed and encrypted events. Retractions are events too. Domain policy determines one-per-window winners after decryption. The test uses browser WebRTC, [werift](https://github.com/shinyoshiaki/werift-webrtc) on Node and [jose](https://github.com/panva/jose) for message protection. The [blob adapter](../prototypes/p2p/src/blob.ts) reads and replaces one opaque encrypted replica per device and account. The [filesystem implementation](../prototypes/p2p/src/file.ts) syncs a private temporary file, atomically renames it and syncs the parent directory before acknowledging persistence. Use a single writer per blob. An object store can implement the same interface with atomic replacement and an appropriate concurrency policy. Evaluate durability, scale, untrusted update handling and device support before shipping. Keep PowerSync as historical comparison only.
+The shared client validates and merges encrypted Yjs updates, verifies signatures with jose and uses Web Crypto for local storage. The server uses Node SQLite. The [direct peer prototype](../prototypes/p2p/README.md) and [PowerSync study](05-sync-prototype.md) are historical experiments.
 
 ## Prototype exit checks
 
-- Run direct-only with storage disabled. Verify concurrent edits and undo, then close the sender before any peer is available and confirm the pending status. Repeat with storage enabled, exit Node, restart storage and catch up on the phone. Exercise a lost acknowledgement and TURN fallback.
+- Seed a new device with existing history. Inspect the next two uploads and verify each contains only the new operation. Pair another device mid-queue and verify each recipient receives its own missing range. Lose an upload response and retry without duplicating the packet.
+- Pair with WebRTC, disable it and close the receiver. Queue two edits, exit the sender and restart the server. Reopen the recipient, interrupt a commit and lose an acknowledgement. Verify exactly one copy of each edit and a signed receipt. Repeat with a sync-only backup.
 - Install on iPhone over HTTPS. Force-quit, relaunch offline, log a value, suspend, update the shell and repeat. Restart Node immediately after a save. Verify encrypted persistence and exact-once credit in either reconnect order.
 - Pair a device with only `sync`. Verify it can exchange encrypted changes with other devices, receives no content key and cannot author changes. Check that failed storage writes never acknowledge durability. Revoke it and verify connections stop.
 - Pair by code and verify both identities. Test wrong-device approval, changed grants, replay, delayed welcome, missing keys and a fresh history transfer. Check that a passkey alone cannot decrypt a record.

@@ -15,7 +15,7 @@ const seconds = {
 }
 
 // Only export known routes. Paths, headers, errors and peer data may contain secrets.
-const routes = new Set(['/mcp', '/llms.txt'])
+const routes = new Set(['/mailbox', '/habit.mjs', '/habit.mjs.sha256', '/llms.txt'])
 
 export function createTelemetry(service: string, metrics: boolean, traces: boolean) {
   const resource = resourceFromAttributes({ 'service.name': service })
@@ -59,12 +59,10 @@ export function createTelemetry(service: string, metrics: boolean, traces: boole
     },
   })
   const errors = meter.createCounter('habit.websocket.errors')
-  const sessions = meter.createUpDownCounter('habit.agent.sessions')
   const retries = meter.createCounter('habit.peer.connect.retries')
   return {
-    sessions,
     retries,
-    websocket(channel: 'signaling' | 'agent') {
+    websocket(channel: 'signaling') {
       if (!metrics) return
       return {
         connections(delta: 1 | -1) {
@@ -111,7 +109,7 @@ export function createTelemetry(service: string, metrics: boolean, traces: boole
         span?.end()
       })
     },
-    operation(operation: 'sync' | 'recovery' | 'signaling' | 'agent') {
+    operation(operation: 'sync' | 'recovery' | 'signaling') {
       const start = performance.now()
       const span = tracer?.startSpan('habit.' + operation)
       running.add(1, { operation })
