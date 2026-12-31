@@ -1,7 +1,8 @@
+import type { GoalRevision } from '@habit/client'
 import { BackupSheet } from './Backups'
 import { AgentPanel } from './AgentPanel'
 import { HomeScreen } from './HomeScreen'
-import { createSignal, Show } from 'solid-js'
+import { createSignal, For, Show } from 'solid-js'
 import type { SyncController } from './sync'
 import './introduction.css'
 
@@ -11,29 +12,46 @@ const benefits = [
   ['progress', 'See your progress', 'Follow your check-ins over time, even offline.'],
 ]
 export function Introduction(props: {
+  goals: GoalRevision[]
   sync: SyncController
   finish: (hint: boolean) => Promise<void>
   error: string
 }) {
   const sync = props.sync
-  const [step, setStep] = createSignal<'welcome' | 'agent'>(
-    sync.agent.phase() === 'idle' ? 'welcome' : 'agent',
-  )
+  const [step, setStep] = createSignal<'welcome' | 'agent'>(sync.paired() ? 'agent' : 'welcome')
   const [recovering, setRecovering] = createSignal(false)
+  const active = () => step() === 'agent' && sync.agents().length > 0 && sync.busy() !== 'Pairing'
+  const goals = () => props.goals.filter((goal) => goal.state !== 'archived')
+  function heading() {
+    if (step() === 'welcome') return 'Welcome to Habit'
+    if (active()) return 'Agent paired'
+    if (sync.paired() && !sync.busy()) return 'Setup complete'
+    return 'Create goals with an agent'
+  }
   function startFresh() {
     setStep('agent')
-    sync.agent.start()
   }
   return (
     <main class="intro settings-main">
       <div class="intro-body">
         <header>
-          <Show when={step() === 'welcome'}>
+          <Show when={step() === 'welcome' || active()}>
             <img src="/icon-192.png" alt="" width="88" height="88" />
           </Show>
-          <h1 aria-live="polite">
-            {step() === 'welcome' ? 'Welcome to Habit' : 'Create goals with an agent'}
-          </h1>
+          <h1 aria-live="polite">{heading()}</h1>
+          <Show when={active()}>
+            <p class="agent-handoff">
+              {goals().length
+                ? 'You can keep planning in chat or continue to Habit to see your goals.'
+                : 'Switch back to your chat to plan your goals.'}{' '}
+              <Show
+                when={!sync.current().automatic}
+                fallback={goals().length ? '' : 'Come back before access ends to see them here.'}
+              >
+                Automatic sync is off. Use Sync now in Settings before access ends.
+              </Show>
+            </p>
+          </Show>
         </header>
         <div class="intro-content">
           <Show when={step() === 'welcome'}>
@@ -51,6 +69,22 @@ export function Introduction(props: {
           </Show>
           <Show when={step() === 'agent'}>
             <AgentPanel sync={sync} setup />
+            <Show when={sync.paired() && sync.busy() !== 'Pairing' && goals().length}>
+              <section class="intro-goals" aria-live="polite">
+                <h2>{goals().length === 1 ? '1 goal in Habit' : goals().length + ' goals in Habit'}</h2>
+                <For each={goals().slice(0, 3)}>
+                  {(goal) => (
+                    <p>
+                      <span aria-hidden="true">{goal.emoji || '🎯'}</span>
+                      {goal.title}
+                    </p>
+                  )}
+                </For>
+                <Show when={goals().length > 3}>
+                  <small>+{goals().length - 3} more</small>
+                </Show>
+              </section>
+            </Show>
           </Show>
           <Show when={props.error}>
             <p role="alert">{props.error}</p>
@@ -69,13 +103,13 @@ export function Introduction(props: {
         </div>
         <Show when={step() === 'agent'}>
           <Show
-            when={sync.agent.phase() === 'active' || sync.localCount() > 0}
+            when={sync.paired() || sync.localCount() > 0}
             fallback={
               <>
                 <button
                   class="link"
                   onClick={() => {
-                    sync.agent.stop()
+                    if (sync.busy()) sync.cancel()
                     void props.finish(true)
                   }}
                 >
@@ -84,7 +118,7 @@ export function Introduction(props: {
                 <button
                   class="link"
                   onClick={() => {
-                    sync.agent.stop()
+                    if (sync.busy()) sync.cancel()
                     setStep('welcome')
                   }}
                 >
@@ -95,8 +129,8 @@ export function Introduction(props: {
           >
             <button
               class="primary"
+              disabled={!!sync.busy()}
               onClick={() => {
-                if (sync.agent.phase() !== 'active') sync.agent.stop()
                 void props.finish(false)
               }}
             >

@@ -77,7 +77,6 @@ test('WebSocket metrics count UTF-8 payload bytes, rejected messages and success
   const base = server.url.replace('http:', 'ws:') + '/signal/'
   const offer = JSON.stringify({ type: 'offer', sdp: 'secret-🌱' })
   const invalid = 'secret-invalid'
-  let greeting = ''
   try {
     const a = new WebSocket(base + 'secret-room-12345678')
     const b = new WebSocket(base + 'secret-room-12345678')
@@ -86,11 +85,6 @@ test('WebSocket metrics count UTF-8 payload bytes, rejected messages and success
     assert.equal(String((await once(b, 'message'))[0]), offer)
     b.send(invalid)
     await Promise.all([once(a, 'close'), once(b, 'close')])
-
-    const agent = new WebSocket(base + 'agent', { origin: server.url })
-    greeting = String((await once(agent, 'message'))[0])
-    agent.send(invalid)
-    await once(agent, 'close')
   } finally {
     await server.close()
     await telemetry.shutdown()
@@ -122,10 +116,6 @@ test('WebSocket metrics count UTF-8 payload bytes, rejected messages and success
   }
   volume('signaling', 'inbound', offer, invalid)
   volume('signaling', 'outbound', 'ready', 'ready', offer)
-  volume('agent', 'inbound', invalid)
-  volume('agent', 'outbound', greeting)
-  for (const channel of ['agent', 'signaling']) {
-    assert.equal(value(point('connections', channel)), 0)
-    assert.equal(value(point('errors', channel, 'inbound')), 1)
-  }
+  assert.equal(value(point('connections', 'signaling')), 0)
+  assert.equal(value(point('errors', 'signaling', 'inbound')), 1)
 })

@@ -9,17 +9,17 @@ Connect both clients to the same signaling server. A desktop can use localhost w
 1. In a fresh second browser profile, choose **Sync or restore → Sync an existing setup**. If you already finished setup, choose **Settings → Connections → Pair a device → Join an existing account**. A profile with local edits cannot join another account.
 2. On the owner device, open **Settings → Connections → Pair a device → Scan QR code** and point the camera at the joining device. Camera images stay local. You can also type the device code and choose **Review device**.
 3. Check the requested access and compare the verification text on both displays. Approve on both devices only if the full text matches. The first sync starts immediately.
-4. Leave **Automatic sync** on in both browsers. When Settings shows **Connected**, edits and undo sync immediately over the open WebRTC channel. You can return to Day on both devices.
+4. Leave **Automatic sync** on. Habit checks the mailbox while open, after edits and when returning online. Once a sender has queued its changes it can close. Open the other device to pick them up.
 
 When two devices edit the same record offline, Habit keeps the latest edit automatically. It compares the devices’ edit times in milliseconds. An exact tie goes to the account owner, then the lowest device ID in alphabetical order. Keep device clocks accurate. Separate check-ins still count independently, and a task that allows only one reading per window keeps one value.
 
-If automatic sync is off, tap **Sync now** on both browsers, or choose **Listen for a connection** on one and **Sync now** on the other. The listen option also accepts a one-time connection from the CLI. When both browsers are connected, tapping **Sync now** on either device requests another exchange.
+If automatic sync is off, tap **Sync now** beside a device in **Settings → Paired devices** to receive changes and send pending edits. **Sync now** checks which journal operations the selected device still needs and requests a fresh receipt. Selecting a storage peer also waits for that peer to confirm the backup.
 
 If pairing reports a signaling error behind a TLS proxy, check that both addresses reach the same process and the proxy passes WebSocket upgrades on `/signal/`. Tailscale Serve preserves the hostname and port. Leave `ORIGIN` unset to support both localhost and Tailscale. Setting it to an HTTPS origin restricts browser connections to that exact origin.
 
-Update all clients together, including any CLI or storage peer. Open the PWA online. Once an update is cached, each window refreshes on its current screen. An open goal form, check-in form or dialog delays that window's refresh until you close it. Keep site data intact. Existing pairings and keys are preserved.
+The server upgrades existing mailbox deliveries in place. The incremental mailbox protocol requires an updated app and CLI. Update all clients together, including any CLI or storage peer. Open the PWA online. Once an update is cached, each window refreshes on its current screen. An open goal form, check-in form or dialog delays that window's refresh until you close it. Keep site data intact. Existing pairings and keys are preserved.
 
-Automatic sync reconnects visible browsers and checks for missed changes on launch, returning to the app and coming online. Keep both apps visible for live updates. It also checks paired sync-only devices on those events and after local edits. A last-sync time means one peer acknowledged durable storage. Other peers may still need to connect. Revocation takes effect as each device receives the new signed device list. Removing a device with read access rotates the content key. Previously downloaded copies remain readable on that device.
+The server commits encrypted messages in SQLite. Set `HABIT_MAILBOX_PATH` to a private writable path outside the web root. The default is `habit-mailbox.sqlite` in the server working directory. **Awaiting receipt** means a device has yet to confirm durable storage. Each device gets an ordered queue of encrypted operations. A new device receives the existing journal once. Later edits send only what the recipient is missing, accounting for changes already queued. The server retains the latest signed directory and device progress, and keeps outstanding messages for up to seven days. If a queue expires, the sender must sync again to rebuild the missing part. Review the [sync design](../plans/02-sync.md) before deploying.
 
 ## Pair the CLI or a storage peer
 
@@ -33,7 +33,7 @@ On the owner device, open **Settings → Connections → Storage peers**. Pick t
 
 The `storage` command pairs with sync-only access and starts serving immediately. Leave it running. It uses a separate profile at `~/.local/share/habit-storage`. Run `pnpm habit storage` again to resume that profile. Use `--dir` to select a different private folder. For a managed service follow the [NixOS guide](../nix/README.md). Once the peer is listening, choose **Check connection**, then **View recovery key** and save the key and full peer ID.
 
-The storage peer and signaling server are independent processes. The server introduces peers over WebSocket. Habit transfers encrypted changes directly over WebRTC. The storage machine needs a path to the signaling server and the other devices. It can run without serving the web app.
+The storage peer is a separate process. After pairing it checks the same mailbox as the other devices. Recovery uses a live WebSocket relay on the Habit server.
 
 ### Named profiles and the storage daemon
 
@@ -64,21 +64,21 @@ pnpm habit devices
 pnpm habit due
 ```
 
-The default profile is `~/.local/share/habit`. Use the sync-only device ID from `devices` and a simple check-in item ID from `due`. A caller key identifies one check-in on this installation. Reuse it for retries and use a fresh key for each new occurrence.
+The default profile is `~/.local/share/habit`. Use a simple check-in item ID from `due`. Run `sync` to refresh your local copy and queue edits. The compatibility flag `--peer DEVICE_ID` checks that member’s progress and requests a fresh receipt, even when there are no new operations. A caller key identifies one check-in on this installation. Reuse it for retries and use a fresh key for each new occurrence.
 
 ```sh
-pnpm habit sync --peer DEVICE_ID
+pnpm habit sync
 pnpm habit log --item ITEM_ID --key morning-brush-2027-01-06 --date 2027-01-06
-pnpm habit sync --peer DEVICE_ID
+pnpm habit sync
 ```
 
-Use a scheduled date for your own goal. Logging and reading work offline. The CLI supports simple check-ins and daily or weekly check-in goals. Use the web app for typed entries, repeated rows and corrections.
+Use a scheduled date for your own goal. Logging and reading work offline. The simple CLI flags support check-ins and daily or weekly goals. For typed entries and repeated rows, use the web app or the [structured CLI commands](agents.md). Use the web app for corrections.
 
 ## Backup and recovery
 
 **Reset Habit** deletes this installation's records, unsynced changes, keys and pairings after confirmation. It returns to onboarding. It leaves other devices and saved backups alone. A reset on the owner also removes that installation's ability to approve new devices.
 
-- **File backup** — In Settings choose **Export backup** to download an unencrypted JSON file. Anyone with the file can read it. Any device with readable history can export its own copy offline. The file includes accepted goals, revisions, metrics, check-ins, corrections and undo history, including local work. It excludes pairing credentials and recovery keys.
+- **File backup** — In Settings choose **Export backup** to download an unencrypted JSON file. Anyone with the file can read it. Any device with readable history can export its own copy offline. The file includes accepted goals, revisions, metrics, check-ins, corrections and undo history, including local work. It excludes pairing credentials, recovery keys and unmatched offline check-ins. Copy any unmatched readings from Settings before replacing your data.
 - **Storage backup** — Pair a [sync-only peer](#pair-the-cli-or-a-storage-peer) and run the updated CLI with `serve`. On the owner device, open **Recovery key**, save the key and full peer ID, then tap **Back up now**. Keep the Habit server address too. Existing owners need to complete this step once after updating. Subsequent syncs update the encrypted copy. Only the owner’s recovery key can unlock it.
 - **Restore** — Choose **Sync or restore** on first launch, or **Import backup file** or **Import from storage peer** in Settings. JSON files need no key. Older encrypted `.habit` files require the original exporting device’s recovery key. Storage recovery needs the owner’s key, the peer ID and an online peer reachable through the same signaling server. Check the date and counts before choosing **Replace and restore**. Changes missing from that backup cannot be restored.
 
@@ -88,8 +88,8 @@ Backups and storage transfers are limited to 32 MiB each. A peer can serve an ol
 
 ## Storage and trust
 
-- For device sync the signaling process serves static assets and exchanges session descriptions in short-lived rooms. Browser MCP uses the separate relay described above. It sees connection metadata and network candidates. WebRTC needs a direct network path. No external STUN or TURN server is configured.
-- The shared client signs changes with device keys, encrypts them with AES-GCM and exchanges Yjs deltas over authenticated WebRTC channels. The owner signs membership and wraps content keys for each authorized reader. A peer with only the sync capability receives ciphertext and membership metadata. It cannot read goals, notes or values.
+- Only pairing requires direct WebRTC connectivity. The server sees network candidates during pairing, public membership information, encrypted packages, message sizes and delivery timing. No external STUN or TURN server is configured.
+- The shared client signs changes with device keys, encrypts them with AES-GCM and uploads signed Yjs updates containing encrypted journal operations over HTTPS. The owner signs membership and wraps content keys for each authorized reader. A peer with only the sync capability receives ciphertext and membership metadata. It cannot read goals, notes or values.
 - IndexedDB holds encrypted records and a non-extractable local key. Code served by the app origin can use that key. The CLI stores an encrypted file and a local key side by side, so protect the whole directory and host. A sync-only profile has no habit content key even with access to both files.
 - The browser uses the same signed, encrypted journal from the first edit, even if you never pair a device. Pairing grants access to the existing journal. IndexedDB appends encrypted Yjs updates and saves sync metadata separately. Older installations migrate automatically when opened.
-- The browser saves one encrypted local checkpoint during idle time after 100 new operations or 1 MiB of updates. Startup loads that checkpoint and verifies later edits. Concurrent edits can trigger replay to resolve conflicts. The full journal remains available if the checkpoint is missing, damaged or invalidated by a membership change. Checkpoints stay on the device and are excluded from sync and backups. Deltas are limited to 16 MiB per exchange and the signed device list to 1 MiB. There is no automatic history compaction. This implementation has not had an independent security audit.
+- The browser saves one encrypted local checkpoint during idle time after 100 new operations or 1 MiB of updates. Startup loads that checkpoint and verifies later edits. Concurrent edits can trigger replay to resolve conflicts. The full journal remains available if the checkpoint is missing, damaged or invalidated by a membership change. Checkpoints stay on the device and are excluded from sync and backups. Encoded uploads are limited to 24 MiB per update, queued payloads to 64 MiB and 8,192 packets per account and the signed device list to 1 MiB. There is no automatic history compaction. This implementation has not had an independent security audit.

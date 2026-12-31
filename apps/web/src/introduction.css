@@ -170,3 +170,26 @@ main.intro {
     gap: 18px;
   }
 }
+
+.agent-handoff {
+  margin: 12px auto 0;
+  max-width: 36ch;
+  color: var(--sub);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.intro-goals {
+  display: grid;
+  gap: 10px;
+  padding-inline: 6px;
+  overflow-wrap: anywhere;
+}
+.intro-goals p {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 550;
+}
+.intro-goals span {
+  font-size: 22px;
+}

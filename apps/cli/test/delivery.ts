@@ -1,9 +1,10 @@
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { createHash } from 'node:crypto'
+import { promisify } from 'node:util'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, rm, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -197,10 +198,12 @@ test(
       const ownerId = JSON.parse(await command('Agent', 'devices').result()).find(
         (device: { capabilities: string[] }) => device.capabilities.includes('manage'),
       ).deviceId
-      await button('Listen for a connection').click()
-      await page.getByText('Listening', { exact: true }).waitFor()
       await command('Agent', 'sync', '--peer', ownerId).result()
-      await page.getByText('Synced with device').waitFor()
+      await page.locator('.device-row').filter({ hasText: 'Agent' }).getByText('Sync now').click()
+      await page
+        .getByText(/Up to date|Queued for delivery/)
+        .first()
+        .waitFor()
       await button('Day').click()
       await button('Add one to Morning walk').waitFor()
       await page.getByText('0 of 3', { exact: true }).waitFor()
@@ -253,14 +256,12 @@ test(
       await owner.goto(server.url)
       await owner.getByRole('button', { name: 'Settings' }).click()
       await owner.getByRole('switch').click()
-      await owner.getByText('Synced with device').waitFor()
       await owner.getByRole('button', { name: 'Day', exact: true }).click()
       await owner.getByText('2 of 2 · Done').waitFor()
       await owner.getByRole('button', { name: 'Settings' }).click()
       owner.once('dialog', (dialog) => dialog.accept())
       await owner.locator('.device-row').filter({ hasText: 'Laptop' }).getByText('Revoke').click()
-      await owner.getByText(/Device revoked here/).waitFor()
-      await owner.getByText('Synced with device').waitFor()
+      await owner.getByText(/Device revoked/).waitFor()
       const press = (name: string) => owner.getByRole('button', { name, exact: true }).click()
       await press('Recovery key')
       const recoveryKey = await owner.locator('code[aria-label="Recovery key"]').innerText()
@@ -458,7 +459,7 @@ test(
     await b.reload()
     await click(b, 'Settings')
     // Disconnect deliberately so both browsers can edit the same original.
-    await Promise.all(pages.map((p) => p.getByText('Connected', { exact: true }).waitFor()))
+    await Promise.all(pages.map((p) => p.getByText('Sync now', { exact: true }).waitFor()))
     await Promise.all(
       pages.map(async (p) => {
         await p.getByRole('switch').click()
@@ -474,16 +475,16 @@ test(
       await click(p, 'Save changes')
       await click(p, 'Settings')
     }
-    async function exchange(both = false) {
-      if (both) await Promise.all(pages.map((p) => click(p, 'Sync now')))
-      else {
-        await click(b, 'Listen for a connection')
-        await click(a, 'Sync now')
-      }
-      await Promise.all(pages.map((p) => p.getByText('Synced with device').waitFor()))
+    // Each sync is independent. Check the inbox after both sends, even if the
+    // other device was disconnected when the first one posted.
+    for (const p of [a, b, a]) {
+      await click(p, 'Sync now')
+      await p
+        .locator('.sync-message')
+        .filter({ hasText: /Queued for delivery|Up to date/ })
+        .first()
+        .waitFor()
     }
-    await exchange(true)
-    await exchange()
     await Promise.all(
       pages.map(async (p) => {
         assert.equal(await p.getByText('Needs review').count(), 0)
@@ -542,9 +543,9 @@ test(
     )
     assert.equal(checks[0], checks[1])
     await tabs('Match and approve')
-    await both('Connected')
+    await both('Sync now')
     await tabs('Sync now')
-    await both('Synced with device')
+    await both('Queued for delivery')
     await tabs('Day')
     await click(desktop, 'Add one to Brush teeth')
     await both('1 of 2')
@@ -565,7 +566,7 @@ test(
     await phone.reload()
     await both('2 of 2 · Done')
     await tabs('Settings')
-    await both('Connected')
+    await both('Sync now')
   },
 )
 
@@ -609,7 +610,7 @@ test(
     assert.ok((await page.getByLabel('Setup prompt').inputValue()).includes(guide.href))
     const response = await fetch(guide)
     assert.match(response.headers.get('content-type')!, /^text\/plain/)
-    assert.ok((await response.text()).includes('MCP endpoint: ' + server.url + '/mcp'))
+    assert.ok((await response.text()).includes('CLI download: ' + server.url + '/habit.mjs'))
     await click('Skip and set up manually')
     await click('Settings')
     await click('Pair a device')
@@ -660,8 +661,15 @@ test(
     assert.equal((await call('habit_sync')).pending, 0)
     await click('Day')
     await page.getByText('1 of 3', { exact: true }).waitFor()
+    const uploaded = page.waitForResponse(
+      (response) =>
+        response.url() === server.url + '/mailbox' &&
+        response.ok() &&
+        !!response.request().postDataJSON()?.update,
+    )
     await click('Add one to Stretch')
     await page.getByText('2 of 3', { exact: true }).waitFor()
+    await uploaded
     await call('habit_sync')
     const tasks = (await call('habit_due')).weekly as Array<{ itemId: string; checkIns: number }>
     assert.equal(tasks[0].itemId, created.itemId)
@@ -670,196 +678,195 @@ test(
   },
 )
 
-test(
-  'browser MCP isolates sessions, resumes pairing and applies queued writes after approval',
-  { timeout: 45000 },
-  async (t) => {
-    const server = await listen()
-    const browser = await chromium.launch({
-      executablePath: process.env.CHROME,
-      channel: process.env.CHROME ? undefined : 'chrome',
-    })
-    const endpoint = new URL('/mcp', server.url)
-    const clients: Client[] = []
-    t.after(async () => {
-      for (const client of clients) await client.close()
-      await browser.close()
-      await server.close()
-    })
-    async function start() {
+for (const end of ['expiry', 'disconnect'])
+  test(
+    'downloaded CLI pairs as a temporary agent, edits offline and syncs back before ' + end,
+    { timeout: 60000 },
+    async (t) => {
+      const dir = await mkdtemp(join(tmpdir(), 'habit-agent-'))
+      const server = await listen()
+      const browser = await chromium.launch({
+        executablePath: process.env.CHROME,
+        channel: process.env.CHROME ? undefined : 'chrome',
+      })
       const context = await browser.newContext({
         viewport: { width: 390, height: 844 },
         permissions: ['clipboard-read', 'clipboard-write'],
       })
-      context.setDefaultTimeout(6000)
+      context.setDefaultTimeout(10000)
       let page = await context.newPage()
-      async function reopen() {
-        page = await context.newPage()
-        await page.goto(server.url)
-      }
+      t.after(async () => {
+        await browser.close()
+        await server.close()
+        await rm(dir, { recursive: true, force: true })
+      })
       const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
       await page.goto(server.url)
       await click('Start fresh')
+      if (end === 'disconnect') {
+        await click('Skip and set up manually')
+        await click('Settings')
+        await click('Agent access')
+      }
       await click('Copy setup prompt')
       await page.getByText('Prompt copied').waitFor()
-      // Connect using only what the user pasted into the agent.
       const prompt = await page.evaluate(() => navigator.clipboard.readText())
-      assert.ok(prompt === (await page.getByLabel('Setup prompt').inputValue()))
-      assert.ok(prompt.includes(server.url + '/llms.txt'))
-      assert.ok(prompt.includes('wait for my approval'))
-      assert.ok(prompt.includes('as many as I want'))
-      const address = /^MCP endpoint: (\S+)$/m.exec(prompt)?.[1]
-      const authorization = /^Authorization: (Bearer [\w-]{32})$/m.exec(prompt)?.[1]
-      assert.ok(address && authorization)
-      assert.equal(address, endpoint.href)
-      const headers = { Authorization: authorization }
-      const transport = new StreamableHTTPClientTransport(new URL(address), { requestInit: { headers } })
-      const client = new Client({ name: 'Test agent', version: '1' })
-      clients.push(client)
-      await page.reload()
-      assert.equal(await page.getByLabel('Setup prompt').inputValue(), prompt)
-      await page.close()
-      await client.connect(transport)
-      await reopen()
-      await page.getByRole('dialog', { name: 'Allow this agent?' }).waitFor()
-      await page.getByText('Test agent', { exact: true }).waitFor()
+      assert.ok(prompt.includes(server.url + '/llms.txt') && !prompt.includes('Bearer'))
+      assert.match(prompt, /Keep going while edits are queued/)
+      assert.match(prompt, /remind me once/)
+      const guide = await (await fetch(server.url + '/llms.txt')).text()
+      assert.match(guide, /sync --owner after each batch/)
+      assert.match(guide, /one gentle reminder/)
+      assert.match(guide, /awaitingOwner false/)
+      const url = /^CLI download: (\S+)$/m.exec(guide)![1]
+      const response = await fetch(url)
+      assert.equal(response.status, 200)
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      assert.equal(
+        await (await fetch(url + '.sha256')).text(),
+        createHash('sha256').update(bytes).digest('hex') + '  habit.mjs\n',
+      )
+      await writeFile(join(dir, 'habit.mjs'), bytes)
+      const args = ['habit.mjs', '--dir', './profile']
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        [
+          ...args,
+          'pair',
+          '--server',
+          server.url,
+          '--kind',
+          'agent',
+          '--access',
+          'edit',
+          '--label',
+          'Test assistant',
+          '--duration',
+          '1h',
+          '--background',
+        ],
+        { cwd: dir, timeout: 15000 },
+      )
+      const { code, log, pid } = JSON.parse(stdout)
+      assert.equal((await stat(log)).mode & 0o777, 0o600)
+      // The launcher and its captured pipes have gone away before the owner even enters the code.
+      process.kill(pid, 0)
+      await click('I have a code')
+      await page.getByLabel('Device code').fill(code)
+      await click('Review device')
+      await page.getByRole('combobox').selectOption('15')
+      assert.equal(await page.getByLabel('Verification').count(), 0)
+      await click('Approve agent')
+      for (let i = 0; i < 200; i++) {
+        if ((await readFile(log, 'utf8')).includes('Paired and synchronized')) break
+        await delay(50)
+      }
+      const output = await readFile(log, 'utf8')
+      assert.match(output, /Paired and synchronized/)
+      assert.ok(!output.includes(code))
+      assert.doesNotMatch(output, /Compare on both devices|Type yes/)
+      const card = page.locator('.agent-session')
+      await card.getByText('Test assistant', { exact: true }).waitFor()
       assert.equal(await page.getByLabel('Setup prompt').count(), 0)
-      const call = async (name: string, args: Record<string, unknown> = {}) => {
-        const reply = await client.callTool({ name, arguments: args })
-        assert.ok(!reply.isError, JSON.stringify(reply.content))
-        return reply.structuredContent as Record<string, unknown>
+      assert.equal(await page.getByRole('button', { name: 'I have a code' }).count(), 0)
+      assert.ok(await card.getByText('Edit goals and entries').isVisible())
+      assert.ok(await card.locator('time').getAttribute('datetime'))
+      if (end === 'disconnect') {
+        const sheet = page.getByRole('dialog')
+        await sheet.getByText('Last sync').waitFor()
+        await page.setViewportSize({ width: 320, height: 568 })
+        assert.ok(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth))
+        assert.equal(await page.getByText('Check inbox', { exact: true }).count(), 0)
+        await click('Pair another agent')
+        await sheet.getByLabel('Setup prompt').waitFor()
+        await click('Back to paired agents')
+        await card.waitFor()
+        await page.setViewportSize({ width: 390, height: 844 })
+        await click('Close')
+        await click('Day')
+        await page.getByText('Test assistant · Agent paired').waitFor()
+      } else {
+        await page.getByRole('heading', { name: 'Agent paired' }).waitFor()
       }
-      return {
-        click,
-        get page() {
-          return page
-        },
-        reopen,
-        headers,
-        transport,
-        client,
-        call,
+      await page.close()
+      async function cli(...command: string[]) {
+        const { stdout } = await promisify(execFile)(process.execPath, [...args, ...command], {
+          cwd: dir,
+          timeout: 30000,
+        })
+        return JSON.parse(stdout)
       }
-    }
-    const a = await start()
-    const b = await start()
-    const goal = { title: 'Walk', repeat: 'daily', target: 3, key: 'morning-walk' }
-    const blocked = await a.client.callTool({ name: 'habit_create_goal', arguments: goal })
-    assert.equal(blocked.isError, true)
-    assert.deepEqual(blocked.structuredContent, { error: 'approval_required' })
-    assert.equal((await fetch(endpoint, { method: 'POST', headers: a.headers })).status, 404)
-    assert.equal(
-      (
-        await fetch(endpoint, {
-          method: 'POST',
-          headers: { ...a.headers, 'mcp-session-id': b.transport.sessionId! },
+      const devices = await cli('devices')
+      const agent = devices.find((d: { kind?: string }) => d.kind === 'agent')
+      const remaining = Date.parse(agent.expiresAt) - Date.now()
+      assert.ok(remaining > 14 * 60000 && remaining <= 15 * 60000)
+      const input = JSON.stringify({ title: 'Walk', repeat: 'daily', target: 3, key: 'walk' })
+      const goal = await cli('create-goal', '--json', input)
+      assert.deepEqual(await cli('create-goal', '--json', input), goal)
+      await cli('log', '--json', JSON.stringify({ itemId: goal.itemId, key: 'first' }))
+      await cli('update-goal', '--json', JSON.stringify({ goalId: goal.goalId, emoji: '🚶', key: 'icon' }))
+      assert.equal((await cli('goals')).goals.length, 1)
+      assert.equal((await cli('due', '--json', '{}')).daily[0].checkIns, 1)
+      page = await context.newPage()
+      await page.goto(server.url)
+      if (end === 'expiry') await page.getByRole('heading', { name: 'Agent paired' }).waitFor()
+      assert.equal((await cli('sync', '--owner')).pending, 0)
+      if (end === 'expiry') {
+        await page.getByRole('heading', { name: '1 goal in Habit' }).waitFor()
+        await page.locator('.intro-goals').getByText('Walk').waitFor()
+        await page.reload()
+        await page.locator('.intro-goals').getByText('Walk').waitFor()
+        assert.equal(await page.getByLabel('Setup prompt').count(), 0)
+        await click('Continue to Habit')
+      }
+      await page.getByText('Test assistant · Agent paired').waitFor()
+      await page.getByText('1 of 3', { exact: true }).waitFor()
+      if (end === 'disconnect') {
+        // Each CLI exits while the owner is offline. Both queued deltas
+        // must arrive in order, without a detached delivery worker.
+        await page.close()
+        await cli('log', '--json', JSON.stringify({ itemId: goal.itemId, key: 'second' }))
+        const queued = await cli('sync', '--owner')
+        assert.equal(queued.pending, 0)
+        assert.equal(queued.awaitingOwner, true)
+        await cli('log', '--json', JSON.stringify({ itemId: goal.itemId, key: 'third' }))
+        assert.equal((await cli('sync', '--owner')).awaitingOwner, true)
+        const waiting = await cli('sync', '--status')
+        assert.equal(waiting.queued, 1)
+        // No post-pairing WebRTC is available on this device.
+        await context.addInitScript(() => {
+          Object.defineProperty(window, 'RTCPeerConnection', { value: undefined })
         })
-      ).status,
-      404,
-    )
-    await a.click('Approve agent')
-    await a.page.getByText('Agent connected').waitFor()
-    assert.deepEqual((await a.call('habit_goals')).goals, [])
-    await a.page.close()
-    const queued = await a.call('habit_create_goal', goal)
-    assert.deepEqual(queued, { queued: true, saved: false })
-    await a.reopen()
-    await a.page.getByText('Agent connected').waitFor()
-    const restored = await a.call('habit_goals')
-    assert.equal((restored.goals as unknown[]).length, 1)
-    const saved = await a.call('habit_create_goal', goal)
-    assert.deepEqual(await a.call('habit_create_goal', goal), saved)
-    await a.call('habit_log', { itemId: saved.itemId, key: 'walk-am' })
-    const patch = { goalId: saved.goalId, emoji: '🚶', key: 'walk-icon' }
-    const updated = await a.call('habit_update_goal', patch)
-    assert.deepEqual(await a.call('habit_update_goal', patch), updated)
-    const scheduled = await a.call('habit_goals', { date: updated.effectiveFrom })
-    assert.equal((scheduled.goals as { emoji: string }[])[0].emoji, '🚶')
-    await a.click('Continue to Habit')
-    await a.page.getByText('1 of 3', { exact: true }).waitFor()
-    const indicator = a.page.locator('.agent-status')
-    await indicator.getByText('Agent connected').click()
-    await a.page.keyboard.press('Escape')
-    const pill = await indicator.boundingBox()
-    const nav = await a.page.getByRole('navigation', { name: 'Main' }).boundingBox()
-    assert.ok(pill && nav && pill.y + pill.height <= nav.y)
-    await a.click('Add one to Walk')
-    await a.page.getByText('2 of 3', { exact: true }).waitFor()
-    await a.page.getByRole('button', { name: 'Undo', exact: true }).waitFor()
-    assert.equal(await indicator.isVisible(), false)
-    await a.page.keyboard.press('Escape')
-    await indicator.waitFor()
-    const tasks = (await a.call('habit_due')).daily as Array<{ checkIns: number }>
-    assert.equal(tasks[0].checkIns, 2)
-    assert.ok(!('entries' in tasks[0]))
-    await b.click('Approve agent')
-    await b.page.getByText('Agent connected').waitFor()
-    assert.deepEqual((await b.call('habit_goals')).goals, [])
-    // Exercise the published examples through the actual HTTP tool schemas.
-    const guide = await (await fetch(server.url + '/llms.txt')).text()
-    const examples = guide.split('\n').filter((line) => line.startsWith('{"title":'))
-    assert.ok(examples.length > 3)
-    for (const example of examples) await b.call('habit_create_goal', JSON.parse(example))
-    const { goals } = (await b.call('habit_goals')) as { goals: import('@habit/client').GoalRevision[] }
-    assert.equal(goals.length, examples.length)
-    const cardio = goals.find((g) => g.title === 'Cardio')!.items[0]
-    await b.call('habit_log', {
-      itemId: cardio.itemId,
-      values: { [cardio.fields[0].fieldId]: 60 },
-      key: 'session-1',
-    })
-    const { weekly } = (await b.call('habit_due')) as { weekly: import('@habit/client').Task[] }
-    assert.equal(weekly.find((t) => t.itemId === cardio.itemId)!.score, 0.5)
-    await b.click('Continue to Habit')
-    await b.page.getByText('60 of 120 min', { exact: true }).waitFor()
-    const remoteIndicator = b.page.locator('.agent-status')
-    await remoteIndicator.waitFor()
-    await b.transport.terminateSession()
-    await remoteIndicator.waitFor({ state: 'hidden' })
-    await b.click('Settings')
-    await b.click('Agent access')
-    await b.page.getByLabel('Setup prompt').waitFor()
-    await b.click('Cancel')
-    await a.click('Goals')
-    await a.click('Disconnect')
-    await indicator.waitFor({ state: 'hidden' })
-    await a.click('Settings')
-    await a.click('Agent access')
-    const pendingPrompt = await a.page.getByLabel('Setup prompt').inputValue()
-    await a.page.reload()
-    await a.click('Agent access')
-    assert.equal(await a.page.getByLabel('Setup prompt').inputValue(), pendingPrompt)
-    await a.click('Close')
-    await a.click('Day')
-    await a.page.getByText('2 of 3', { exact: true }).waitFor()
-
-    // The approval sheet follows the session even after leaving Settings.
-    await a.click('Settings')
-    await a.click('Agent access')
-    const prompt = await a.page.getByLabel('Setup prompt').inputValue()
-    assert.equal(prompt, pendingPrompt)
-    const authorization = /^Authorization: (Bearer [\w-]{32})$/m.exec(prompt)?.[1]
-    assert.ok(authorization)
-    await a.click('Close')
-    await a.click('Day')
-    const denied = new Client({ name: 'Unexpected client', version: '1' })
-    clients.push(denied)
-    const headers = { Authorization: authorization }
-    await denied.connect(new StreamableHTTPClientTransport(endpoint, { requestInit: { headers } }))
-    const dialog = a.page.getByRole('dialog', { name: 'Allow this agent?' })
-    await dialog.getByText('Unexpected client').waitFor()
-    assert.ok(await dialog.evaluate((el) => el.matches(':modal')))
-    await a.click('Deny access')
-    await dialog.waitFor({ state: 'hidden' })
-    assert.equal((await fetch(endpoint, { headers })).status, 401)
-    assert.equal(
-      (
-        await fetch(endpoint, {
-          method: 'POST',
-          headers: { ...a.headers, 'mcp-session-id': a.transport.sessionId! },
-        })
-      ).status,
-      401,
-    )
-  },
-)
+        page = await context.newPage()
+        await page.goto(server.url)
+        await page.getByText('3 of 3 · Done', { exact: true }).waitFor()
+        const delivered = await cli('sync', '--owner')
+        assert.equal(delivered.pending, 0)
+        assert.equal(delivered.awaitingOwner, false)
+        assert.ok(delivered.lastOwnerSync > queued.lastOwnerSync)
+        await click('Settings')
+        await page.getByRole('button', { name: /^Agent access/ }).click()
+        const sheet = page.getByRole('dialog')
+        await sheet.getByText('Test assistant', { exact: true }).waitFor()
+        assert.equal(await sheet.getByLabel('Setup prompt').count(), 0)
+        page.once('dialog', (dialog) => dialog.accept())
+        await sheet.getByRole('button', { name: 'Disconnect' }).click()
+        await sheet.getByText(/Agent access has ended/).waitFor()
+        await click('Close')
+        await click('Day')
+        await page.locator('.agent-status').waitFor({ state: 'hidden' })
+        await page.reload()
+        await page.getByText('3 of 3 · Done', { exact: true }).waitFor()
+      } else {
+        // Simulate the owner resuming after the membership deadline.
+        await page.close()
+        page = await context.newPage()
+        await page.clock.setFixedTime(new Date(Date.parse(agent.expiresAt) + 1000))
+        await page.goto(server.url)
+        await click('Settings')
+        await page.getByText('Paired devices', { exact: true }).waitFor()
+        assert.equal(await page.getByText('Test assistant', { exact: true }).count(), 0)
+      }
+      assert.equal(await page.locator('.agent-status').count(), 0)
+    },
+  )

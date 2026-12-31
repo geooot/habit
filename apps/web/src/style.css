@@ -367,14 +367,6 @@ dialog::backdrop {
   border-radius: 4px;
   background: var(--track);
 }
-.agent-approval {
-  display: grid;
-  gap: 12px;
-  overflow-wrap: anywhere;
-}
-.agent-approval .link {
-  justify-content: center;
-}
 .goal-preview {
   margin-top: 14px;
 }

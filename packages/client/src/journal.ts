@@ -182,7 +182,14 @@ export async function readJournal(envelopes: string[], profile: Profile, upgrade
         excluded.set(operation.id, parents)
         continue
       }
-      const device: Device = old && !stale ? { ...contact.device, revokedAt: undefined } : contact.device
+      // Expiry blocks new exchanges, not replay of previously received edits.
+      // Rotation pins the exact ciphertext cutoff just like manual revocation.
+      const device: Device = {
+        ...contact.device,
+        expiresAt: undefined,
+        kind: undefined,
+        revokedAt: old && !stale ? undefined : contact.device.revokedAt,
+      }
       authorize({ ...contact, device }, profile.accountId, operation)
       const proposal = { operation, author, parents, before, resolution, editedAt }
       if (stale) outstanding.push(proposal)

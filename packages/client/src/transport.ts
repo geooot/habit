@@ -1,14 +1,21 @@
 import type { Link } from './protocol.ts'
 
 export type Channel = Link & { binding: string; close(): void }
-export function endpoint(server: string, room: string) {
+export function serverOrigin(server: string) {
   const url = new URL(server)
   if (url.username || url.password || url.search || url.hash || url.pathname !== '/')
     throw new Error('Use a signaling origin without credentials or a path.')
-  if (url.protocol === 'https:') url.protocol = 'wss:'
-  else if (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
-    url.protocol = 'ws:'
-  else throw new Error('Use HTTPS or loopback HTTP for signaling.')
+  if (
+    url.protocol !== 'https:' &&
+    !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
+  )
+    throw new Error('Use HTTPS or loopback HTTP for signaling.')
+  return url
+}
+
+export function endpoint(server: string, room: string) {
+  const url = serverOrigin(server)
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
   if (!/^[A-Za-z0-9_-]{16,128}$/.test(room)) throw new Error('Invalid rendezvous')
   url.pathname = '/signal/' + room
   return url.href
@@ -40,6 +47,7 @@ export async function connect(
   const pending = Promise.withResolvers<Channel>()
   let waiting: ReturnType<typeof Promise.withResolvers<string>> | undefined
   const inbox: string[] = []
+  let disconnected: ReturnType<typeof setTimeout> | undefined
   let closed = false
   let channel: RTCDataChannel | undefined
   const abort = () => stop(new Error('Connection cancelled'))
@@ -50,6 +58,7 @@ export async function connect(
   function stop(error = new Error('Peer disconnected')) {
     if (closed) return
     closed = true
+    clearTimeout(disconnected)
     clearTimeout(timer)
     signal?.removeEventListener('abort', abort)
     pending.reject(error)
@@ -87,7 +96,8 @@ export async function connect(
           binding,
           close: () => stop(),
           send(data) {
-            if (closed || data.length > 16384) throw new Error('Channel closed or frame too large')
+            if (closed) throw new Error('Peer disconnected')
+            if (data.length > 16384) throw new Error('Frame too large')
             dc.send(data)
           },
           async receive() {
@@ -110,7 +120,11 @@ export async function connect(
   }
   pc.ondatachannel = (e) => attach(e.channel)
   pc.onconnectionstatechange = () => {
-    if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') stop()
+    clearTimeout(disconnected)
+    if (closed) return
+    if (pc.connectionState === 'failed') stop(new Error('WebRTC connection failed'))
+    // A network transition can briefly interrupt ICE without closing the data channel.
+    if (pc.connectionState === 'disconnected') disconnected = setTimeout(() => stop(), 10000)
   }
   socket.onerror = () => stop(new Error('Could not reach signaling server.'))
   async function publish() {

@@ -18,14 +18,14 @@ Start with five-minute windows and compare against normal traffic for the same s
 | --- | --- |
 | Is traffic backing up? | Plot the rate of the count in `http.server.request.duration` alongside its p95 in seconds and `http.server.active_requests`. Break out `http.route` and `http.response.status_code`. Aborted requests have `error.type=aborted`. |
 | Is the process saturated? | The rate of `process.cpu.time` in seconds per second gives cores used. Compare with resident bytes in `process.memory.usage` and `nodejs.eventloop.delay.p99` in seconds per export interval. |
-| Are clients being turned away? | Watch `habit.signal.upgrades` by status. 429 indicates rate limiting and 503 indicates capacity pressure. Check `habit.agent.sessions` and `habit.operation.active` for signaling rooms and outstanding agent calls. |
-| Is peer work failing? | Use the count and p95 from `habit.operation.duration` by `operation` and `outcome`. Sync and recovery timing starts after connection. Idle listeners normally retry about once per minute each. A sustained jump in `habit.peer.connect.retries` can indicate signaling trouble. |
+| Are clients being turned away? | Watch `habit.signal.upgrades` by status. 429 indicates rate limiting and 503 indicates capacity pressure. Check `habit.operation.active` for signaling rooms. |
+| Is peer work failing? | Use the count and p95 from `habit.operation.duration` by `operation` and `outcome`. Sync measures mailbox exchanges. Storage peers check the inbox every 1.5 seconds while online. A sustained jump in `habit.peer.connect.retries` can indicate signaling trouble. |
 
 Configure alerts in your monitoring backend. As a starting point, investigate a doubling of p95 latency over baseline for ten minutes while active requests climb. On low-traffic instances, check the request count before interpreting percentiles. Signaling duration includes time waiting for another peer.
 
 ## WebSocket traffic
 
-On `habit-server`, group by `channel` (`signaling` or `agent`). Compare the rates of `habit.websocket.messages` and `habit.websocket.bytes` by `direction` (`inbound` or `outbound`) with p95 of `habit.websocket.message.size` in bytes. If traffic spikes while `habit.websocket.connections` stays flat, check whether each connection is sending more messages or larger ones.
+On `habit-server`, compare the rates of `habit.websocket.messages` and `habit.websocket.bytes` by `direction` (`inbound` or `outbound`) with p95 of `habit.websocket.message.size` in bytes. If traffic spikes while `habit.websocket.connections` stays flat, check whether each connection is sending more messages or larger ones.
 
 Counts include complete inbound messages even when Habit rejects them, and outbound messages once the local write succeeds. Bytes measure application payloads, excluding framing, ping/pong, TLS and direct WebRTC transfers. A successful write doesn't confirm receipt by the peer.
 

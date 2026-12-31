@@ -130,17 +130,6 @@
   color: var(--green);
 }
 
-.settings-main .agent-panel code {
-  padding: 12px;
-  text-align: left;
-  font-size: 14px;
-  overflow-wrap: anywhere;
-}
-.agent-panel input {
-  font-family: ui-monospace, monospace;
-  font-size: 14px;
-}
-
 .settings-layout {
   padding-top: 10px;
   row-gap: 22px;
@@ -217,22 +206,11 @@
 .connection-panel form :is(label, .wide) {
   margin: 0;
 }
-.agent-panel textarea,
-.agent-panel .agent-placeholder {
+.agent-panel textarea {
   min-height: calc(5lh + 24px);
   line-height: 1.45;
   font-size: 16px;
   margin: 0;
-}
-.agent-placeholder {
-  display: grid;
-  place-items: center;
-  text-align: center;
-  padding: 11px;
-  border: 1px solid var(--track);
-  border-radius: 12px;
-  background: var(--surface);
-  color: var(--sub);
 }
 .storage-install,
 .storage-options summary {
@@ -299,4 +277,70 @@
 .storage-create input {
   margin: 0;
   padding: 0;
+}
+
+.connection-sheet:has(.agent-sessions) {
+  height: auto;
+}
+.agent-sessions {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-session {
+  padding: 16px;
+}
+.agent-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.agent-identity strong {
+  display: block;
+  font-size: 17px;
+  letter-spacing: -0.4px;
+}
+.agent-identity small {
+  display: block;
+  margin-top: 2px;
+}
+.agent-identity .remove {
+  margin-left: auto;
+  flex: none;
+}
+.agent-mark {
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--green) 12%, var(--surface));
+  color: var(--green);
+  border-radius: 50%;
+  flex: none;
+  width: 42px;
+  height: 42px;
+}
+.agent-mark svg {
+  stroke-width: 2.6;
+}
+.agent-session dl {
+  border-top: 1px solid var(--line);
+  margin: 14px 0 0;
+  padding-top: 12px;
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+}
+.agent-session dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.agent-session dt {
+  color: var(--sub);
+}
+.agent-session dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
 }

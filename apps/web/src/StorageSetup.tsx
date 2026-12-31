@@ -244,7 +244,7 @@ export function StorageSetup(props: { sync: SyncController; close: (showKey: boo
           </Show>
           <Show when={step() === 2}>
             <p>
-              <strong>{peer()?.label}</strong> received your first encrypted copy.
+              <strong>{peer()?.label}</strong> is paired. Check that it can receive encrypted backups.
             </p>
             <Show
               when={system()}

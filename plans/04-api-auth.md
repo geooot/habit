@@ -1,12 +1,12 @@
 # 04 · Habit API and authentication
 
-**Proposed P2P contract.** Clients pair and exchange [encrypted changes](02-sync.md) over WebRTC. The signaling service only introduces peers. An optional identity service provides account login, passkeys and rendezvous authorization. An always-on device with only `sync` can hold encrypted history. Neither service assigns a global write order. The examples abbreviate public identifiers and protocol bytes. Plaintext habit examples below are client-side fixtures only.
+**Current transport.** Devices pair over WebRTC and exchange [encrypted changes](02-sync.md) via HTTPS inboxes. The server has no global write order. The optional hosted identity, bearer and passkey routes below are proposals. Current mailbox requests use device signatures. Plaintext habit examples are client-side fixtures.
 
 ## Trust and transport
 
 For deployments with the identity service, serve enrollment JSON under `/v1` on the configured [tailnet HTTPS origin](../nix/README.md). Examples omit the prefix. Require `Content-Type: application/json` on bodies, reject unknown properties and duplicate keys, and return `Cache-Control: no-store`. Exclude API traffic from service worker caches. Allow only the configured web origin, reject foreign Origin headers and use no ambient cookie authentication. Native clients may omit Origin. Never forward credentials on redirects.
 
-A device creates a random UUID and a 32-byte cryptographically random secret before enrollment. Persist both before sending anything. Never reuse a device ID across enrollment attempts, except to retry the same request. Enforce uniqueness across enrollment routes, including revoked identities. The API credential is `Authorization: Bearer <deviceId>.<base64url-secret>`. Store only a verifier of the secret on the server and compare in constant time. A device ID, account ID, network location or user code alone capabilities no access. Look up the active device, account and capabilities on **every** protected request, including retries. Serialize revocation with the final authorization check at write commit, enrollment and token issuance.
+A device creates a random UUID and a 32-byte cryptographically random secret before enrollment. Persist both before sending anything. Never reuse a device ID across enrollment attempts, except to retry the same request. Enforce uniqueness across enrollment routes, including revoked identities. The API credential is `Authorization: Bearer <deviceId>.<base64url-secret>`. Store only a verifier of the secret on the server and compare in constant time. A device ID, account ID, network location or user code alone grants no access. Look up the active device, account and capabilities on **every** protected request, including retries. Serialize revocation with the final authorization check at write commit, enrollment and token issuance.
 
 | Capability | Authority |
 | --- | --- |
@@ -75,7 +75,7 @@ Use an eight-character random base32 user code and an independent 32-byte random
 
 **Decide and redeem.** `POST /pairings/p1/decision` binds the approved request, public join package and capabilities to the authenticated owner. First decision wins. Changing the request requires a new pairing. The requester polls `POST /pairings/redeem` with the pairing ID, device code, device ID and device secret. Check both private proofs. Return `202` while pending, `429` for early polls with backoff, `404` for mismatches, `403` for denial and `410` for expiry. A successful redemption consumes the code once and reserves the verified device for admission. Recover a lost response via session lookup.
 
-**Admit the device.** Record its approved capabilities for all devices. An installation granted only `sync` can now replicate. Continue with content-key admission only for devices granted `decrypt`. Recheck the approving owner, reservation and verified membership history. Use the direct authenticated channel for the protected invitation, signed permissions and initial history. Keep content invitations out of signaling and replicated blobs. Commit membership and local key state before reporting success. If the session breaks, reconcile the approved identities and membership before retrying. Pause conflicting membership changes for owner review. In deployments without hosted accounts, verify both devices directly and skip the HTTP account routes.
+**Admit the device.** Record its approved capabilities for all devices. An installation granted only `sync` can now replicate. Continue with content-key admission only for devices granted `decrypt`. Recheck the approving owner, reservation and verified membership history. Use the pairing channel for the signed directory and the protected invitation. Transfer encrypted history through the inbox. The server also holds the signed public directory with sealed key packages. Commit membership and local key state before reporting success. If the session breaks, reconcile the approved identities and membership before retrying. Pause conflicting membership changes for owner review. In deployments without hosted accounts, verify both devices directly and skip the HTTP account routes.
 
 Limit bootstrap and pairing starts to five per minute per source address, lookup and decision failures to five per ten minutes per owner and address, and invalid redemptions per address and request. Apply a deployment-wide cap too. Use server time and return `429` with seconds to wait. Expire abandoned reservations. Never let an unauthenticated failure revoke a working device.
 
@@ -110,13 +110,19 @@ Bind a fresh random challenge to purpose, pending device or owner session, origi
 
 ## Signaling and peer authorization
 
-Use a short-lived, two-party rendezvous on WSS. Restrict signaling to WebRTC offers, answers and ICE candidates. Bound message sizes, rate-limit attempts, expire rooms and discard setup data. Authenticate the intended endpoints independently of signaling. Bind the verified identity to the live connection. The [local spike](../prototypes/p2p/README.md) uses loopback rooms with pre-pinned test identities. Production authorization and channel binding remain release gates.
+The server pairs two WSS connections in a short-lived room under `/signal/`. Device pairing exchanges WebRTC session descriptions. Recovery rooms relay the sealed backup protocol over WSS. Neither room handles regular replication.
 
-The same list, enrollment and revocation endpoints cover every device. Require `sync` and active membership in the same account at both ends before sending state vectors. Either device can durably acknowledge an encrypted update regardless of decryption access. The API has no storage-specific endpoint, device type, capability or database format. Keep enrollment secrets and passkey records outside replicated documents. Verify distinct accounts, read-only roles, revoked clients and expired sessions at each peer.
+### POST /mailbox
+
+The HTTPS body carries the mailbox ID (owner signing key thumbprint), device ID, directory revision and a signed protocol v2 request. It can include the signed directory, a Yjs state vector or an encrypted update. The signature binds the routing fields, time, fresh nonce and any vector digest, upload digest, previous packet ID and acknowledgement. The server verifies active membership, rejects replays and allows two minutes of clock skew. An older directory must be refreshed before delivery.
+
+A response can supply a newer signed directory or the oldest outstanding packet, signed receipts and the last queued packet ID for each destination. A sender preparing uploads also receives signed recipient vectors once its inbox is empty. Verify the vectors before computing missing operations. Each upload appends to one sender–recipient queue if its previous packet ID matches. SQLite commits before the server responds. The recipient commits before signing a receipt for that packet ID. Acknowledgement removes only the head of that queue. See [retention and limits](02-sync.md#one-write-from-start-to-finish).
+
+Handle 403 as denied access, 409 as a replay or concurrent update, 426 as an obsolete client, 428 as a request for the signed directory and 507 as a storage failure. Outstanding v1 deliveries migrate in place. Upgrade the web app, CLI and storage peers together. Preserve local edits across errors. A mailbox cannot restore a lost installation.
 
 ## One atomic write contract
 
-The local client commits the operation and pending status together. Peers exchange state vectors, missing updates and acknowledgements over an ordered reliable data channel. Each encrypted envelope binds its author, account, version, membership epoch, causal context, operation ID and complete transaction. Keep all domain identifiers inside encryption. No HTTP write endpoint or server counter is required.
+The local client commits the operation and pending status together. Devices send encrypted replicas and signed receipts over HTTPS. Each encrypted envelope binds its author, account, version, membership epoch, causal context, operation ID and complete transaction. Keep all domain identifiers inside encryption. Only the client interprets domain writes.
 
 A receipt says what a specific peer received or durably stored. A trusted client independently validates each complete transaction after decryption. Apply the whole transaction or exclude it from the projection. The spike exchanges one change per operation. Multi-change transactions, durable client acknowledgements and bounded snapshot transfer still need testing.
 
@@ -188,18 +194,20 @@ Apply the [automatic conflict rules](02-sync.md#conflict-rules) on every trusted
 
 - Reject unexpected messages, oversized frames, missing authorization and unverifiable identities. Preserve local work on interruption.
 - Reconcile verified membership before retrying a stale operation. Pause if membership history is incomplete. Quarantine invalid changes without blocking unrelated work.
-- Back off after timeouts and retry via state vectors. Keep decrypted data out of logs and diagnostics. Return only requested fields to authorized tools.
+- Back off after timeouts and check the last queued packet for each destination before retrying. Keep decrypted data out of logs and diagnostics. Return only requested fields to authorized tools.
 
 ## CLI and stdio MCP
 
-Use separate paired installations and persistent stores by default. Run `habit pair --label Laptop` or `habit mcp pair --label Assistant` interactively outside the agent session. Start `habit mcp serve` only with a configured profile. Reserve stdout for MCP messages. Expose no pairing, credential, arbitrary HTTP, SQL or device administration tool. Treat stored labels, text and notes as untrusted data. Return only the fields needed for the requested operation.
+Temporary agents follow `/llms.txt`, verify the bundled `/habit.mjs` download and run `pair --kind agent --background`. Their private profile persists across follow-ups until the session ends. After each batch, `sync --owner` queues encrypted changes and collects receipts. A successful enqueue lets the process exit. Continue planning and editing while delivery is queued. Check receipts again when wrapping up or near expiry. If the owner still needs to collect edits, give one reminder to open Habit before access ends. Never require a manual confirmation to continue the conversation.
+
+For persistent installations, use separate paired profiles by default. Run `habit pair --label Laptop` or `habit mcp pair --label Assistant` interactively outside the agent session. Start `habit mcp serve` only with a configured profile. Reserve stdout for MCP messages. Expose no pairing, credential, arbitrary HTTP, SQL or device administration tool. Treat stored labels, text and notes as untrusted data. Return only the fields needed for the requested operation.
 
 | CLI | MCP tool | Shared client behavior |
 | --- | --- | --- |
 | `habit due --date 2027-01-04 --json` | `habit_due` | Project local tasks with goal, revision, item, window, progress and field schema. Include freshness. |
 | `habit log --goal g1 --revision r1 --item i1 --date 2027-01-04 --key brush-am --json` | `habit_log` | Validate a new entry locally and save it with its queued operation. |
 | `habit undo --entry e1 --version ev1 --key undo-am --json` | `habit_retract` | Retract only the named entry at the supplied version. |
-| `habit sync --json` | `habit_sync` | Attempt a bounded flush and refresh. Return pending count, last successful sync, verification failures and authorization state. |
+| `habit sync` | `habit_sync` | Drain the inbox and queue local edits. Return local pending count, recipients awaiting acknowledgement, and the last sync time. |
 
 For a weekly workout, `habit_log` takes the following arguments and returns the structured result below while offline.
 
@@ -254,4 +262,4 @@ Only an importer can attach a new origin. A correction must keep the same source
 
 ## Contract tests before release
 
-Run the [P2P exit checks](02-sync.md#prototype-exit-checks) on browser and Node with two unrelated accounts. Drop signaling after connection setup. Repeat with storage disabled and with storage restarted. Inject failures at every durable boundary. Exercise grant changes, wrong identities, duplicate and stale edits, missing history, revoked members, connector replay and automatic conflict resolution. Verify no plaintext or content keys enter signaling, storage, logs or backups.
+Run the [P2P exit checks](02-sync.md#prototype-exit-checks) on browser and Node with two unrelated accounts. Disable WebRTC after pairing, exit the sender and restart the mailbox server before the recipient reconnects. Repeat with storage disabled and with storage restarted. Inject failures at every durable boundary. Exercise grant changes, wrong identities, duplicate and stale edits, missing history, revoked members, connector replay and automatic conflict resolution. Verify no plaintext or content keys enter signaling, storage, logs or backups.

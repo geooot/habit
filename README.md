@@ -5,7 +5,7 @@
 
 Habit is an offline habit tracker. Set a schedule, see what’s due today, and log a check-in or a measurement. For a weekly goal like “walk for 120 minutes,” every walk counts toward the same total, whichever days you go.
 
-Your history lives in your browser. You can use Habit on one device or pair devices to sync encrypted changes over WebRTC.
+Your history lives in your browser. You can use Habit on one device or pair devices over WebRTC. Encrypted changes sync through HTTPS inboxes, so devices can come online at different times.
 
 ## Run locally
 
@@ -26,12 +26,12 @@ Sync and recovery are experimental. If you use a storage peer, save the owner’
 
 - [Goal examples](docs/goals.md) cover daily check-ins, weekly totals, and workout sets.
 - [Device sync and recovery](docs/sync.md) covers pairing, CLI commands, storage peers, and restoring backups.
-- [Agent access](docs/agents.md) explains what an MCP client can read and change.
+- [Agent access](docs/agents.md) covers temporary CLI devices and persistent stdio MCP access.
 - [NixOS deployment](nix/README.md) shows how to serve Habit over HTTPS for a phone.
 
 ## Development
 
-Run `pnpm dev` for hot reload or `pnpm start` for the built app with the signaling server. Run `pnpm check` for formatting, lint, types, tests, and builds.
+Run `pnpm dev` for hot reload or `pnpm start` for the built app with pairing and encrypted inboxes. Run `pnpm check` for formatting, lint, types, tests, and builds.
 
 [Browser tests and builds](docs/development.md) · [Data model](plans/01-data-model.md) · [Project plans](plans/README.md) · [OpenTelemetry](docs/observability.md)
 

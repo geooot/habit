@@ -2,7 +2,7 @@ import { HomeScreen } from './HomeScreen'
 import { PairDevice } from './PairDevice'
 import { StorageSetup } from './StorageSetup'
 import { Backups, BackupSheet } from './Backups'
-import { AgentPanel } from './AgentPanel'
+import { AgentPanel, deviceAccess, disconnectAgent } from './AgentPanel'
 import { createSignal, For, onSettled, Show } from 'solid-js'
 import type { Member } from '@habit/client'
 import type { SyncController } from './sync'
@@ -19,7 +19,7 @@ function ConnectionSheet(props: { sync: SyncController; pairing: boolean; close:
     dialog.showModal()
   })
   function close() {
-    if (props.pairing && sync.busy()) sync.cancel()
+    if (sync.busy() === 'Pairing' || (props.pairing && sync.busy())) sync.cancel()
     props.close()
   }
   return (
@@ -67,10 +67,6 @@ function ConnectionSheet(props: { sync: SyncController; pairing: boolean; close:
 export function Settings(props: { sync: SyncController }) {
   const sync = props.sync
   const [setup, setSetup] = createSignal<'storage' | 'key' | 'pair' | 'agent'>()
-  function openAgent() {
-    if (sync.agent.phase() === 'idle' || sync.agent.phase() === 'ended') sync.agent.start()
-    setSetup('agent')
-  }
   const profile = () => sync.current()?.profile
   const owner = () => profile()?.ownerId === profile()?.deviceId
   const others = () =>
@@ -84,24 +80,17 @@ export function Settings(props: { sync: SyncController }) {
         <div class="split">
           <div>
             <strong>{m.label}</strong>
-            <Show when={canRead && sync.current()?.automatic}>
-              <Show
-                when={sync.connected().includes(m.device.deviceId)}
-                fallback={<small>Not connected</small>}
-              >
-                <small class="live-device">Connected</small>
-              </Show>
+            <Show when={m.device.expiresAt}>
+              <small>
+                {m.device.kind === 'agent' ? 'Agent · ' : ''}Expires{' '}
+                {new Date(m.device.expiresAt!).toLocaleString()}
+              </small>
             </Show>
-            <small>
-              {canRead
-                ? m.device.capabilities.includes('goals')
-                  ? 'Edit goals and entries'
-                  : m.device.capabilities.includes('entries')
-                    ? 'Read and log'
-                    : 'Read only'
-                : 'Encrypted storage'}
-            </small>
-            <Show when={!canRead}>
+            <Show when={sync.current()?.mailbox?.waiting.includes(m.device.deviceId)}>
+              <small>Awaiting receipt</small>
+            </Show>
+            <small>{deviceAccess(m)}</small>
+            <Show when={!canRead || lastSync()}>
               <small>
                 {lastSync() ? 'Last sync ' + new Date(lastSync()!).toLocaleString() : 'No recorded sync'}
               </small>
@@ -118,6 +107,7 @@ export function Settings(props: { sync: SyncController }) {
               class="link remove"
               disabled={!!sync.busy()}
               onClick={() => {
+                if (m.device.kind === 'agent') return void disconnectAgent(sync, m)
                 if (
                   confirm(
                     'Revoke ' +
@@ -162,12 +152,13 @@ export function Settings(props: { sync: SyncController }) {
                   />
                 </label>
                 <small>
-                  Keep Habit open on both devices for live updates. Offline edits sync when you reconnect.
-                  Storage devices are checked after edits and on return.
+                  {sync.current().automatic
+                    ? 'Habit syncs while open and when you return.'
+                    : 'Use Sync now beside a paired device to share changes.'}
                 </small>
               </Show>
             </div>
-            <Show when={setup() !== 'storage' && setup() !== 'pair'}>
+            <Show when={setup() !== 'storage' && setup() !== 'pair' && setup() !== 'agent'}>
               <SyncActivity sync={sync} />
             </Show>
             <Show when={sync.unmatched().length}>
@@ -200,10 +191,10 @@ export function Settings(props: { sync: SyncController }) {
                 Storage peers <Icon name="next" size={18} />
               </button>
               <Show when={owner()}>
-                <button onClick={openAgent}>
+                <button disabled={!!sync.busy()} onClick={() => setSetup('agent')}>
                   Agent access
-                  <Show when={sync.agent.phase() === 'active'}>
-                    <small class="live-device">Connected</small>
+                  <Show when={sync.agents().length}>
+                    <small class="live-device">Paired</small>
                   </Show>
                   <Icon name="next" size={18} />
                 </button>
@@ -226,17 +217,6 @@ export function Settings(props: { sync: SyncController }) {
                       {owner() ? 'Owner' : 'Can edit goals and entries'} · {p().deviceId}
                     </small>
                   </details>
-                  <Show
-                    when={
-                      group(true).some((m) => !sync.connected().includes(m.device.deviceId)) ||
-                      group(false).length
-                    }
-                  >
-                    <small>For manual sync, listen here and tap Sync now on the other device.</small>
-                    <button class="link" disabled={!!sync.busy()} onClick={() => void sync.listen()}>
-                      Listen for a connection
-                    </button>
-                  </Show>
                   <For each={group(true)}>{row}</For>
                 </div>
               </section>

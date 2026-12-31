@@ -26,7 +26,25 @@ const permissions: Record<Access, Capability[]> = {
   edit: ['sync', 'decrypt', 'entries', 'goals'],
 }
 type PublicKeys = { deviceId: string; signing: JWK; receiving?: JWK }
-export type Enrollment = { signing: JWK; receiving?: JWK; public: PublicKeys; access: Access; label: string }
+type Terms = { kind?: 'agent'; durationMinutes?: number }
+function validateTerms({ kind, durationMinutes }: Terms) {
+  if (kind !== undefined && kind !== 'agent') throw new Error('Unknown device kind')
+  if (durationMinutes === undefined && !kind) return
+  if (
+    !durationMinutes ||
+    !Number.isSafeInteger(durationMinutes) ||
+    durationMinutes < 1 ||
+    durationMinutes > 1440
+  )
+    throw new Error('Choose a duration from 1 to 1440 minutes.')
+}
+export type Enrollment = Terms & {
+  signing: JWK
+  receiving?: JWK
+  public: PublicKeys
+  access: Access
+  label: string
+}
 export type Directory = {
   recovery?: { signing: JWK; sealed: string }
   accountId: string
@@ -41,11 +59,14 @@ function publicKey(key: JWK): JWK {
   if (key.kty !== 'EC' || key.crv !== 'P-256' || !key.x || !key.y) throw new Error('Invalid public key')
   return { kty: key.kty, crv: key.crv, x: key.x, y: key.y }
 }
-export async function enrollment(label: string, access: Access): Promise<Enrollment> {
+export async function enrollment(label: string, access: Access, terms: Terms = {}): Promise<Enrollment> {
+  validateTerms(terms)
   if (!Object.hasOwn(permissions, access)) throw new Error('Unknown access level')
   const signing = await generateKeyPair('ES256', { extractable: true })
   const receiving = access === 'sync' ? undefined : await generateKeyPair('ECDH-ES', { extractable: true })
   return {
+    kind: terms.kind,
+    durationMinutes: terms.durationMinutes,
     label: label.trim().slice(0, 48) || 'Device',
     access,
     signing: await exportJWK(signing.privateKey),
@@ -95,7 +116,12 @@ async function publish(profile: Profile): Promise<Profile> {
     packages: {},
   }
   for (const m of profile.members) {
-    if (m.device.revokedAt || !m.device.capabilities.includes('decrypt')) continue
+    if (
+      m.device.revokedAt ||
+      (m.device.expiresAt && Date.parse(m.device.expiresAt) <= Date.now()) ||
+      !m.device.capabilities.includes('decrypt')
+    )
+      continue
     if (!m.receiving) throw new Error('Missing recipient public key')
     const content: Content = { secret: profile.secret, timeZone: profile.timeZone, history: profile.history }
     directory.packages[m.device.deviceId] = await new CompactEncrypt(bytes(content))
@@ -161,7 +187,14 @@ export async function createOwner(
   })
 }
 
-export async function admit(profile: Profile, keys: PublicKeys, label: string, access: Access) {
+export async function admit(
+  profile: Profile,
+  keys: PublicKeys,
+  label: string,
+  access: Access,
+  terms: Terms = {},
+) {
+  validateTerms(terms)
   if (
     typeof access !== 'string' ||
     !Object.hasOwn(permissions, access) ||
@@ -175,7 +208,12 @@ export async function admit(profile: Profile, keys: PublicKeys, label: string, a
     deviceId: keys.deviceId,
     accountId: profile.accountId,
     capabilities: permissions[access],
+    ...(terms.kind && { kind: terms.kind }),
+    ...(terms.durationMinutes && {
+      expiresAt: new Date(Date.now() + terms.durationMinutes * 60000).toISOString(),
+    }),
   }
+  if (profile.members.length >= 128) throw new Error('Device directory is full.')
   const receiving = access === 'sync' ? undefined : publicKey(keys.receiving!)
   const candidate: Member = { device, label, signing: publicKey(keys.signing), receiving }
   return publish({ ...profile, members: [...profile.members, candidate] })
@@ -183,7 +221,9 @@ export async function admit(profile: Profile, keys: PublicKeys, label: string, a
 
 export async function revoke(profile: Profile, id: string, accepted: string[]): Promise<Profile> {
   if (id === profile.ownerId) throw new Error('Keep the owner device')
-  const rotate = active(profile, id).device.capabilities.includes('decrypt')
+  const target = member(profile, id).device
+  if (target.revokedAt) throw new Error('Device already revoked')
+  const rotate = target.capabilities.includes('decrypt')
   const members = profile.members.map((m) =>
     m.device.deviceId === id ? { ...m, device: { ...m.device, revokedAt: new Date().toISOString() } } : m,
   )
@@ -276,34 +316,92 @@ async function receiveText(link: Channel) {
     value += data
   }
 }
-type Sponsor = { accountId: string; ownerId: string; signing: JWK; binding: string }
-type Request = { keys: PublicKeys; label: string; access: Access; binding: string }
+type Sponsor = {
+  agentProof?: boolean
+  temporary?: boolean
+  accountId: string
+  ownerId: string
+  signing: JWK
+  binding: string
+}
+type Request = Terms & {
+  agentProof?: boolean
+  keys: PublicKeys
+  label: string
+  access: Access
+  binding: string
+}
 function checkSession(link: Channel, binding: string) {
   if (binding !== link.binding)
     throw new Error('Wrong pairing session. Update and reopen Habit on both devices, then use a new code.')
 }
-export type Review = (details: { label: string; access: Access; comparison: string }) => Promise<boolean>
+export type Review = (
+  details: Terms & { label: string; access: Access; comparison: string },
+) => Promise<boolean | { durationMinutes: number }>
+// The random device code never reaches signaling. Both peers prove possession
+// over the complete request and DTLS binding before admitting an agent.
+async function agentProof(
+  link: Channel,
+  code: string | undefined,
+  sponsor: Sponsor,
+  request: Request,
+  role: 'owner' | 'agent',
+) {
+  if (!code || !codePattern.test(code) || sponsor.agentProof !== true || request.agentProof !== true)
+    throw new Error('Update Habit and download the latest CLI before pairing an agent.')
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(code),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign', 'verify'],
+  )
+  const transcript = (sender: string) => bytes(['habit-agent-pair-v1', sender, sponsor, request])
+  const proof = await crypto.subtle.sign('HMAC', key, transcript(role))
+  return {
+    send() {
+      link.send(base64url.encode(new Uint8Array(proof)))
+    },
+    async verify() {
+      const remote = await link.receive()
+      const peer = role === 'owner' ? 'agent' : 'owner'
+      if (
+        !/^[\w-]{43}$/.test(remote) ||
+        !(await crypto.subtle.verify('HMAC', key, new Uint8Array(base64url.decode(remote)), transcript(peer)))
+      )
+        throw new Error('Agent verification failed. Request a fresh device code.')
+    },
+  }
+}
+
 async function compare(sponsor: Sponsor, request: Request, review: Review) {
   const digest = await crypto.subtle.digest('SHA-256', bytes([sponsor, request]))
   const text = base64url.encode(new Uint8Array(digest).slice(0, 9))
-  if (
-    !(await review({
-      label: request.label,
-      access: request.access,
-      comparison: text.slice(0, 6) + ' ' + text.slice(6),
-    }))
-  )
-    throw new Error('Pairing cancelled')
+  const choice = await review({
+    label: request.label,
+    access: request.access,
+    kind: request.kind,
+    durationMinutes: request.durationMinutes,
+    comparison: text.slice(0, 6) + ' ' + text.slice(6),
+  })
+  if (!choice) throw new Error('Pairing cancelled')
+  const durationMinutes = choice === true ? request.durationMinutes : choice.durationMinutes
+  if (request.durationMinutes && (!durationMinutes || durationMinutes > request.durationMinutes))
+    throw new Error('Cannot extend requested access')
+  return { kind: request.kind, durationMinutes }
 }
 export async function approve(
   link: Channel,
   profile: Profile,
   review: Review,
   save: (profile: Profile) => Promise<void>,
+  code?: string,
 ) {
   const self = active(profile, profile.deviceId)
   requireCapability(self.device, profile.accountId, 'manage')
   const sponsor: Sponsor = {
+    temporary: true,
+    agentProof: !!code,
     accountId: profile.accountId,
     ownerId: profile.deviceId,
     signing: self.signing,
@@ -319,9 +417,14 @@ export async function approve(
     request.label.length > 48
   )
     throw new Error('Invalid joining device')
-  await compare(sponsor, request, review)
+  validateTerms(request)
+  const proof = request.kind === 'agent' ? await agentProof(link, code, sponsor, request, 'owner') : undefined
+  await proof?.verify()
+  const terms = await compare(sponsor, request, review)
+  // Require a live acknowledgement after the owner approves, before saving.
+  proof?.send()
   if ((await link.receive()) !== 'confirmed') throw new Error('Joining device declined')
-  const next = await admit(profile, request.keys, request.label, request.access)
+  const next = await admit(profile, request.keys, request.label, request.access, terms)
   await save(next)
   sendText(link, next.directory!)
   if ((await link.receive()) !== 'installed')
@@ -334,17 +437,29 @@ export async function join(
   keys: Enrollment,
   review: Review,
   save: (profile: Profile) => Promise<void>,
+  code?: string,
 ) {
   const sponsor: Sponsor = JSON.parse(await link.receive())
   checkSession(link, sponsor.binding)
+  if (keys.durationMinutes && sponsor.temporary !== true)
+    throw new Error('Update the owner device before requesting temporary access.')
+  if (keys.kind === 'agent' && (!code || sponsor.agentProof !== true))
+    throw new Error('Update and reopen Habit before pairing an agent.')
   const request: Request = {
+    agentProof: keys.kind === 'agent' ? true : undefined,
     keys: keys.public,
+    kind: keys.kind,
+    durationMinutes: keys.durationMinutes,
     access: keys.access,
     label: keys.label,
     binding: link.binding,
   }
   link.send(JSON.stringify(request))
-  await compare(sponsor, request, review)
+  if (keys.kind === 'agent') {
+    const proof = await agentProof(link, code, sponsor, request, 'agent')
+    proof.send()
+    await proof.verify()
+  } else await compare(sponsor, request, review)
   link.send('confirmed')
   const profile = await refresh(
     {
@@ -368,7 +483,10 @@ export async function join(
     },
     await receiveText(link),
   )
-  if (JSON.stringify(member(profile).device.capabilities) !== JSON.stringify(permissions[keys.access]))
+  const granted = member(profile).device
+  if (granted.kind !== keys.kind || (keys.durationMinutes && !granted.expiresAt))
+    throw new Error('Unexpected device terms')
+  if (JSON.stringify(granted.capabilities) !== JSON.stringify(permissions[keys.access]))
     throw new Error('Different capabilities')
   await save(profile)
   link.send('installed')

@@ -13,7 +13,6 @@ import {
 } from '@habit/client'
 import { createStorageKey, seal, unseal, type Sealed } from './local-crypto'
 
-export type AgentCredential = { secret: string; approved: boolean; expires: number }
 type Introduction = 'welcome' | 'hint' | 'done'
 type Profile = { accountId: string; timeZone: string; introduction?: Introduction; recoveryKey?: string }
 interface Preview extends DBSchema {
@@ -28,7 +27,7 @@ function location(accountId: string, sequence: number) {
   return 'journal/' + accountId + '/' + sequence
 }
 
-type Head = Pick<Installation, 'automatic' | 'lastSync' | 'peerSync'> & {
+type Head = Pick<Installation, 'automatic' | 'lastSync' | 'peerSync' | 'mailbox'> & {
   count: number
   pendingCount: number
   identity: number
@@ -53,7 +52,7 @@ async function prepare(
     head: Head
   },
 ) {
-  const { profile, peer, pending, automatic, lastSync, peerSync } = state
+  const { profile, peer, pending, automatic, lastSync, peerSync, mailbox } = state
   const changed = profile !== previous?.state.profile
   const identity = changed ? generation : previous.head.identity
   const account = profile.accountId
@@ -62,7 +61,7 @@ async function prepare(
   // removes a prefix, so only its length needs to change on disk.
   const added = pending.slice(previous?.state.pending.length ?? 0)
   const count = (previous?.head.count ?? 0) + (update || added.length ? 1 : 0)
-  const head: Head = { count, identity, pendingCount: pending.length, automatic, lastSync, peerSync }
+  const head: Head = { count, identity, pendingCount: pending.length, automatic, lastSync, peerSync, mailbox }
   const [data, credentials, chunk] = await Promise.all([
     seal(key, 'head/' + generation, head),
     changed ? seal(key, 'identity/' + identity, profile) : undefined,
@@ -132,8 +131,8 @@ async function readState(db: IDBPDatabase<Preview>, journal: PeerJournal) {
       const peer = prefix
         ? await journal.resume(profile, prefix.journal, updates)
         : restorePeer(profile.accountId, updates)
-      const { automatic, lastSync, peerSync } = head
-      const state: Installation = { profile, peer, pending, automatic, lastSync, peerSync }
+      const { automatic, lastSync, peerSync, mailbox } = head
+      const state: Installation = { profile, peer, pending, automatic, lastSync, peerSync, mailbox }
       return {
         key: local,
         home,
@@ -315,8 +314,16 @@ export async function openPreview(onBlocked: () => void) {
     head = prepared.head
     saved = next
   }
+  // A suspended phone may reload mid-onboarding, after approval or the
+  // first incoming goal. Keep the handoff until the owner taps Continue.
+  const agentSetup =
+    profile.introduction === 'welcome' &&
+    state.profile.ownerId === state.profile.deviceId &&
+    state.profile.members.some((m) => m.device.kind === 'agent')
   const introduction =
-    state.peer.accountId || state.profile.members.length > 1 ? 'done' : (profile.introduction ?? 'done')
+    !agentSetup && (state.peer.accountId || state.profile.members.length > 1)
+      ? 'done'
+      : (profile.introduction ?? 'done')
   const recoveryKey = state.profile.recoveryKey ?? profile.recoveryKey ?? newRecoveryKey()
   async function remember(introduction: Introduction) {
     const record = await seal(key, 'profile', { ...profile, introduction, recoveryKey })
@@ -326,26 +333,8 @@ export async function openPreview(onBlocked: () => void) {
     stamp = record.iv.join()
   }
 
-  // Only the browser resume credential is durable. Keep it out of backups
-  // and clear it with the rest of the installation on reset or replacement.
-  const agentRecord = await db.get('profile', 'agent')
-  const agentCredential =
-    agentRecord && 'format' in agentRecord
-      ? await unseal<AgentCredential>(key, 'agent', agentRecord).catch(() => undefined)
-      : undefined
-  let agentStamp = agentRecord && 'format' in agentRecord ? agentRecord.iv.join() : undefined
-  async function rememberAgent(credential?: AgentCredential) {
-    const record = credential ? await seal(key, 'agent', credential) : undefined
-    const tx = db.transaction('profile', 'readwrite')
-    const current = await tx.store.get('agent')
-    if ((current && 'format' in current ? current.iv.join() : undefined) !== agentStamp) throw stale()
-    if (record) {
-      checkHome(await tx.store.get('home'))
-      await tx.store.put(record, 'agent')
-    } else await tx.store.delete('agent')
-    await tx.done
-    agentStamp = record?.iv.join()
-  }
+  // Remove credentials left by the retired browser relay.
+  if (await db.getKey('profile', 'agent')) await db.delete('profile', 'agent')
 
   // Install the new key and all replacement data in one transaction. An
   // abort (including quota failure) leaves the entire old installation usable.
@@ -399,7 +388,5 @@ export async function openPreview(onBlocked: () => void) {
     remember,
     replace,
     recoveryKey,
-    agentCredential,
-    rememberAgent,
   }
 }

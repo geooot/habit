@@ -1,7 +1,7 @@
 import type { Telemetry } from '@habit/telemetry'
 import type { WebSocket } from 'ws'
 
-export function websocketTraffic(telemetry: Telemetry | undefined, channel: 'signaling' | 'agent') {
+export function websocketTraffic(telemetry: Telemetry | undefined, channel: 'signaling') {
   const metrics = telemetry?.websocket(channel)
   return {
     open(ws: WebSocket) {

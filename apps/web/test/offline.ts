@@ -12,7 +12,7 @@ import { cp, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { chromium, type Page, type WebSocketRoute } from 'playwright-core'
+import { chromium, type Page } from 'playwright-core'
 import { preview } from 'vite'
 
 test(
@@ -447,15 +447,13 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
     await resize(1180, 820)
   }
   assert.deepEqual(errors, [])
-  // The static preview has no signaling relay. Never offer a prompt with a missing code.
+  // The setup prompt is static and contains no pairing credentials.
   const agent = await browser.newPage()
   agent.setDefaultTimeout(4500)
   await agent.goto(url)
   await agent.context().setOffline(true)
   await agent.getByRole('button', { name: 'Start fresh' }).click()
-  await agent.getByText(/Connection ended or expired/).waitFor()
-  await agent.getByRole('button', { name: 'Get pairing code' }).waitFor()
-  assert.equal(await agent.getByLabel('Setup prompt').count(), 0)
+  assert.ok((await agent.getByLabel('Setup prompt').inputValue()).includes('/habit.mjs'))
   await agent.getByRole('button', { name: 'Skip and set up manually' }).click()
   await agent.getByRole('navigation').waitFor()
 
@@ -475,25 +473,12 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
   await clickAgent('Close')
 
   await agent.context().setOffline(false)
-  const socket = Promise.withResolvers<WebSocketRoute>()
-  await agent.routeWebSocket('**/signal/agent', (ws) => socket.resolve(ws))
   await clickAgent('Agent access')
-  const action = sheet.locator('.primary')
-  const start = await action.boundingBox()
-  assert.equal(await sheet.getByText('Get pairing code').count(), 0)
-  assert.ok(await action.isDisabled())
-  await sheet.getByText('Connecting…').waitFor()
-  assert.deepEqual(await action.boundingBox(), start)
-  const cancel = sheet.getByRole('button', { name: 'Cancel' })
-  const pending = await cancel.boundingBox()
-  const ws = await socket.promise
-  ws.send(JSON.stringify({ type: 'code', code: 'a'.repeat(32), secret: 'b'.repeat(43) }))
-  await sheet.getByLabel('Setup prompt').waitFor()
-  assert.deepEqual(await action.boundingBox(), start)
-  assert.deepEqual(await cancel.boundingBox(), pending)
-  await ws.close({ code: 4000 })
-  await sheet.getByText(/Connection ended or expired/).waitFor()
-  assert.deepEqual(await action.boundingBox(), start)
+  const prompt = await sheet.getByLabel('Setup prompt').inputValue()
+  assert.ok(prompt.includes('/llms.txt') && !prompt.includes('Bearer'))
+  await clickAgent('I have a code')
+  await sheet.getByLabel('Device code').waitFor()
+  await clickAgent('Close')
 })
 
 test('phone calendar follows document scroll without resizing the week grid', async (t) => {
@@ -1174,7 +1159,7 @@ test(
     await page.getByText('2 pending · Saved on this device').waitFor()
     const toggle = page.getByRole('switch', { name: 'Automatic sync' })
     await toggle.click()
-    await page.getByText('Not connected', { exact: true }).waitFor()
+    await page.locator('input[role=switch]:checked:enabled').waitFor()
     await page.reload()
     await page.getByRole('button', { name: 'Settings' }).click()
     await page.getByText('2 pending · Saved on this device').waitFor()

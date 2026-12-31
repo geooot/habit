@@ -5,7 +5,7 @@ import { maxBackupBytes, unlock } from './sealed.ts'
 import { member, sign, verify, type Directory } from './pairing.ts'
 import type { Profile } from './protocol.ts'
 import type { Installation } from './session.ts'
-import type { Channel } from './transport.ts'
+import { endpoint, type Channel } from './transport.ts'
 
 type Package = Pick<Profile, 'secret' | 'timeZone' | 'history' | 'epoch' | 'accountId' | 'signing'> & {
   owner: JWK
@@ -21,7 +21,7 @@ export function recoveryRoom(id: string) {
   return 'habit-recovery-v1-' + id
 }
 
-// Stop-and-wait keeps the WebRTC queue bounded, including on a slow phone.
+// Stop-and-wait keeps the relay queue bounded, including on a slow phone.
 // The final acknowledgement lets the sender close the channel safely.
 const chunk = 12000
 async function send(link: Channel, data: string) {
@@ -129,4 +129,62 @@ export async function recoverBackup(id: string, key: string, link: Channel) {
     proof.savedAt,
   )
   return prepareRestore(archive)
+}
+
+// A restore requires both endpoints online. Relay the existing sealed backup
+// protocol over WSS and bind each proof to fresh challenges from both ends.
+export async function recoveryChannel(
+  server: string,
+  id: string,
+  requester: boolean,
+  signal: AbortSignal,
+): Promise<Channel> {
+  signal.throwIfAborted()
+  const socket = new WebSocket(endpoint(server, recoveryRoom(id)))
+  const nonce = crypto.randomUUID()
+  const queue: string[] = []
+  let waiting: ReturnType<typeof Promise.withResolvers<string>> | undefined
+  let closed = false
+  const timer = setTimeout(close, 120000)
+  function close() {
+    if (closed) return
+    closed = true
+    clearTimeout(timer)
+    signal.removeEventListener('abort', close)
+    waiting?.reject(new Error('Storage peer disconnected.'))
+    socket.close()
+  }
+  signal.addEventListener('abort', close, { once: true })
+  socket.onclose = socket.onerror = close
+  socket.onmessage = ({ data }) => {
+    if (typeof data !== 'string' || data.length > 16384 || queue.length >= 8) return close()
+    if (waiting) {
+      waiting.resolve(data)
+      waiting = undefined
+    } else queue.push(data)
+  }
+  function send(data: string) {
+    socket.send(data)
+  }
+  async function receive() {
+    if (queue.length) return queue.shift()!
+    if (closed || waiting) throw new Error('Storage channel unavailable.')
+    waiting = Promise.withResolvers<string>()
+    return waiting.promise
+  }
+  try {
+    if ((await receive()) !== 'ready') throw new Error('Storage peer unavailable.')
+    send(nonce)
+    const remote = await receive()
+    if (!/^[0-9a-f-]{36}$/.test(remote) || remote === nonce) throw new Error('Invalid recovery session.')
+    const binding = JSON.stringify([
+      'habit-restore-v1',
+      id,
+      ...(requester ? [nonce, remote] : [remote, nonce]),
+    ])
+    return { binding, close, send, receive }
+  } catch (error) {
+    close()
+    throw error
+  }
 }

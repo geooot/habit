@@ -1,5 +1,3 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
@@ -148,12 +146,12 @@ test('the private instance has a bounded WebSocket upgrade rate', async (t) => {
   await assert.rejects(once(connect(room + 'b'), 'open'), /429/)
 })
 
-test('only upgrades count toward the shared room and agent limit', async (t) => {
+test('only upgrades count toward the room limit', async (t) => {
   const { url, connect } = await start(t, { attemptsPerMinute: 2 })
   assert.equal((await fetch(url + '/signal/' + room)).status, 404)
   assert.equal((await fetch(url + '/llms.txt')).status, 200)
   await assert.rejects(once(new WebSocket(url + '/llms.txt'), 'open'), /404/)
-  await assert.rejects(once(connect('agent'), 'open'), /403/)
+  await assert.rejects(once(connect('agent'), 'open'), /404/)
   await assert.rejects(once(connect(), 'open'), /429/)
   assert.equal((await fetch(url + '/llms.txt')).status, 200)
 })
@@ -192,129 +190,11 @@ test('a peer cannot answer its own offer or signal before the other peer joins',
   assert.equal((await once(a, 'close'))[0], 1008)
 })
 
-test('browser agent codes are bounded, origin checked, and expire before approval', async (t) => {
-  const { url, connect } = await start(t, { maxRooms: 1, agentPairMs: 200 })
-  await assert.rejects(once(connect('agent'), 'open'), /403/)
-  await assert.rejects(once(connect('agent', 'https://other.example'), 'open'), /403/)
-  const browser = connect('agent', url)
-  const { code } = JSON.parse(await receive(browser))
-  const closed = once(browser, 'close')
-  assert.match(code, /^[\w-]{32}$/)
-  await assert.rejects(once(connect('agent', url), 'open'), /503/)
-  const endpoint = url + '/mcp'
-  const headers = { Authorization: 'Bearer ' + code }
-  assert.equal((await fetch(endpoint, { method: 'POST' })).status, 401)
-  assert.equal(
-    (await fetch(endpoint, { method: 'POST', headers: { ...headers, Origin: 'https://other.example' } }))
-      .status,
-    403,
-  )
-  assert.equal((await fetch(endpoint, { headers })).status, 405)
-  await closed
-  assert.equal((await fetch(endpoint, { headers })).status, 401)
-  const second = connect('agent', url)
-  assert.notEqual(JSON.parse(await receive(second)).code, code)
-  second.send(JSON.stringify({ type: 'approve' }))
-  await once(second, 'close')
-})
-
-test('only the browser can resume a detached session, even when the relay is full', async (t) => {
-  const { url, connect } = await start(t, { maxRooms: 1 })
-  const browser = connect('agent', url)
-  const { code, secret } = JSON.parse(await receive(browser))
-  browser.close()
-  await once(browser, 'close')
-  const endpoint = new URL('/mcp', url)
-  const headers = { Authorization: 'Bearer ' + code }
-  const client = new Client({ name: 'Phone', version: '1' })
-  t.after(() => client.close())
-  await client.connect(new StreamableHTTPClientTransport(endpoint, { requestInit: { headers } }))
-  const blocked = await client.callTool({ name: 'habit_goals', arguments: {} })
-  assert.deepEqual(blocked.structuredContent, { error: 'approval_required' })
-  await assert.rejects(once(connect('agent/resume', 'https://other.example'), 'open'), /403/)
-  async function resume(value: string) {
-    const socket = connect('agent/resume', url)
-    await once(socket, 'open')
-    socket.send(value)
-    return socket
-  }
-  assert.equal((await once(await resume(code), 'close'))[0], 4000)
-  const owner = await resume(secret)
-  assert.deepEqual(JSON.parse(await receive(owner)), { type: 'review', client: 'Phone' })
-  owner.send(JSON.stringify({ type: 'stop' }))
-  await once(owner, 'close')
-  assert.equal((await fetch(endpoint, { headers })).status, 401)
-  assert.equal((await once(await resume(secret), 'close'))[0], 4000)
-})
-
-test('detached writes are bounded and expire with the session', async (t) => {
-  const { url, connect } = await start(t, { agentSessionMs: 500 })
-  const browser = connect('agent', url)
-  const { code, secret } = JSON.parse(await receive(browser))
-  const endpoint = new URL('/mcp', url)
-  const headers = { Authorization: 'Bearer ' + code }
-  const client = new Client({ name: 'Phone', version: '1' })
-  t.after(() => client.close())
-  const review = receive(browser)
-  await client.connect(new StreamableHTTPClientTransport(endpoint, { requestInit: { headers } }))
-  await review
-  browser.send(JSON.stringify({ type: 'approve' }))
-  await receive(browser)
-  browser.close()
-  await once(browser, 'close')
-  for (let i = 0; i < 8; i++) {
-    const reply = await client.callTool({
-      name: 'habit_create_goal',
-      arguments: { key: String(i), title: 'Walk', repeat: 'daily' },
-    })
-    assert.deepEqual(reply.structuredContent, { queued: true, saved: false })
-  }
-  const busy = await client.callTool({ name: 'habit_due', arguments: {} })
-  assert.deepEqual(busy.structuredContent, { error: 'browser_busy' })
-  await new Promise((resolve) => setTimeout(resolve, 510))
-  const expired = connect('agent/resume', url)
-  await once(expired, 'open')
-  expired.send(secret)
-  assert.equal((await once(expired, 'close'))[0], 4000)
-  assert.equal((await fetch(endpoint, { headers })).status, 401)
-})
-
-test('approved browser sessions expire and release pending calls', { timeout: 5000 }, async (t) => {
-  const { url, connect } = await start(t, { agentSessionMs: 350 })
-  const browser = connect('agent', url)
-  const { code } = JSON.parse(await receive(browser))
-  const endpoint = new URL('/mcp', url)
-  const headers = { Authorization: 'Bearer ' + code }
-  const client = new Client({ name: 'Test agent', version: '1' })
-  t.after(() => client.close())
-  const transport = new StreamableHTTPClientTransport(endpoint, { requestInit: { headers } })
-  const review = receive(browser)
-  await client.connect(transport)
-  assert.equal(JSON.parse(await review).type, 'review')
-  browser.send(JSON.stringify({ type: 'approve' }))
-  assert.equal(JSON.parse(await receive(browser)).type, 'connected')
-  const closed = once(browser, 'close')
-  const request = receive(browser)
-  const pending = client.callTool({ name: 'habit_due', arguments: {} })
-  assert.equal(JSON.parse(await request).name, 'habit_due')
-  assert.deepEqual((await pending).structuredContent, { error: 'browser_disconnected' })
-  await closed
-  assert.equal(
-    (
-      await fetch(endpoint, {
-        method: 'POST',
-        headers: { ...headers, 'mcp-session-id': transport.sessionId! },
-      })
-    ).status,
-    401,
-  )
-})
-
-test('the agent guide advertises the public MCP endpoint without trusting forwarded headers', async (t) => {
+test('the agent guide advertises the public CLI URL without trusting forwarded headers', async (t) => {
   const { url } = await start(t)
   const guide = await fetch(url + '/llms.txt?ignored=1')
   const text = await guide.text()
-  assert.ok(text.includes('MCP endpoint: ' + url + '/mcp'))
+  assert.ok(text.includes('CLI download: ' + url + '/habit.mjs'))
   assert.match(guide.headers.get('content-type')!, /^text\/plain/)
   assert.equal(guide.headers.get('cache-control'), 'no-store')
   const head = await fetch(url + '/llms.txt', { method: 'HEAD' })
@@ -335,9 +215,11 @@ test('the agent guide advertises the public MCP endpoint without trusting forwar
     return { status: response.statusCode, body }
   }
   const proxy = await request(url, 'habit.example:8443')
-  assert.ok(proxy.body.includes('MCP endpoint: https://habit.example:8443/mcp'))
-  assert.ok((await request(url, '[::1]:8787')).body.includes('http://[::1]:8787/mcp'))
+  assert.ok(proxy.body.includes('CLI download: https://habit.example:8443/habit.mjs'))
+  assert.ok((await request(url, '[::1]:8787')).body.includes('http://[::1]:8787/habit.mjs'))
   assert.equal((await request(url, 'bad@host.example')).status, 400)
   const pinned = await start(t, { origin: 'https://public.example:9443' })
-  assert.ok((await request(pinned.url, 'internal.example')).body.includes('https://public.example:9443/mcp'))
+  assert.ok(
+    (await request(pinned.url, 'internal.example')).body.includes('https://public.example:9443/habit.mjs'),
+  )
 })
