@@ -70,7 +70,7 @@ Remove the old `storagePeer.hosted` options and any proxy rules for the retired 
 
 ### Recovery over WebRTC
 
-Update and restart the sync-only `habit-peer` service, then use **Settings → Recovery key → Back up now** on the owner. Save the recovery key and full peer ID outside the homelab. The existing `serve` command listens for read-only recovery requests in a separate signaling room. No additional HTTP port, database or owner credential is needed. The peer must stay online for a [storage restore](../README.md#backup-and-recovery).
+Update and restart the sync-only `habit-peer` service, then use **Settings → Recovery key → Back up now** on the owner. Save the recovery key and full peer ID outside the homelab. The existing `serve` command listens for read-only recovery requests in a separate signaling room. No additional HTTP port, database or owner credential is needed. The peer must stay online for a [storage restore](../docs/sync.md#backup-and-recovery).
 
 Restoring creates a new account. To pair that account with the homelab, use a fresh storage profile. Preserve the old directory and its permissions as a separate backup. Never reuse the old keys as the new account's identity.
 
@@ -91,4 +91,4 @@ For a local collector with an OTLP/HTTP JSON receiver, add the following setting
 
 Keep collector credentials out of the Nix store. If needed, supply `OTEL_EXPORTER_OTLP_HEADERS` through a private runtime environment file for each unit. The `services.habit.environmentFile` option applies only to the server. Use `systemd.services.habit-peer.serviceConfig.EnvironmentFile` for the peer.
 
-See [backend observability](../README.md#backend-observability) for metrics and alert suggestions.
+See [backend observability](../docs/observability.md) for metrics and alert suggestions.
