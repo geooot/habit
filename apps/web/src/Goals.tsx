@@ -62,7 +62,7 @@ export function Goals(props: {
                               {goal.title}
                               <small>
                                 {scheduleName(goal.schedule)}
-                                {goal.items.length > 1 ? ' · ' + goal.items.length + ' items' : ''}
+                                {goal.items.length > 1 ? ' · ' + goal.items.length + ' activities' : ''}
                               </small>
                               <small>
                                 {goal.state === 'archived'

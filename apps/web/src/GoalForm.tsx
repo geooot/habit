@@ -20,7 +20,35 @@ import { metricFor, metricTypes, nextStart, scheduleName, weekdays } from './goa
 
 type Measurement = { metric: Metric; fieldId: string; repeated: boolean }
 const allDays: Weekday[] = [1, 2, 3, 4, 5, 6, 7]
+const methods = {
+  check: 'Check it off',
+  count: 'Count how many times',
+  minimum: 'Reach a target',
+  limit: 'Stay under a limit',
+  record: 'Record a value',
+}
+type Method = keyof typeof methods
+const trackingHints: Record<Method, string> = {
+  check: 'Check in once to mark it done.',
+  count: 'Each check-in counts once.',
+  minimum: 'Each check-in adds to your total.',
+  limit: 'Enter one total and confirm it when you’re done.',
+  record: 'Check in by recording a value, like your weight or mood.',
+}
+
+function trackingMethod(target?: Item['target']): Method {
+  if (!target) return 'check'
+  if (target.measure.op === 'present') return 'record'
+  if ('fieldId' in target.measure) return target.test.op === 'atMost' ? 'limit' : 'minimum'
+  return target.test.op === 'atLeast' && target.test.value === 1 ? 'check' : 'count'
+}
+
 type Repeat = 'day' | 'week' | 'interval' | 'days'
+
+function activity(existing?: Item) {
+  const [name, setName] = createSignal(existing?.label ?? '')
+  return { existing, name, setName }
+}
 
 export function GoalForm(
   props: CommonProps & {
@@ -48,12 +76,11 @@ export function GoalForm(
   const [counts, setCounts] = createSignal(
     target && 'fieldId' in target.measure ? target.measure.fieldId : '',
   )
-  const [rule, setRule] = createSignal(
-    target?.measure.op === 'present' ? 'record' : target?.test.op === 'atMost' ? 'limit' : 'minimum',
-  )
-  const limit = () => rule() === 'limit'
-  const record = () => !!selected() && (!number() || rule() === 'record')
-  const [sheet, setSheet] = createSignal(false)
+  const [method, setMethod] = createSignal<Method>(trackingMethod(target))
+  const limit = () => method() === 'limit'
+  const record = () => method() === 'record'
+  const measured = () => method() !== 'check' && method() !== 'count'
+  const [sheet, setSheet] = createSignal<'progress' | 'detail'>()
   const [emoji, setEmoji] = createSignal(previous?.emoji ?? '🎯')
   const [title, setTitle] = createSignal(previous?.title ?? '')
   const [amount, setAmount] = createSignal(
@@ -71,9 +98,11 @@ export function GoalForm(
   const [every, setEvery] = createSignal(
     oldSchedule?.kind === 'interval' ? String(oldSchedule.everyDays) : '14',
   )
-  const [items, setItems] = createSignal(
-    (previous?.items.length ?? 0) > 1 ? previous!.items.map((item) => item.label).join('\n') : '',
+  const [activities, setActivities] = createSignal(
+    previous && previous.items.length > 1 ? previous.items.map(activity) : [activity(), activity()],
   )
+  const namedActivities = createMemo(() => activities().filter((a) => a.name().trim()))
+  let activitySection!: HTMLDetailsElement
   const [date, setDate] = createSignal('')
   const [changed, setChanged] = createSignal(false)
   const [message, setMessage] = createSignal('')
@@ -83,7 +112,7 @@ export function GoalForm(
     () => previous && goalEdit(props.snapshot, props.date, previous, repeat() === 'week'),
   )
   const start = () => date() || plan()?.start || props.date
-  const layout = () => JSON.stringify([counts(), rule(), measurements().map((m) => m.fieldId)])
+  const layout = () => JSON.stringify([counts(), method(), measurements().map((m) => m.fieldId)])
   const initialLayout = untrack(layout)
   const initialAmount = untrack(amount)
   const ruleValues = () =>
@@ -91,7 +120,7 @@ export function GoalForm(
       repeat(),
       repeat() === 'days' && days(),
       repeat() === 'interval' && every(),
-      items().trim(),
+      namedActivities().map((a) => [a.existing?.itemId, a.name().trim()]),
       layout(),
       Number(amount()),
     ])
@@ -108,10 +137,41 @@ export function GoalForm(
     props.snapshot.metrics.filter(
       (metric) => !metric.archivedAt && !measurements().some((m) => m.metric.metricId === metric.metricId),
     )
-  const option = (measurement: Measurement) =>
-    measurement.metric.valueType === 'number'
-      ? measurement.metric.label
-      : 'Record ' + measurement.metric.label
+  const details = () => measurements().filter((m) => m.fieldId !== counts())
+  const eligible = (metric: Metric) => record() || metric.valueType === 'number'
+  function changeMethod(next: Method) {
+    const measurement = selected()
+    const keepAmount = (limit() || method() === 'minimum') && (next === 'minimum' || next === 'limit')
+    setMethod(next)
+    if (!measured() || (measurement && !eligible(measurement))) setCounts('')
+    if (keepAmount) return
+    if (next === 'check' || next === 'record') setAmount('1')
+    else if (next === 'count') setAmount('2')
+    else setAmount('')
+  }
+  function previewTarget() {
+    const metric = selected()
+    if (!measured()) return amount() + (amount() === '1' ? ' check-in' : ' check-ins')
+    if (!metric) return methods[method()]
+    if (record()) return 'Record ' + metric.label
+    if (!amount()) return methods[method()]
+    return (limit() ? 'At most ' : 'At least ') + amount() + ' ' + (metric.unit || metric.label)
+  }
+  function activityHint() {
+    const period =
+      repeat() === 'week' ? 'each week' : repeat() === 'day' ? 'each day' : 'on each scheduled day'
+    const metric = selected()
+    if (record()) return 'Record a value for each activity ' + period + '.'
+    if (!measured() && amount()) {
+      const times = amount() === '1' ? 'once' : amount() === '2' ? 'twice' : amount() + ' times'
+      return 'Check in for each activity ' + times + ' ' + period + '.'
+    }
+    if (!metric || !amount()) return 'Each activity follows the same schedule.'
+    const quantity = amount() + ' ' + (metric.unit || metric.label)
+    return limit()
+      ? 'Each activity has its own limit of ' + quantity + ' ' + period + '.'
+      : 'Aim for at least ' + quantity + ' per activity ' + period + '.'
+  }
   function schedule(): Schedule {
     if (repeat() === 'week') return { kind: 'week' }
     if (repeat() === 'interval') {
@@ -124,11 +184,6 @@ export function GoalForm(
       return { kind: 'interval', anchor, everyDays: Number(every()) }
     }
     return { kind: 'days', weekdays: repeat() === 'day' ? allDays : days() }
-  }
-  const choose = (id: string) => {
-    setCounts(id)
-    setRule('minimum')
-    setChanged(true)
   }
   function build(archive = false) {
     if (archive && previous) {
@@ -165,6 +220,10 @@ export function GoalForm(
       }
       return
     }
+    if (measured() && !selected()) {
+      setMessage('Choose a measurement to track progress.')
+      return
+    }
     const edit = plan()
     const goalTitle = title().trim()
     const changes: Change[] = previous
@@ -186,12 +245,14 @@ export function GoalForm(
       setMessage('Select a date on or after ' + displayDate(edit.minimum) + '.')
       return
     }
-    const labels = items()
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(Boolean)
-    if (labels.length === 1 || new Set(labels).size !== labels.length) {
-      setMessage('Use two or more different item names, or leave the list blank.')
+    const names = namedActivities().map((a) => a.name().trim())
+    if (names.length === 1 || new Set(names).size !== names.length) {
+      activitySection.open = true
+      setMessage(
+        names.length === 1
+          ? 'Add a second activity or clear the first to track one goal.'
+          : 'Give each activity a different name.',
+      )
       return
     }
     const active = measurements()
@@ -226,11 +287,10 @@ export function GoalForm(
         .filter(({ metric }) => !props.snapshot.metrics.some((m) => m.metricId === metric.metricId))
         .map(({ metric }) => ({ kind: 'metric' as const, metric })),
     )
-    const savedItems: Item[] = (labels.length ? labels : [goalTitle]).map((label) => {
-      const existing =
-        !labels.length && previous?.items.length === 1
-          ? original
-          : previous?.items.find((item) => item.label === label)
+    const entries = names.length ? namedActivities() : [undefined]
+    const savedItems: Item[] = entries.map((entry) => {
+      const label = entry ? entry.name().trim() : goalTitle
+      const existing = entry ? entry.existing : previous?.items.length === 1 ? original : undefined
       // Keep constraints, row settings and progress rules authored outside
       // this form when only the schedule, date or target value changed.
       if (existing && layout() === initialLayout) {
@@ -242,7 +302,7 @@ export function GoalForm(
         return {
           ...existing,
           target,
-          label: !labels.length && existing.label !== previous?.title ? existing.label : label,
+          label: !entry && existing.label !== previous?.title ? existing.label : label,
         }
       }
       return {
@@ -338,7 +398,7 @@ export function GoalForm(
                 </label>
               </Show>
               <label>
-                Repeat
+                How often?
                 <select
                   value={repeat()}
                   onChange={(e) => {
@@ -376,7 +436,7 @@ export function GoalForm(
               </Show>
               <Show when={repeat() === 'interval'}>
                 <label>
-                  Days between check-ins
+                  Repeat every (days)
                   <input
                     type="number"
                     min="1"
@@ -415,116 +475,167 @@ export function GoalForm(
               </Show>
             </div>
             <div>
-              <div class="section metric-head">
-                <h2>Metrics</h2>
-                <button type="button" class="link" onClick={() => setSheet(true)}>
-                  <Icon name="plus" size={17} />
-                  Add metric
-                </button>
-              </div>
-              <Show
-                when={measurements().length}
-                fallback={
-                  <p class="sub">Track a value with each check-in, like pages read or how you felt.</p>
-                }
-              >
-                <div class="block">
-                  <For each={measurements()}>
-                    {(m) => (
-                      <div class="row metric-row">
-                        <span class="copy">
-                          {m.metric.label}
-                          <small>
-                            {metricTypes[m.metric.valueType]}
-                            {m.metric.unit ? ' · ' + m.metric.unit : ''}
-                            {m.repeated ? ' · Each row' : ''}
-                          </small>
-                          <small>{counts() === m.fieldId ? 'Counts toward target' : 'Log only'}</small>
-                        </span>
-                        <button
-                          type="button"
-                          class="action"
-                          aria-label={'Remove ' + m.metric.label}
-                          onClick={() => {
-                            setChanged(true)
-                            setMeasurements((current) => current.filter((field) => field !== m))
-                            if (counts() === m.fieldId) choose('')
-                          }}
-                        >
-                          <Icon name="close" size={18} />
-                        </button>
-                      </div>
-                    )}
-                  </For>
-                </div>
-              </Show>
               <label>
-                What counts?
-                <select value={counts()} onChange={(e) => choose(e.currentTarget.value)}>
-                  <option value="">Number of check-ins</option>
-                  <For each={measurements()}>{(m) => <option value={m.fieldId}>{option(m)}</option>}</For>
+                How will you track it?
+                <select value={method()} onChange={(e) => changeMethod(e.currentTarget.value as Method)}>
+                  {Object.entries(methods).map(([value, label]) => (
+                    <option value={value}>{label}</option>
+                  ))}
                 </select>
               </label>
-              <Show when={number()}>
-                <label>
-                  Comparison
-                  <select value={rule()} onChange={(e) => setRule(e.currentTarget.value)}>
-                    <option value="minimum">At least · add values together</option>
-                    <option value="record">Record one reading</option>
-                    <option value="limit">At most · confirm one total</option>
-                  </select>
-                </label>
+              <p class="sub hint">
+                {record() && selected()?.valueType === 'boolean'
+                  ? 'Either answer counts as a check-in, including “No”.'
+                  : trackingHints[method()]}
+              </p>
+              <Show when={measured()}>
+                <Show when={measurements().some((m) => eligible(m.metric))}>
+                  <label>
+                    What will you measure?
+                    <select required value={counts()} onChange={(e) => setCounts(e.currentTarget.value)}>
+                      <option value="" disabled>
+                        Choose a measurement
+                      </option>
+                      <For each={measurements().filter((m) => eligible(m.metric))}>
+                        {(m) => (
+                          <option value={m.fieldId} selected={counts() === m.fieldId}>
+                            {m.metric.label}
+                            {m.metric.unit ? ' (' + m.metric.unit + ')' : ''}
+                          </option>
+                        )}
+                      </For>
+                    </select>
+                  </label>
+                </Show>
+                <button type="button" class="link" onClick={() => setSheet('progress')}>
+                  <Icon name="plus" size={17} /> Add measurement
+                </button>
               </Show>
-              <Show when={!record()}>
+              <Show when={method() !== 'check' && !record()}>
                 <label>
-                  Target{number() && selected()?.unit ? ' (' + selected()!.unit + ')' : ''}
+                  {limit() ? 'Limit' : 'Target'}
+                  {method() === 'count'
+                    ? ' (check-ins)'
+                    : selected()?.unit
+                      ? ' (' + selected()!.unit + ')'
+                      : ''}
                   <input
                     type="number"
                     required
-                    min={number() ? '0' : '1'}
-                    step={number() ? 'any' : '1'}
-                    inputmode={number() ? 'decimal' : 'numeric'}
+                    min={method() === 'count' ? '1' : '0'}
+                    step={method() === 'count' ? '1' : 'any'}
+                    inputmode={method() === 'count' ? 'numeric' : 'decimal'}
                     value={amount()}
                     onInput={(e) => setAmount(e.currentTarget.value)}
                   />
                 </label>
               </Show>
-              <details open={!!items()}>
-                <summary>Track items independently</summary>
-                <p class="sub">Each item has its own target and uses the same metrics.</p>
-                <label>
-                  Items, one per line
-                  <textarea
-                    rows={3}
-                    placeholder={'Squat\nRow\nPress'}
-                    value={items()}
-                    onInput={(e) => setItems(e.currentTarget.value)}
-                  />
-                </label>
+              <details open={details().length > 0}>
+                <summary>Track more details</summary>
+                <p class="sub">Record extra information, like the book you read or how you felt.</p>
+                <Show when={details().length}>
+                  <div class="block">
+                    <For each={details()}>
+                      {(m) => (
+                        <div class="row metric-row">
+                          <span class="copy">
+                            {m.metric.label}
+                            <small>
+                              {metricTypes[m.metric.valueType]}
+                              {m.metric.unit ? ' · ' + m.metric.unit : ''}
+                              {m.repeated ? ' · Each row' : ''}
+                            </small>
+                          </span>
+                          <button
+                            type="button"
+                            class="action"
+                            aria-label={'Remove ' + m.metric.label}
+                            onClick={() => {
+                              setChanged(true)
+                              setMeasurements((current) => current.filter((field) => field !== m))
+                            }}
+                          >
+                            <Icon name="close" size={18} />
+                          </button>
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+                <button type="button" class="link" onClick={() => setSheet('detail')}>
+                  <Icon name="plus" size={17} /> Add detail
+                </button>
+              </details>
+              <details
+                ref={(el) => {
+                  activitySection = el
+                }}
+                open={!!previous && previous.items.length > 1}
+              >
+                <summary>Track activities separately</summary>
+                <p class="sub">
+                  Use activities to track two or more related parts of the same goal. {activityHint()}
+                </p>
+                <For each={activities()}>
+                  {(field, index) => (
+                    <div class="activity-field">
+                      <label>
+                        Activity {index() + 1}
+                        <input
+                          placeholder={['e.g. Spanish', 'e.g. French'][index()] ?? 'Activity name'}
+                          value={field.name()}
+                          onInput={(e) => field.setName(e.currentTarget.value)}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        class="action"
+                        aria-label={'Remove activity ' + (index() + 1)}
+                        disabled={activities().length <= 2 && !field.name()}
+                        onClick={() => {
+                          // Keep two inputs, but never reuse a removed activity's history.
+                          setActivities((current) =>
+                            current.length > 2
+                              ? current.filter((a) => a !== field)
+                              : current.map((a) => (a === field ? activity() : a)),
+                          )
+                          setChanged(true)
+                          setMessage('')
+                        }}
+                      >
+                        <Icon name="close" size={18} />
+                      </button>
+                    </div>
+                  )}
+                </For>
+                <button
+                  type="button"
+                  class="link"
+                  onClick={() => setActivities((current) => [...current, activity()])}
+                >
+                  <Icon name="plus" size={17} /> Add activity
+                </button>
               </details>
             </div>
           </div>
           <h2 class="section">Preview</h2>
-          <div class="goal-preview block box">
-            <span class="symbol">{emoji()}</span>
-            <span class="copy">
-              {title().trim() || 'New goal'}
-              <small>
-                {selected()
-                  ? !record()
-                    ? (limit() ? 'At most ' : 'At least ') +
-                      amount() +
-                      ' ' +
-                      (selected()!.unit || selected()!.label)
-                    : 'Record ' + selected()!.label
-                  : amount() + ' ' + (amount() === '1' ? 'check-in' : 'check-ins')}{' '}
-                · {scheduleName(schedule())}
-              </small>
-              <Show when={showDate()}>
-                <small>Starts {displayDate(start())}</small>
-              </Show>
-            </span>
-          </div>
+          <For each={namedActivities().length ? namedActivities() : [undefined]}>
+            {(field) => (
+              <div class="goal-preview block box">
+                <span class="symbol">{emoji()}</span>
+                <span class="copy">
+                  {title().trim() || 'New goal'}
+                  {field ? ' · ' + field.name().trim() : ''}
+                  <small>
+                    {previewTarget()} · {scheduleName(schedule())}
+                  </small>
+                  <Show when={showDate()}>
+                    <small>Starts {displayDate(start())}</small>
+                  </Show>
+                </span>
+              </div>
+            )}
+          </For>
           <Show when={plan()?.canCancel}>
             <button
               type="button"
@@ -567,13 +678,15 @@ export function GoalForm(
       </Form>
       <Show when={sheet()}>
         <MetricSheet
-          available={available()}
-          close={() => setSheet(false)}
-          save={(metric, counts, repeated) => {
+          numericOnly={sheet() === 'progress' && !record()}
+          available={available().filter((metric) => sheet() === 'detail' || eligible(metric))}
+          close={() => setSheet(undefined)}
+          save={(metric, repeated) => {
             const fieldId = crypto.randomUUID()
             setMeasurements((current) => [...current, { metric, fieldId, repeated }])
             setChanged(true)
-            if (counts) choose(fieldId)
+            setMessage('')
+            if (sheet() === 'progress') setCounts(fieldId)
           }}
         />
       </Show>

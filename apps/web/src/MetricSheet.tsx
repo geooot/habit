@@ -4,9 +4,10 @@ import { Icon } from './Icon'
 import { metricTypes } from './goals'
 
 export function MetricSheet(props: {
+  numericOnly: boolean
   available: Metric[]
   close: () => void
-  save: (metric: Metric, counts: boolean, repeated: boolean) => void
+  save: (metric: Metric, repeated: boolean) => void
 }) {
   let dialog!: HTMLDialogElement
   const [reuse, setReuse] = createSignal('')
@@ -35,7 +36,7 @@ export function MetricSheet(props: {
         metric.choices = values.map((label) => ({ label, id: crypto.randomUUID() }))
       }
     }
-    props.save(metric, data.has('counts'), data.has('repeated'))
+    props.save(metric, data.has('repeated'))
     dialog.close()
   }
   return (
@@ -58,16 +59,16 @@ export function MetricSheet(props: {
       >
         <div class="handle" />
         <div class="split">
-          <h2 id="metric-title">Add metric</h2>
+          <h2 id="metric-title">Add measurement</h2>
           <button type="button" class="link" aria-label="Close" onClick={() => dialog.close()}>
             <Icon name="close" />
           </button>
         </div>
         <Show when={props.available.length}>
           <label>
-            Metric
+            Measurement
             <select onChange={(e) => setReuse(e.currentTarget.value)}>
-              <option value="">Create a new metric</option>
+              <option value="">Create a new measurement</option>
               <For each={props.available}>
                 {(m) => (
                   <option value={m.metricId}>
@@ -80,17 +81,19 @@ export function MetricSheet(props: {
         </Show>
         <Show when={!reuse()}>
           <label>
-            Metric name
+            Measurement name
             <input required pattern=".*\S.*" name="label" placeholder="e.g. Pages" />
           </label>
-          <label>
-            Type
-            <select value={type()} onChange={(e) => setType(e.currentTarget.value as Metric['valueType'])}>
-              {Object.entries(metricTypes).map(([key, label]) => (
-                <option value={key}>{label}</option>
-              ))}
-            </select>
-          </label>
+          <Show when={!props.numericOnly}>
+            <label>
+              Type
+              <select value={type()} onChange={(e) => setType(e.currentTarget.value as Metric['valueType'])}>
+                {Object.entries(metricTypes).map(([key, label]) => (
+                  <option value={key}>{label}</option>
+                ))}
+              </select>
+            </label>
+          </Show>
           <Show when={type() === 'number'}>
             <label>
               Unit (optional)
@@ -112,15 +115,15 @@ export function MetricSheet(props: {
             </Show>
           </Show>
         </Show>
-        <label class="toggle">
-          <input type="checkbox" name="counts" /> Use for progress
-        </label>
-        <label class="toggle">
-          <input type="checkbox" name="repeated" /> Repeat in rows
-        </label>
-        <p class="sub">Group related measurements in a row, like reps and weight for each set.</p>
+        <details>
+          <summary>Advanced options</summary>
+          <label class="toggle">
+            <input type="checkbox" name="repeated" /> Repeat in rows
+          </label>
+          <p class="sub">Record several measurements in one check-in, like a time for each lap.</p>
+        </details>
         <button class="primary wide" type="submit">
-          Add metric
+          Add measurement
         </button>
       </form>
     </dialog>
