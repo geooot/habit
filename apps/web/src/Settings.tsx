@@ -11,7 +11,12 @@ import { Icon } from './Icon'
 import './settings.css'
 export type { SyncController }
 
-function ConnectionSheet(props: { sync: SyncController; pairing: boolean; close: () => void }) {
+export function ConnectionSheet(props: {
+  sync: SyncController
+  pairing: boolean
+  setup?: boolean
+  close: () => void
+}) {
   const sync = props.sync
   const [error, setError] = createSignal('')
   let dialog!: HTMLDialogElement
@@ -42,7 +47,7 @@ function ConnectionSheet(props: { sync: SyncController; pairing: boolean; close:
           </button>
         </div>
         <div class="backup-body">
-          <Show when={props.pairing} fallback={<AgentPanel sync={sync} />}>
+          <Show when={props.pairing} fallback={<AgentPanel sync={sync} setup={props.setup} />}>
             <Show
               when={!sync.approval() && sync.busy() !== 'Waiting for owner'}
               fallback={<SyncActivity sync={sync} inSheet />}

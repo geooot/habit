@@ -55,7 +55,7 @@ node habit.mjs --dir ./profile pair --server ${origin} --kind agent --label "Hab
    background process and returns JSON with code, pid and log. Immediately
    show the user the device code privately. Never send the code to another site.
    Leave the process running. It needs no terminal input or second code.
-2. Ask the user to choose I have a code in Start fresh or Settings > Agent
+2. Ask the user to choose I have a code under Get started > Set up with your agent or Settings > Agent
    access, enter it, tap Review device, check permissions and duration, then
    tap Approve agent. Keep Habit open until pairing finishes. Check the returned
    log path for Paired and synchronized. If the worker exits early, check

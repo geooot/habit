@@ -1,5 +1,6 @@
 import type { GoalRevision } from '@habit/client'
 import { BackupSheet } from './Backups'
+import { ConnectionSheet } from './Settings'
 import { AgentPanel } from './AgentPanel'
 import { HomeScreen } from './HomeScreen'
 import { createSignal, For, Show } from 'solid-js'
@@ -7,29 +8,36 @@ import type { SyncController } from './sync'
 import './introduction.css'
 
 const benefits = [
-  ['goals', 'Set a goal once', 'Goals are recurring rules, like reading 10 pages every day.'],
-  ['calendar', 'Know what’s due', 'Tasks show what’s due today or this week. Check them off as you go.'],
-  ['progress', 'See your progress', 'Follow your check-ins over time, even offline.'],
+  ['goals', 'Set your goals', 'Choose what you want to do and how often.'],
+  ['calendar', 'Plan your day', 'See what’s due today and this week.'],
+  ['progress', 'See your progress', 'Look back at your check-ins, even offline.'],
+]
+const choices = [
+  ['goals', 'Create your own goals', 'Pick a habit and set a schedule, like reading 10 pages every day.'],
+  [
+    'chat',
+    'Get help from your AI agent',
+    'Tell your agent about your routine. It can suggest goals and add them to Habit with your approval.',
+  ],
 ]
 export function Introduction(props: {
   goals: GoalRevision[]
   sync: SyncController
-  finish: (hint: boolean) => Promise<void>
+  finish: () => Promise<void>
   error: string
 }) {
   const sync = props.sync
-  const [step, setStep] = createSignal<'welcome' | 'agent'>(sync.paired() ? 'agent' : 'welcome')
+  const [step, setStep] = createSignal<'welcome' | 'setup'>(sync.paired() ? 'setup' : 'welcome')
+  const [showAgent, setShowAgent] = createSignal(false)
   const [recovering, setRecovering] = createSignal(false)
-  const active = () => step() === 'agent' && sync.agents().length > 0 && sync.busy() !== 'Pairing'
+  const paired = () => sync.paired() && sync.busy() !== 'Pairing'
+  const active = () => paired() && sync.agents().length > 0
   const goals = () => props.goals.filter((goal) => goal.state !== 'archived')
   function heading() {
     if (step() === 'welcome') return 'Welcome to Habit'
     if (active()) return 'Agent paired'
     if (sync.paired() && !sync.busy()) return 'Setup complete'
-    return 'Create goals with an agent'
-  }
-  function startFresh() {
-    setStep('agent')
+    return 'How would you like to start?'
   }
   return (
     <main class="intro settings-main">
@@ -54,8 +62,8 @@ export function Introduction(props: {
           </Show>
         </header>
         <div class="intro-content">
-          <Show when={step() === 'welcome'}>
-            {benefits.map(([id, title, detail]) => (
+          <Show when={step() === 'welcome' || !paired()}>
+            {(step() === 'welcome' ? benefits : choices).map(([id, title, detail]) => (
               <div class="benefit">
                 <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">
                   <use href={'#obj-' + id} />
@@ -67,9 +75,9 @@ export function Introduction(props: {
               </div>
             ))}
           </Show>
-          <Show when={step() === 'agent'}>
+          <Show when={step() === 'setup' && paired()}>
             <AgentPanel sync={sync} setup />
-            <Show when={sync.paired() && sync.busy() !== 'Pairing' && goals().length}>
+            <Show when={goals().length}>
               <section class="intro-goals" aria-live="polite">
                 <h2>{goals().length === 1 ? '1 goal in Habit' : goals().length + ' goals in Habit'}</h2>
                 <For each={goals().slice(0, 3)}>
@@ -93,58 +101,37 @@ export function Introduction(props: {
       </div>
       <div class="intro-actions">
         <div class="intro-choices" hidden={step() !== 'welcome'}>
-          <button class="primary" onClick={startFresh}>
-            Start fresh
+          <button class="primary" onClick={() => setStep('setup')}>
+            Get started
           </button>
           <button class="link" onClick={() => setRecovering(true)}>
             Sync or restore
           </button>
           <HomeScreen />
         </div>
-        <Show when={step() === 'agent'}>
-          <Show
-            when={sync.paired() || sync.localCount() > 0}
-            fallback={
-              <>
-                <button
-                  class="link"
-                  onClick={() => {
-                    if (sync.busy()) sync.cancel()
-                    void props.finish(true)
-                  }}
-                >
-                  Skip and set up manually
-                </button>
-                <button
-                  class="link"
-                  onClick={() => {
-                    if (sync.busy()) sync.cancel()
-                    setStep('welcome')
-                  }}
-                >
-                  Back
-                </button>
-              </>
-            }
-          >
-            <button
-              class="primary"
-              disabled={!!sync.busy()}
-              onClick={() => {
-                void props.finish(false)
-              }}
-            >
-              Continue to Habit
+        <Show when={step() === 'setup'}>
+          <button class="primary" disabled={!!sync.busy()} onClick={() => void props.finish()}>
+            Continue to Habit
+          </button>
+          <Show when={!sync.paired()}>
+            <button class="link" onClick={() => setShowAgent(true)}>
+              Set up with your agent
+            </button>
+            <button class="link" onClick={() => setStep('welcome')}>
+              Back
             </button>
           </Show>
         </Show>
       </div>
+      <Show when={showAgent() && !paired()}>
+        <ConnectionSheet sync={sync} pairing={false} setup close={() => setShowAgent(false)} />
+      </Show>
       <Show when={recovering()}>
         <BackupSheet
           sync={sync}
           initial="choose"
           close={() => setRecovering(false)}
-          joined={() => void props.finish(false)}
+          joined={() => void props.finish()}
           joinError={props.error}
         />
       </Show>
