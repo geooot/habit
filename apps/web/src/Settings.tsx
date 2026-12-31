@@ -1,3 +1,4 @@
+import { HomeScreen } from './HomeScreen'
 import { PairDevice } from './PairDevice'
 import { StorageSetup } from './StorageSetup'
 import { Backups, BackupSheet } from './Backups'
@@ -141,6 +142,7 @@ export function Settings(props: { sync: SyncController }) {
       </div>
       <div class="pad panes settings-layout">
         <div>
+          <HomeScreen settings />
           <section>
             <h2>Device sync</h2>
             <div class="block box sync-status">

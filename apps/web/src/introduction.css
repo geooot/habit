@@ -116,6 +116,18 @@ main.intro {
   color: var(--sub);
   font-size: 14px;
 }
+.install-guide p + p {
+  margin-top: 12px;
+}
+.install-guide summary {
+  margin-top: 12px;
+  color: var(--purple);
+  font-weight: 600;
+  cursor: pointer;
+}
+.install-guide details[open] summary {
+  margin-bottom: 8px;
+}
 .install-guide {
   display: flex;
   flex-direction: column;
