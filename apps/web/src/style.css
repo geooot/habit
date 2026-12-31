@@ -1016,12 +1016,6 @@ button:disabled {
 .form details[open] {
   padding-bottom: 16px;
 }
-.metric-panel summary {
-  color: var(--purple);
-  cursor: pointer;
-  font-weight: 600;
-  padding-block: 12px;
-}
 .form details + details {
   margin-top: 0;
   border-top: none;
@@ -1062,6 +1056,13 @@ button:disabled {
   margin-left: auto;
   color: var(--sub);
   padding-right: 4px;
+}
+.repeat-row,
+.repeat-actions {
+  overflow-wrap: anywhere;
+}
+.repeat-actions {
+  flex-wrap: wrap;
 }
 .repeat-row {
   margin-top: 12px;
