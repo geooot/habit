@@ -33,25 +33,25 @@ Use the [shared scoring rules](01-data-model.md#evaluation) everywhere. Announce
 
 ### Order and actions
 
-1. **Remaining** contains unfinished day items. The label counts fully settled tasks. The ring gives partial credit, so one of two brushes advances the ring without increasing the completed count.
+1. **To do** contains unfinished day items. The label counts fully settled tasks. The ring gives partial credit, so one of two brushes advances the ring without increasing the completed count.
 2. **This week** contains unfinished weekly work. A grouped goal expands into independent items. Three sets of squats earn one squat entry. Settling Squat leaves Row and Press available. Keep the user's expansion state when returning from an entry.
-3. **Settled** contains finished items from both windows, with a visible outcome. A confirmed value over a ceiling is marked “Over” and earns no credit. Show an all-done message when there is no remaining work.
+3. **Finished** contains finished items from both windows, with a visible outcome. A confirmed value over a ceiling is marked “Over limit” and earns no credit. Show an all-done message when there is no remaining work.
 
 Tap an empty circle for a quick check or + for one event. Offer Undo immediately and retain entry-level undo in history. Tap the row for a detail page with optional difficulty and notes. A chevron opens required fields before saving. Keep controls reachable without relying on swipes or long presses.
 
 ### Entry page
 
-Show the item, activity date, current total and relevant history. Name the action precisely, such as “Add 30 min” versus “Replace daily total”. Repeatable rows have a visible label, units and add/remove actions. Let the user copy the previous row and change just one value. Difficulty is an optional 1–5 response, separate from exertion per set.
+Show the item, activity date, current total and relevant history. Name the action precisely, such as “Add 30 min” versus “Replace daily total”. Repeatable rows have a visible label, units and add/remove actions. Let the user copy the previous row and change just one value. Put the optional 1–5 rating and notes under **Notes and difficulty (optional)**. Expand the section when editing a check-in with existing notes or a rating.
 
-Save in a local transaction, return to the selected date and announce what changed. Preserve scroll position when rows move. Back cancels an untouched form. Confirm before discarding edits. On validation errors, keep input and focus the first invalid field. Replacing a confirmed total clears confirmation unless the user explicitly confirms the new value.
+Save in a local transaction, return to the selected date and announce what changed. Preserve scroll position when rows move. Back cancels an untouched form. Confirm before discarding edits. On validation errors, keep input and focus the first invalid field. Saving a different total clears confirmation. Reopen the check-in to confirm the new total.
 
 ## Goals
 
 Tap the icon next to the goal name to open a modal bottom sheet. Choose a suggestion in one tap or enter one emoji with the device keyboard and tap Use emoji. Close, Escape and tapping the backdrop dismiss without changing the selection. Return focus to the icon. Show the selection immediately in the preview. Save it with the goal and use it across Day, Goals, entry details and Progress. Back discards an unsaved selection. Default to one check each day, so an ordinary habit needs only a name. Offer more detail progressively.
 
-1. **Repeat** offers weekdays, an anchored interval or an entire week. Preview the next due dates and explain a partial first week.
-2. **Add metric** opens a sheet for a name and type. Numbers can have a unit. Choice metrics require at least two distinct options. Text, yes/no, date and time use their corresponding input controls. Leave Use for progress off to collect an optional value in the entry history.
-3. **What counts?** defaults to the number of check-ins. Choose a metric here or turn on Use for progress in its sheet. Either route updates the same selection. A numeric metric contributes its sum. Other types count entries with a value, including a “No” answer. The chosen value is required on each entry. Label each metric “Counts toward target” or “Log only”. Removing the selected metric before creation restores check-in counting.
+1. **How often?** offers daily, weekdays, an anchored interval or an entire week. Explain a partial first week.
+2. **How will you track it?** defaults to **Check it off**. Offer a count, a target, a limit or recording a value. For yes/no readings, explain that either answer counts.
+3. **Add measurement** sets what counts toward progress. Show the selected measurement directly when it is the only choice. If several measurements qualify, let the user choose one. **Track more details** collects additional information without changing progress.
 4. **Preview** shows the goal, target, unit and schedule. For example, a weekly reading goal can sum Pages read to 100 and record Book as optional text. Logging 25 pages leaves 75, regardless of the book title.
 
 The prototype supports daily, single-weekday and weekly schedules, counts, sums and six metric types. Newly added metrics can be edited or removed before saving. Existing targets and saved metric definitions stay fixed in this prototype. The full builder will add compatible comparisons, repeatable groups, multiple items and dated revisions as described in the [data model](01-data-model.md).

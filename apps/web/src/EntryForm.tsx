@@ -2,7 +2,7 @@ import { createSignal, For, Show, untrack } from 'solid-js'
 import type { Change, Entry, Field, Group, Snapshot, Task, Values } from '@habit/client'
 import { displayDate } from './Calendar'
 import { Form, type CommonProps } from './Forms'
-import { groupLabel, itemFor, metricFor, taskLabel, totalLabel, valueLabel } from './goals'
+import { groupLabel, itemFor, measurementLabel, metricFor, taskLabel, totalLabel, valueLabel } from './goals'
 import { Icon } from './Icon'
 
 function Fields(props: { snapshot: Snapshot; fields: Field[]; initial?: Values; prefix: string }) {
@@ -18,8 +18,7 @@ function Fields(props: { snapshot: Snapshot; fields: Field[]; initial?: Values; 
         ]
         return (
           <label>
-            {field.label}
-            {metric.unit ? ' (' + metric.unit + ')' : ''}
+            {measurementLabel(metric, field.label)}
             {field.required ? '' : ' (optional)'}
             <Show
               when={metric.valueType === 'boolean' || metric.valueType === 'choice'}
@@ -248,35 +247,40 @@ function EntryEditor(props: EntryProps & { edit: (entry: Entry) => void }) {
             <Show when={item.target.requireConfirmation}>
               <label class="toggle">
                 <input type="checkbox" name="confirmed" checked={previous?.confirmed ?? false} />
-                Confirm final total
+                This is my final total
               </label>
               <p class="sub">
-                Saving a different total reopens it. Check the new value before confirming again.
+                {previous
+                  ? 'If you change the total, save it first. Then reopen this check-in to confirm it.'
+                  : 'You can save now and confirm your total later.'}
               </p>
             </Show>
-            <h2 class="section">How hard was it?</h2>
-            <div class="rating" role="group" aria-label="Difficulty, optional">
-              {[1, 2, 3, 4, 5].map((n) => (
-                <button
-                  type="button"
-                  aria-pressed={difficulty() === n ? 'true' : 'false'}
-                  onClick={() => {
-                    setDifficulty(difficulty() === n ? undefined : n)
-                    setChanged(true)
-                  }}
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
-            <div class="split sub">
-              <span>Easy</span>
-              <span>Hard</span>
-            </div>
-            <label>
-              Notes (optional)
-              <textarea rows={3} name="note" value={String(previous?.values.note ?? '')} />
-            </label>
+            <details open={!!previous?.values.note || !!previous?.values.difficulty}>
+              <summary>Notes and difficulty (optional)</summary>
+              <label>
+                Notes
+                <textarea rows={3} name="note" value={String(previous?.values.note ?? '')} />
+              </label>
+              <h2 class="section">How difficult was it?</h2>
+              <div class="rating" role="group" aria-label="Difficulty, optional">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <button
+                    type="button"
+                    aria-pressed={difficulty() === n ? 'true' : 'false'}
+                    onClick={() => {
+                      setDifficulty(difficulty() === n ? undefined : n)
+                      setChanged(true)
+                    }}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+              <div class="split sub">
+                <span>Easy</span>
+                <span>Hard</span>
+              </div>
+            </details>
           </div>
         </Show>
         <Show when={props.task.entries.length}>

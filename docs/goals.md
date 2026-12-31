@@ -4,12 +4,14 @@ Choose **Create goal** to name your goal, choose how often it repeats and decide
 
 | Goal | How to set it up |
 | --- | --- |
-| Brush teeth | Every day, **Count how many times**, target 2. Tap + once for a half ring. Open the task to add difficulty and notes. |
+| Brush teeth | Every day, **Count how many times**, target 2. Tap + once for a half ring. Open the task and expand **Notes and difficulty (optional)** to add context. |
 | Laundry | Every few days, 14 days apart, **Check it off**. Set the first due date under Starts on. |
 | Cardio | Every week, **Reach a target**. Choose **Add measurement**, name it Minutes and set the target to 120. Watch the week indicator. |
 | Strength | Every week, **Count how many times**, target 2. Under **Track activities separately**, add an activity for each exercise. Under **Track more details**, add Reps and Load as numbers. Choose **Repeat measurements in one check-in**, select both and name the group Set. |
 | Weigh in | Specific weekdays, Wednesday. Choose **Record a value** and add Weight with a unit. In Progress select Readings. |
 | Calorie limit | Every day, **Stay under a limit**. Add Calories and enter a limit. Enter and confirm one total for the day. |
+
+For a reading target, choose **Add measurement** and enter Pages. Under **Track more details**, choose **Add detail** to record the book title. Only pages count toward the target. If you change the measurement to Minutes, Pages stays available as a detail.
 
 For a language practice goal, choose **Track activities separately** and enter Spanish and French. A weekly target of 30 minutes applies to each language. Practicing Spanish for 30 minutes completes Spanish and leaves French at zero. Check the preview to see each activity before saving.
 

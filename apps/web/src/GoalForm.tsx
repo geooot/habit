@@ -15,7 +15,16 @@ import { displayDate } from './Calendar'
 import { EmojiSheet, Form, type CommonProps } from './Forms'
 import { MetricSheet } from './MetricSheet'
 import { Icon } from './Icon'
-import { allFields, groupLabel, metricFor, metricTypes, nextStart, scheduleName, weekdays } from './goals'
+import {
+  allFields,
+  groupLabel,
+  measurementLabel,
+  metricFor,
+  metricTypes,
+  nextStart,
+  scheduleName,
+  weekdays,
+} from './goals'
 
 type Measurement = { metric: Metric; fieldId: string }
 const allDays: Weekday[] = [1, 2, 3, 4, 5, 6, 7]
@@ -85,7 +94,7 @@ export function GoalForm(
   const limit = () => method() === 'limit'
   const record = () => method() === 'record'
   const measured = () => method() !== 'check' && method() !== 'count'
-  const [sheet, setSheet] = createSignal<'progress' | 'detail'>()
+  const [sheet, setSheet] = createSignal<'progress' | 'change' | 'detail'>()
   const [emoji, setEmoji] = createSignal(previous?.emoji ?? '🎯')
   const [title, setTitle] = createSignal(previous?.title ?? '')
   const [amount, setAmount] = createSignal(
@@ -146,6 +155,8 @@ export function GoalForm(
     )
   const details = () => measurements().filter((m) => m.fieldId !== counts())
   const eligible = (metric: Metric) => record() || metric.valueType === 'number'
+  const choices = createMemo(() => measurements().filter((m) => eligible(m.metric)))
+  const showPicker = () => choices().length > 1 || (!selected() && choices().length === 1)
   function changeMethod(next: Method) {
     const measurement = selected()
     const keepAmount = (limit() || method() === 'minimum') && (next === 'minimum' || next === 'limit')
@@ -460,7 +471,9 @@ export function GoalForm(
               </Show>
               <Show when={showDate()}>
                 <label>
-                  {previous && (!plan()?.replace || plan()?.upcoming) ? 'Effective from' : 'Starts on'}
+                  {previous && (!plan()?.replace || plan()?.upcoming)
+                    ? 'Apply changes starting'
+                    : 'Starts on'}
                   <input
                     type="date"
                     required
@@ -500,26 +513,43 @@ export function GoalForm(
                   : trackingHints[method()]}
               </p>
               <Show when={measured()}>
-                <Show when={measurements().some((m) => eligible(m.metric))}>
+                <Show
+                  when={showPicker()}
+                  fallback={
+                    <Show when={selected()}>
+                      {(metric) => (
+                        <p class="progress-measurement">
+                          Progress based on <strong>{measurementLabel(metric())}</strong>
+                        </p>
+                      )}
+                    </Show>
+                  }
+                >
                   <label>
-                    What will you measure?
+                    Which measurement counts toward your goal?
                     <select required value={counts()} onChange={(e) => setCounts(e.currentTarget.value)}>
                       <option value="" disabled>
                         Choose a measurement
                       </option>
-                      <For each={measurements().filter((m) => eligible(m.metric))}>
+                      <For each={choices()}>
                         {(m) => (
                           <option value={m.fieldId} selected={counts() === m.fieldId}>
-                            {m.metric.label}
-                            {m.metric.unit ? ' (' + m.metric.unit + ')' : ''}
+                            {measurementLabel(m.metric)}
                           </option>
                         )}
                       </For>
                     </select>
                   </label>
                 </Show>
-                <button type="button" class="link" onClick={() => setSheet('progress')}>
-                  <Icon name="plus" size={17} /> Add measurement
+                <button
+                  type="button"
+                  class="link"
+                  onClick={() => setSheet(selected() ? 'change' : 'progress')}
+                >
+                  <Show when={!selected()}>
+                    <Icon name="plus" size={17} />
+                  </Show>
+                  {selected() ? 'Change measurement' : 'Add measurement'}
                 </button>
               </Show>
               <Show when={method() !== 'check' && !record()}>
@@ -543,7 +573,9 @@ export function GoalForm(
               </Show>
               <details open={details().length > 0 || hasRepeats()}>
                 <summary>Track more details</summary>
-                <p class="sub">Record extra information, like the book you read or how you felt.</p>
+                <p class="sub">
+                  Record details like the book you read or how you felt. These don’t affect progress.
+                </p>
                 <Show when={details().length}>
                   <div class="block">
                     <For each={details()}>
@@ -730,7 +762,8 @@ export function GoalForm(
       </Form>
       <Show when={sheet()}>
         <MetricSheet
-          numericOnly={sheet() === 'progress' && !record()}
+          purpose={sheet()!}
+          numericOnly={sheet() !== 'detail' && !record()}
           available={available().filter((metric) => sheet() === 'detail' || eligible(metric))}
           close={() => setSheet(undefined)}
           save={(metric) => {
@@ -738,7 +771,7 @@ export function GoalForm(
             setMeasurements((current) => [...current, { metric, fieldId }])
             setChanged(true)
             setMessage('')
-            if (sheet() === 'progress') setCounts(fieldId)
+            if (sheet() !== 'detail') setCounts(fieldId)
           }}
         />
       </Show>

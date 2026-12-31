@@ -4,11 +4,18 @@ import { Icon } from './Icon'
 import { metricTypes } from './goals'
 
 export function MetricSheet(props: {
+  purpose: 'progress' | 'change' | 'detail'
   numericOnly: boolean
   available: Metric[]
   close: () => void
   save: (metric: Metric) => void
 }) {
+  const action = () =>
+    props.purpose === 'detail'
+      ? 'Add detail'
+      : props.purpose === 'change'
+        ? 'Change measurement'
+        : 'Add measurement'
   let dialog!: HTMLDialogElement
   const [reuse, setReuse] = createSignal('')
   const [type, setType] = createSignal<Metric['valueType']>('number')
@@ -59,11 +66,17 @@ export function MetricSheet(props: {
       >
         <div class="handle" />
         <div class="split">
-          <h2 id="metric-title">Add measurement</h2>
+          <h2 id="metric-title">{action()}</h2>
           <button type="button" class="link" aria-label="Close" onClick={() => dialog.close()}>
             <Icon name="close" />
           </button>
         </div>
+        <Show when={props.purpose === 'change'}>
+          <p class="sub">
+            The new measurement will count toward your goal. The previous one will stay under Track more
+            details.
+          </p>
+        </Show>
         <Show when={props.available.length}>
           <label>
             Measurement
@@ -81,8 +94,13 @@ export function MetricSheet(props: {
         </Show>
         <Show when={!reuse()}>
           <label>
-            Measurement name
-            <input required pattern=".*\S.*" name="label" placeholder="e.g. Pages" />
+            {props.purpose === 'detail' ? 'Detail name' : 'Measurement name'}
+            <input
+              required
+              pattern=".*\S.*"
+              name="label"
+              placeholder={props.purpose === 'detail' ? 'e.g. Mood' : 'e.g. Pages'}
+            />
           </label>
           <Show when={!props.numericOnly}>
             <label>
@@ -116,7 +134,7 @@ export function MetricSheet(props: {
           </Show>
         </Show>
         <button class="primary wide" type="submit">
-          Add measurement
+          {action()}
         </button>
       </form>
     </dialog>
