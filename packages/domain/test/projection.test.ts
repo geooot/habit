@@ -323,3 +323,38 @@ test('a reading target ignores missing focus and editing pages updates the entir
   assert.equal(dayView(edited, monday).weeklyScore, 1)
   assert.equal(dayView(edited, '2027-01-10').weeklyScore, 1)
 })
+
+test('undo unlocks setup without reviving a retracted entry or changing unrelated goals', () => {
+  const walk = goal('walk', [item('walk')])
+  const other = goal('other', [item('other')])
+  const first = entry(walk, 'first')
+  const used = log(log(add(add(blank, walk), other), entry(other, 'other')), first)
+  const undone = applyChange(used, { kind: 'retract', previous: first })
+  const updated = applyChange(undone, {
+    kind: 'edit',
+    today: monday,
+    previousId: walk.revisionId,
+    replace: true,
+    revision: { ...walk, revisionId: 'new', effectiveFrom: '2027-01-06', schedule: { kind: 'week' } },
+  })
+  assert.equal(updated.revisions.length, 2)
+  assert.equal(dayView(updated, monday).daily.length, 1)
+  assert.equal(dayView(updated, '2027-01-06').weekly[0].revisionId, walk.revisionId)
+  assert.equal(log(updated, first), updated)
+  assert.equal(updated.entries[0].goalId, other.goalId)
+})
+
+test('a replacement that discovers a weekly reading waits until the following Monday', () => {
+  const original = goal('walk', [item('walk')], true)
+  const active = log(add(blank, original), entry(original, 'first', {}, '2027-01-08'))
+  const revised = applyChange(active, {
+    kind: 'edit',
+    revision: { ...original, revisionId: 'updated', items: [item('walk', 4)] },
+    previousId: original.revisionId,
+    today: '2027-01-06',
+    replace: true,
+  })
+  assert.equal(revised.revisions[1].effectiveFrom, '2027-01-11')
+  assert.equal(dayView(revised, '2027-01-10').weekly[0].score, 1)
+  assert.equal(dayView(revised, '2027-01-11').weekly[0].target, 4)
+})

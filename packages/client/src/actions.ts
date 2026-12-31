@@ -1,5 +1,7 @@
 import {
   PeerJournal,
+  applyOperation,
+  createSnapshot,
   saveChange,
   dayView,
   localDate,
@@ -76,6 +78,11 @@ export function snapshotActions(
     unreadable,
   }
 
+  function latest(data: Snapshot, goalId: string) {
+    return data.revisions
+      .filter((r) => r.goalId === goalId)
+      .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0]
+  }
   async function writeGoal(input: CreateGoal | UpdateGoal) {
     if (device) requireCapability(device, snapshot.accountId, 'goals')
     const id = prefix + '/' + input.key
@@ -83,12 +90,22 @@ export function snapshotActions(
     const hash = await fingerprint(input)
     let revision: GoalRevision
     if (existing) {
+      if (existing.requestHash && existing.requestHash !== hash) return reused()
       const change = existing.change.kind === 'batch' ? existing.change.changes.at(-1) : existing.change
-      if (change?.kind !== 'revision') return reused()
-      revision = change.revision
-      if (existing.requestHash) {
-        if (existing.requestHash !== hash) return reused()
-      } else {
+      if (change?.kind === 'revision') revision = change.revision
+      else if (
+        existing.requestHash &&
+        'goalId' in input &&
+        (change?.kind === 'edit' || change?.kind === 'appearance' || change?.kind === 'cancel')
+      ) {
+        // A retry must return the original IDs and date even after another
+        // in-place edit or cancellation. Replay only on this retry path.
+        const original = operations
+          .slice(0, operations.indexOf(existing) + 1)
+          .reduce(applyOperation, createSnapshot(snapshot.accountId, snapshot.timeZone))
+        revision = latest(original, input.goalId)
+      } else return reused()
+      if (!existing.requestHash) {
         // Older check-in goals have no request fingerprint.
         const test = revision.items[0].target.test
         if (
@@ -112,7 +129,7 @@ export function snapshotActions(
       }
     } else {
       const next = buildGoal(snapshot, input, today)
-      revision = next.revisions.at(-1)!
+      revision = 'goalId' in input ? latest(next, input.goalId) : next.revisions.at(-1)!
       await save({ ...next, lastOperation: { ...next.lastOperation!, requestHash: hash } }, id)
     }
     return {

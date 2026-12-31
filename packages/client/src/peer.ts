@@ -226,7 +226,25 @@ function replay(profile: Profile, events: Authored[], saved?: Projection) {
       return pending.size > 0 || proposals.size > 0
     },
     get result() {
+      // Both branches may have logged mutually exclusive layouts in one
+      // window. Keep the rejected reading accessible alongside the journal.
+      const split = new Set(Object.values(snapshot.splitFrom ?? {}))
+      const unmatched = split.size
+        ? [...proposals.values()]
+            .flat()
+            .flatMap((op) =>
+              changes(op).flatMap((c) =>
+                c.kind === 'log' &&
+                split.has(c.entry.revisionId) &&
+                !snapshot.entries.some((e) => e.entryId === c.entry.entryId) &&
+                !snapshot.retractedIds.includes(c.entry.entryId)
+                  ? [structuredClone(c.entry)]
+                  : [],
+              ),
+            )
+        : []
       return {
+        unmatched,
         snapshot: {
           ...snapshot,
           pendingCount: 0,

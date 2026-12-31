@@ -2,6 +2,7 @@ import {
   saveChange,
   saveChanges,
   type Entry,
+  type Change,
   dayView,
   logCheck,
   localDate,
@@ -24,6 +25,15 @@ import { dayPath, paths, readRoute, tabs, type Tab } from './routes'
 import { Icon, TabArt } from './Icon'
 
 type Notice = { message: string; undo?: () => void }
+
+function goalNotice(changes: Change[], today: string) {
+  const last = changes.at(-1)
+  if (last?.kind === 'cancel') return 'Scheduled change canceled'
+  if (last?.kind === 'revision') return 'Goal created'
+  if (last?.kind === 'edit' && (!last.replace || last.revision.effectiveFrom > today))
+    return last.revision.state === 'archived' ? 'Archive scheduled' : 'Changes scheduled'
+  return 'Goal updated'
+}
 
 const settledRows = new WeakMap<Task, HTMLDivElement>()
 
@@ -328,7 +338,7 @@ export function App(props: {
       if (draft() && draft()!.accountId !== snapshot().accountId)
         throw new Error('The active account changed. Reopen this form to continue.')
       const revision = editing()
-      if (revision && !goals().some((goal) => goal.revisionId === revision.revisionId))
+      if (revision && !goals().some((goal) => JSON.stringify(goal) === JSON.stringify(revision)))
         throw new Error('This goal changed on another device. Reopen it to see the latest version.')
       const next = change()
       const committed = await props.onChange(next)
@@ -543,12 +553,8 @@ export function App(props: {
           backLabel={tab()}
           previous={editing()}
           snapshot={draft()!}
-          save={(changes, archive) =>
-            void save(
-              () => saveChanges(snapshot(), changes),
-              archive ? 'Archive scheduled' : editing() ? 'Changes scheduled' : 'Goal created',
-              !editing(),
-            )
+          save={(changes) =>
+            void save(() => saveChanges(snapshot(), changes), goalNotice(changes, today()), !editing())
           }
         />
       </Show>

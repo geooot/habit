@@ -680,3 +680,112 @@ test('a post-checkpoint fork reorders earlier corrections and preserves the winn
   assert.deepEqual(await journal.project(next, owner), expected)
   assert.equal(verify.mock.callCount(), 1)
 })
+
+for (const scenario of ['log first', 'edit first', 'incompatible', 'tie']) {
+  test('offline goal reconciliation: ' + scenario, async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse(date) })
+    const unused = await addLocal(emptyPeer(), owner, start)
+    const revision = structuredClone(goal.revisions[0])
+    revision.revisionId = 'fallback'
+    revision.items[0].target.test = { op: 'atLeast', value: 4 }
+    if (scenario === 'incompatible') revision.items[0].itemId = 'new-item'
+    const edit: Operation = {
+      id: 'change',
+      change: { kind: 'edit', revision, previousId: task.revisionId, replace: true, today: date },
+    }
+    const editFirst = scenario !== 'log first'
+    const a = await addLocal(unused, owner, editFirst ? edit : first)
+    if (scenario !== 'tie') t.mock.timers.tick(100)
+    const b = await addLocal(unused, guest, editFirst ? first : edit)
+    const merged = await sync(owner, a, guest, b)
+    const { snapshot, operations } = await projectPeer(merged, guest)
+    assert.equal(operations.length, 3)
+    assert.deepEqual(snapshot.entries, [original])
+    const current = dayView(snapshot, date).daily[0]
+    assert.equal(current.entries.length, 1)
+    assert.equal(current.target, scenario === 'edit first' ? 4 : 2)
+    assert.equal(snapshot.revisions.length, scenario === 'edit first' ? 1 : 2)
+    assert.equal(dayView(snapshot, '2027-01-05').daily[0].target, 4)
+    const restored = await readBackup(
+      exportBackup(await verifiedArchive({ profile: owner, peer: merged }, new Date().toISOString())),
+    )
+    const view = await projectPeer(restored.state.peer, restored.state.profile)
+    assert.equal(dayView(view.snapshot, date).daily[0].score, current.score)
+    assert.equal(view.snapshot.entries.length, 1)
+  })
+}
+
+test('a split preserves later check-ins from the editing branch and their corrections', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(date) })
+  const unused = await addLocal(emptyPeer(), owner, start)
+  const a = await addLocal(unused, guest, first)
+  t.mock.timers.tick(100)
+  const revision = structuredClone(goal.revisions[0])
+  revision.revisionId = 'split'
+  revision.items[0].target.test = { op: 'atLeast', value: 4 }
+  const edit: Operation = {
+    id: 'edit',
+    change: { kind: 'edit', revision, previousId: task.revisionId, replace: true, today: date },
+  }
+  const next = '2027-01-05'
+  const later = { ...original, activityDate: next, windowStart: next, entryId: 'later' }
+  const b = await addLocals(unused, owner, [
+    edit,
+    { id: 'later', change: { kind: 'log', entry: later } },
+    {
+      id: 'correct',
+      change: { kind: 'correct', previous: later, entry: { ...later, values: { note: 'corrected' } } },
+    },
+  ])
+  const merged = await sync(owner, b, guest, a)
+  const { snapshot } = await projectPeer(merged, guest)
+  assert.equal(snapshot.entries.length, 2)
+  assert.equal(dayView(snapshot, next).daily[0].entries[0].values.note, 'corrected')
+  assert.equal(dayView(snapshot, next).daily[0].score, 0.25)
+})
+
+test('incompatible logs on both sides of an offline edit remain visible', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(date) })
+  const unused = await addLocal(emptyPeer(), owner, start)
+  const revision = structuredClone(goal.revisions[0])
+  revision.revisionId = 'split'
+  revision.items[0].itemId = 'replacement'
+  const edit: Operation = {
+    id: 'edit',
+    change: { kind: 'edit', revision, previousId: task.revisionId, replace: true, today: date },
+  }
+  const later = { ...original, itemId: 'replacement', entryId: 'later' }
+  const b = await addLocals(unused, owner, [edit, { id: 'later', change: { kind: 'log', entry: later } }])
+  t.mock.timers.tick(100)
+  const a = await addLocal(unused, guest, first)
+  const merged = await sync(owner, b, guest, a)
+  const view = await projectPeer(merged, guest)
+  assert.deepEqual(view.snapshot.entries, [original])
+  assert.deepEqual(view.unmatched, [later])
+})
+
+test('a concurrent rename survives a rule replacement on another device', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(date) })
+  const unused = await addLocal(emptyPeer(), owner, start)
+  const revision = structuredClone(goal.revisions[0])
+  revision.revisionId = 'replacement'
+  revision.items[0].target.test = { op: 'atLeast', value: 5 }
+  const edit: Operation = {
+    id: 'update',
+    change: { kind: 'edit', revision, previousId: task.revisionId, replace: true, today: date },
+  }
+  const a = await addLocal(unused, owner, edit)
+  t.mock.timers.tick(100)
+  const b = await addLocal(unused, guest, {
+    id: 'rename',
+    change: { kind: 'appearance', goalId: task.goalId, patch: { title: 'Brush', emoji: '🦷' } },
+  })
+  const merged = await sync(owner, a, guest, b)
+  const { snapshot } = await projectPeer(merged, guest)
+  assert.equal(snapshot.revisions.length, 1)
+  const updated = dayView(snapshot, date).daily[0]
+  assert.equal(updated.title, 'Brush')
+  assert.equal(updated.label, 'Brush')
+  assert.equal(updated.emoji, '🦷')
+  assert.equal(updated.target, 5)
+})

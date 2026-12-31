@@ -19,6 +19,11 @@ export function record(change: Change) {
   switch (change.kind) {
     case 'metric':
       return 'metric:' + change.metric.metricId
+    case 'appearance':
+      return 'appearance:' + change.goalId
+    case 'cancel':
+      return 'goal:' + change.goalId
+    case 'edit':
     case 'revision':
       return 'goal:' + change.revision.goalId
     case 'correct':
