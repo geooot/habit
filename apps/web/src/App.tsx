@@ -441,7 +441,7 @@ export function App(props: {
                       <Icon name="plus" size={18} />
                       Create goal
                     </button>
-                    <Show when={intro() === 'hint' && !props.sync.current()}>
+                    <Show when={intro() === 'hint' && !props.sync.paired()}>
                       <aside class="goal-tip">
                         <span>Add your first goal here</span>
                         <button aria-label="Dismiss tip" onClick={() => void finish(false)}>

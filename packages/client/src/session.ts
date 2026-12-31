@@ -1,6 +1,14 @@
 import { newRecoveryKey } from './sealed.ts'
 import type { Operation } from './index.ts'
-import { acceptedHistory, addLocals, emptyPeer, exchange, upgradePeer, type PeerState } from './peer.ts'
+import {
+  PeerJournal,
+  acceptedHistory,
+  addLocals,
+  emptyPeer,
+  exchange,
+  upgradePeer,
+  type PeerState,
+} from './peer.ts'
 import { approve, authenticate, createOwner, join, revoke, type Enrollment, type Review } from './pairing.ts'
 import type { Profile } from './protocol.ts'
 import type { Channel } from './transport.ts'
@@ -42,20 +50,28 @@ export async function synchronize(
   persist: Persist,
   target?: string,
   expectedPeer?: string,
+  journal = new PeerJournal(),
 ) {
   const { profile, remote } = await authenticate(link, state.profile, target, expectedPeer)
   if (profile !== state.profile) {
     state = { ...state, profile, peer: await upgradePeer(state.peer, profile) }
     await persist(state)
   }
-  const peer = await exchange(state.peer, profile, remote, link, async (next) => {
-    if (next.update !== state.peer.update) await persist({ ...state, peer: next })
-  })
+  const peer = await exchange(
+    state.peer,
+    profile,
+    remote,
+    link,
+    async (next) => {
+      if (next.update !== state.peer.update) await persist({ ...state, peer: next })
+    },
+    journal,
+  )
   const lastSync = new Date().toISOString()
   const synced = {
     ...state,
     profile,
-    peer,
+    peer: peer.update === state.peer.update ? state.peer : peer,
     pending: [],
     lastSync,
     peerSync: { ...state.peerSync, [remote.deviceId]: lastSync },

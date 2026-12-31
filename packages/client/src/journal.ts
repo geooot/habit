@@ -122,6 +122,7 @@ export async function readJournal(envelopes: string[], profile: Profile, upgrade
   )
   const current = base64url.decode(secret)
   const verified: Authored[] = []
+  const byEnvelope = new Map<string, Authored>()
   const outstanding: Authored[] = []
   const excluded = new Map<string, string[]>()
   const accepted: string[] = []
@@ -182,6 +183,7 @@ export async function readJournal(envelopes: string[], profile: Profile, upgrade
       if (stale) outstanding.push(proposal)
       else {
         verified.push(proposal)
+        byEnvelope.set(envelope, proposal)
         if (!old) accepted.push(hash)
       }
     } catch {
@@ -190,5 +192,5 @@ export async function readJournal(envelopes: string[], profile: Profile, upgrade
     }
   }
   for (const event of verified) excluded.delete(event.operation.id)
-  return { verified, outstanding, excluded, accepted: accepted.sort(), unreadable }
+  return { verified, byEnvelope, outstanding, excluded, accepted: accepted.sort(), unreadable }
 }

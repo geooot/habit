@@ -26,7 +26,7 @@ function envelope(value: unknown) {
   )
 }
 
-function apply(doc: Y.Doc, update: Uint8Array) {
+function decode(update: Uint8Array) {
   const decoded = Y.decodeUpdate(update)
   if (decoded.ds.clients.size) throw new Error('Journal deletions are forbidden')
   for (const item of decoded.structs) {
@@ -39,6 +39,11 @@ function apply(doc: Y.Doc, update: Uint8Array) {
     )
       throw new Error('Expected encrypted journal items')
   }
+  return decoded.structs
+}
+
+function apply(doc: Y.Doc, update: Uint8Array) {
+  decode(update)
   Y.applyUpdate(doc, update)
   // Never acknowledge a delta whose underlying Yjs dependencies were omitted.
   if (doc.store.pendingStructs || doc.store.pendingDs) throw new Error('Incomplete replica update')
@@ -59,6 +64,73 @@ export function openPeer(state: PeerState, accountId: string) {
 export function savePeer(doc: Y.Doc, accountId: string): PeerState {
   if (!messages(doc).length) return emptyPeer()
   return { version: 1, accountId, update: base64url.encode(Y.encodeStateAsUpdate(doc)) }
+}
+
+// A local edit only needs the new Yjs structs. Keep immutable snapshots for
+// in-flight syncs and materialize the full wire format only when requested.
+const increments = new WeakMap<PeerState, { base: PeerState; delta: string }>()
+export function checkpoint(doc: Y.Doc) {
+  return Y.encodeStateVector(doc)
+}
+
+export function appendPeer(doc: Y.Doc, accountId: string, base: PeerState, vector: Uint8Array): PeerState {
+  const delta = base64url.encode(Y.encodeStateAsUpdate(doc, vector))
+  let full: string | undefined
+  const next: PeerState = Object.freeze({
+    version: 1 as const,
+    accountId,
+    get update() {
+      if (full !== undefined) return full
+      const parts: string[] = []
+      let cursor = next
+      for (let part = increments.get(cursor); part; part = increments.get(cursor)) {
+        parts.push(part.delta)
+        cursor = part.base
+      }
+      if (cursor.update) parts.push(cursor.update)
+      full = restorePeer(accountId, parts.reverse()).update
+      increments.delete(next)
+      return full
+    },
+  })
+  increments.set(next, { base: Object.isFrozen(base) ? base : { ...base }, delta })
+  return next
+}
+
+export function peerDelta(base: PeerState, next: PeerState) {
+  if (base === next) return ''
+  const part = increments.get(next)
+  if (part && (part.base === base || part.base.update === base.update)) return part.delta
+  if (base.update === next.update) return ''
+  if (!base.update) return next.update
+  const vector = Y.encodeStateVectorFromUpdate(base64url.decode(base.update))
+  return base64url.encode(Y.diffUpdate(base64url.decode(next.update), vector))
+}
+
+// Only for authenticated local updates already validated at commit time.
+// Inspect new structs without constructing a document for the entire prefix.
+export function checkpointTail(vector: number[], updates: string[]) {
+  const clocks = Y.decodeStateVector(Uint8Array.from(vector))
+  const items: string[] = []
+  for (const update of updates) {
+    for (const item of decode(base64url.decode(update))) {
+      if (!(item instanceof Y.Item) || (clocks.get(item.id.client) ?? 0) !== item.id.clock)
+        throw new Error('Discontinuous checkpoint tail')
+      clocks.set(item.id.client, item.id.clock + item.length)
+      for (const value of item.content.getContent()) items.push(value)
+    }
+  }
+  return items
+}
+
+export function applyTail(doc: Y.Doc, updates: string[]) {
+  for (const update of updates) if (update) apply(doc, base64url.decode(update))
+}
+
+export function restorePeer(accountId: string, updates: string[]) {
+  const doc = new Y.Doc({ gc: false })
+  applyTail(doc, updates)
+  return savePeer(doc, accountId)
 }
 
 const chunk = 12_000

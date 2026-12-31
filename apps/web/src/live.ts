@@ -2,6 +2,7 @@ import {
   liveChannel,
   liveRoom,
   connect,
+  type PeerJournal,
   type Channel,
   type Installation,
   type Persist,
@@ -9,6 +10,7 @@ import {
 } from '@habit/client'
 
 type LiveOptions = {
+  journal: PeerJournal
   state: () => Installation
   writer: (source: string) => Persist
   changed: (id: string, connected: boolean) => void
@@ -71,7 +73,14 @@ function follow(id: string, options: LiveOptions) {
         busy = true
         active = queued
         queued = []
-        await synchronize(options.state(), channel, options.writer(id), offer ? id : undefined, id)
+        await synchronize(
+          options.state(),
+          channel,
+          options.writer(id),
+          offer ? id : undefined,
+          id,
+          options.journal,
+        )
         signal.throwIfAborted()
         failures = 0
         options.changed(id, true)

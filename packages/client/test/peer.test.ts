@@ -3,12 +3,13 @@ import test from 'node:test'
 import { base64url } from 'jose'
 import { createSnapshot, createCountGoal, dayView, logCheck, type Operation } from '../src/index.ts'
 import { admit, createOwner, enrollment, member, refresh, revoke } from '../src/pairing.ts'
-import { messages, openPeer, savePeer } from '../src/delta.ts'
+import { messages, openPeer, peerDelta, restorePeer, savePeer } from '../src/delta.ts'
 import { writer } from '../src/journal.ts'
 import { exportBackup, readBackup, verifiedArchive } from '../src/backup.ts'
 import { newRecoveryKey, protect } from '../src/sealed.ts'
 import type { Link, Profile } from '../src/protocol.ts'
 import {
+  PeerJournal,
   acceptedHistory,
   addLocal,
   addLocals,
@@ -557,4 +558,125 @@ test('file backups preserve accepted corrections, retractions and the home zone 
     verifiedArchive({ peer: savePeer(doc, accountId), profile: owner }, archive.savedAt),
     /verified/,
   )
+})
+
+test('a warm journal verifies only unseen remote ciphertext and isolates returned views', async (t) => {
+  const journal = new PeerJournal()
+  const remote = await addLocal(base, guest, logCheck(goal, task, date).lastOperation!)
+  const decrypt = t.mock.method(crypto.subtle, 'decrypt')
+  const verify = t.mock.method(crypto.subtle, 'verify')
+  const view = await journal.project(base, owner)
+  assert.equal(decrypt.mock.callCount(), 2)
+  assert.equal(verify.mock.callCount(), 2)
+  view.operations.pop()
+  view.snapshot.entries.length = 0
+  const local = await journal.add(base, owner, [logCheck(goal, task, date).lastOperation!])
+  const after = await journal.project(local, owner)
+  assert.equal(after.operations.length, 3)
+  assert.equal(after.snapshot.entries.length, 2)
+  assert.equal(decrypt.mock.callCount(), 2)
+  assert.equal(verify.mock.callCount(), 2)
+  const merged = await sync(owner, local, guest, remote)
+  const result = await journal.project(merged, owner)
+  assert.equal(decrypt.mock.callCount(), 3)
+  assert.equal(verify.mock.callCount(), 3)
+  assert.deepEqual(result, await projectPeer(merged, owner))
+})
+
+test('failed batches and uncommitted edits do not contaminate the persisted replica', async () => {
+  const journal = new PeerJournal()
+  const expected = await journal.project(base, owner)
+  const op = logCheck(goal, task, date).lastOperation!
+  await assert.rejects(journal.add(base, owner, [op, { ...op, id: start.id }]), /already in use/)
+  assert.deepEqual(await journal.project(base, owner), expected)
+  await journal.add(base, owner, [op])
+  assert.deepEqual(await journal.project(base, owner), expected)
+  await assert.rejects(journal.project(base, relay), /decrypt/)
+})
+
+test('a new key epoch invalidates prior grants and subsequent local edits reuse the new projection', async (t) => {
+  const journal = new PeerJournal()
+  const stale = await addLocal(base, guest, correction('revoked'))
+  await journal.project(stale, owner)
+  const rotated = await revoke(owner, guest.deviceId, await acceptedHistory(base, owner))
+  assert.deepEqual(await journal.project(stale, rotated), await projectPeer(base, rotated))
+  await journal.project(base, rotated)
+  const decrypt = t.mock.method(crypto.subtle, 'decrypt')
+  const updated = await journal.add(base, rotated, [correction('new')])
+  const view = await journal.project(updated, rotated)
+  assert.equal(decrypt.mock.callCount(), 0)
+  assert.deepEqual(view, await projectPeer(updated, rotated))
+})
+
+test('incremental storage restores consecutive local edits and merged remote history', async () => {
+  const journal = new PeerJournal()
+  const empty = emptyPeer()
+  const goalOnly = await journal.add(empty, owner, [start])
+  const chunks = [peerDelta(empty, goalOnly)]
+  const logged = await journal.add(goalOnly, owner, [first])
+  chunks.push(peerDelta(goalOnly, logged))
+  const corrected = await journal.add(logged, owner, [correction('local')])
+  chunks.push(peerDelta(logged, corrected))
+  assert.deepEqual(restorePeer(accountId, chunks), corrected)
+  assert.deepEqual(restorePeer(accountId, chunks.slice(0, 1)), goalOnly)
+  assert.deepEqual(restorePeer(accountId, chunks.slice(0, 2)), logged)
+  const other = await addLocal(logged, guest, logCheck(goal, task, date).lastOperation!)
+  const merged = await sync(owner, corrected, guest, other)
+  const remoteDelta = peerDelta(corrected, merged)
+  assert.ok(remoteDelta.length > 0 && remoteDelta.length < merged.update.length)
+  chunks.push(remoteDelta)
+  const restored = restorePeer(accountId, chunks)
+  assert.deepEqual(restored, merged)
+  assert.equal(peerDelta(merged, restored), '')
+  assert.equal((await projectPeer(restored, owner)).snapshot.entries.length, 2)
+  assert.throws(() => restorePeer(accountId, chunks.slice(1)), /Incomplete/)
+})
+
+test('a local checkpoint resumes a linear tail without verifying the prefix and can roll forward', async (t) => {
+  const source = new PeerJournal()
+  await source.project(base, owner)
+  const saved = JSON.parse(JSON.stringify(source.checkpoint(base, owner)))
+  const edited = await source.add(base, owner, [correction('resumed')])
+  const delta = peerDelta(base, edited)
+  const expected = await projectPeer(edited, owner)
+  const decrypt = t.mock.method(crypto.subtle, 'decrypt')
+  const verify = t.mock.method(crypto.subtle, 'verify')
+  const journal = new PeerJournal()
+  const state = await journal.resume(owner, saved, [delta])
+  assert.deepEqual(await journal.project(state, owner), expected)
+  assert.equal(decrypt.mock.callCount(), 1)
+  assert.equal(verify.mock.callCount(), 1)
+  const added = await journal.add(state, owner, [logCheck(goal, task, date).lastOperation!])
+  const next = JSON.parse(JSON.stringify(journal.checkpoint(added, owner)))
+  const restarted = new PeerJournal()
+  const latest = await restarted.resume(owner, next, [])
+  assert.equal(decrypt.mock.callCount(), 1)
+  assert.equal(verify.mock.callCount(), 1)
+  assert.deepEqual(latest, added)
+  assert.deepEqual(await restarted.project(latest, owner), await projectPeer(added, owner))
+  assert.deepEqual(state, edited)
+  await assert.rejects(restarted.resume(guest, saved, []), /Incompatible/)
+  const rotated = await revoke(owner, guest.deviceId, await acceptedHistory(base, owner))
+  await assert.rejects(restarted.resume(rotated, saved, []), /Incompatible/)
+})
+
+test('a post-checkpoint fork reorders earlier corrections and preserves the winner across restart', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 })
+  const local = await addLocal(base, owner, correction('old'))
+  const journal = new PeerJournal()
+  await journal.project(local, owner)
+  const saved = JSON.parse(JSON.stringify(journal.checkpoint(local, owner)))
+  t.mock.timers.tick(1)
+  const remote = await addLocal(base, guest, correction('winner'))
+  const merged = await sync(owner, local, guest, remote)
+  const expected = await projectPeer(merged, owner)
+  const verify = t.mock.method(crypto.subtle, 'verify')
+  const restarted = new PeerJournal()
+  const state = await restarted.resume(owner, saved, [peerDelta(local, merged)])
+  assert.deepEqual(await restarted.project(state, owner), expected)
+  assert.equal(expected.snapshot.entries[0].values.note, 'winner')
+  const again = JSON.parse(JSON.stringify(restarted.checkpoint(state, owner)))
+  const next = await journal.resume(owner, again, [])
+  assert.deepEqual(await journal.project(next, owner), expected)
+  assert.equal(verify.mock.callCount(), 1)
 })

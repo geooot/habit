@@ -141,7 +141,7 @@ export function BackupSheet(props: {
       onClose={() => {
         if (action() === 'pair') {
           if (sync.busy()) sync.cancel()
-          if (sync.current()) props.joined?.()
+          if (sync.paired()) props.joined?.()
         }
         props.close()
       }}
@@ -183,7 +183,7 @@ export function BackupSheet(props: {
             <SyncActivity sync={sync} inSheet />
             <Show when={!sync.busy()}>
               <Show
-                when={sync.current()}
+                when={sync.paired()}
                 fallback={
                   <button class="primary" onClick={() => void sync.request()}>
                     Try again

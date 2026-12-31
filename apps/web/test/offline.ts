@@ -1,4 +1,12 @@
-import { createCountGoal, createSnapshot, dayView, logCheck } from '@habit/client'
+import {
+  admit,
+  enrollment,
+  initialize,
+  createCountGoal,
+  createSnapshot,
+  dayView,
+  logCheck,
+} from '@habit/client'
 import assert from 'node:assert/strict'
 import { cp, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -250,10 +258,10 @@ test(
         open.onerror = () => reject(open.error)
         open.onsuccess = () => {
           const db = open.result
-          const tx = db.transaction(['profile', 'journal', 'keys'], 'readwrite')
+          const tx = db.transaction(['profile', 'updates', 'keys'], 'readwrite')
           const home = tx.objectStore('profile').get('home')
           const key = tx.objectStore('keys').get('local')
-          const journal = tx.objectStore('journal')
+          const journal = tx.objectStore('updates')
           const records = journal.getAll()
           // Simulate a broken storage restore without altering any saved records.
           tx.objectStore('keys').delete('local')
@@ -276,7 +284,7 @@ test(
         }
       })
     })
-    assert.deepEqual(inspected, { extractable: false, encrypted: true, count: 2, distinct: 3 })
+    assert.deepEqual(inspected, { extractable: false, encrypted: true, count: 1, distinct: 2 })
     await page.reload()
     await page.getByText(/Could not open your local records/).waitFor()
     assert.equal(await page.getByRole('button', { name: 'Create goal' }).count(), 0)
@@ -1049,3 +1057,216 @@ test('an update refreshes open windows and keeps the new shell offline', { timeo
   assert.equal(await page.title(), 'Updated')
   await page.locator('nav [aria-current="page"]').filter({ hasText: 'Goals' }).waitFor()
 })
+
+test(
+  'paired v4 storage migrates once, appends edits and leaves journal rows alone on settings changes',
+  { timeout: 30000 },
+  async (t) => {
+    const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
+    t.after(() => server.close())
+    const url = server.resolvedUrls!.local[0]
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
+      channel: process.env.CHROME ? undefined : 'chrome',
+    })
+    t.after(() => browser.close())
+    const page = await browser.newPage()
+    page.setDefaultTimeout(6000)
+    await page.clock.setFixedTime(new Date('2027-01-06T15:40:00Z'))
+    await page.goto(url + 'manifest.webmanifest')
+    const goal = createCountGoal(createSnapshot('paired', 'UTC'), {
+      title: 'Walk',
+      emoji: '🎯',
+      target: 2,
+      start: '2027-01-06',
+      weekly: false,
+    })
+    const state = await initialize('paired', 'UTC', [goal.lastOperation!], 'Owner')
+    const other = await enrollment('Tablet', 'edit')
+    state.profile = await admit(state.profile, other.public, other.label, other.access)
+    state.automatic = false
+    await page.evaluate(
+      async (state) => {
+        const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, [
+          'encrypt',
+          'decrypt',
+        ])
+        async function seal(location: string, value: unknown) {
+          const iv = crypto.getRandomValues(new Uint8Array(12))
+          const encoder = new TextEncoder()
+          const ciphertext = await crypto.subtle.encrypt(
+            { name: 'AES-GCM', iv, additionalData: encoder.encode('habit-local-v1/' + location) },
+            key,
+            encoder.encode(JSON.stringify(value)),
+          )
+          return { format: 1, iv, ciphertext }
+        }
+        const home = await seal('profile', { accountId: 'paired', timeZone: 'UTC' })
+        const data = await seal('replica/7', state)
+        await new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open('habit-local-preview', 4)
+          const names = ['profile', 'keys', 'journal', 'replica']
+          open.onupgradeneeded = () => names.forEach((name) => open.result.createObjectStore(name))
+          open.onsuccess = () => {
+            const tx = open.result.transaction(names, 'readwrite')
+            tx.objectStore('profile').put(home, 'home')
+            tx.objectStore('keys').put(key, 'local')
+            tx.objectStore('replica').put({ generation: 7, data }, 'active')
+            tx.oncomplete = () => {
+              open.result.close()
+              resolve()
+            }
+            tx.onabort = () => reject(tx.error)
+          }
+          open.onerror = () => reject(open.error)
+        })
+      },
+      JSON.parse(JSON.stringify(state)),
+    )
+    const rows = () =>
+      page.evaluate(
+        () =>
+          new Promise<string[]>((resolve, reject) => {
+            const open = indexedDB.open('habit-local-preview')
+            open.onsuccess = () => {
+              const tx = open.result.transaction(['updates', 'replica'])
+              const updates = tx.objectStore('updates').getAll()
+              const old = tx.objectStore('replica').get('active')
+              tx.oncomplete = () => {
+                open.result.close()
+                if (old.result) reject(new Error('Legacy replica still stored'))
+                else resolve(updates.result.map((row) => row.iv.join()))
+              }
+              tx.onabort = () => reject(tx.error)
+            }
+          }),
+      )
+    await page.goto(url)
+    const log = page.getByRole('button', { name: 'Add one to Walk' })
+    await log.waitFor()
+    const original = await rows()
+    assert.equal(original.length, 1)
+    await log.click()
+    await page.getByText('1 of 2', { exact: true }).waitFor()
+    const updated = await rows()
+    assert.equal(updated.length, 2)
+    assert.equal(updated[0], original[0])
+    await page.getByRole('button', { name: 'Settings' }).click()
+    await page.getByText('2 pending · Saved on this device').waitFor()
+    const toggle = page.getByRole('switch', { name: 'Automatic sync' })
+    await toggle.click()
+    await page.getByText('Not connected', { exact: true }).waitFor()
+    await page.reload()
+    await page.getByRole('button', { name: 'Settings' }).click()
+    await page.getByText('2 pending · Saved on this device').waitFor()
+    assert.ok(await toggle.isChecked())
+    assert.deepEqual(await rows(), updated)
+    await page.getByText('This device', { exact: true }).click()
+    await page.getByText('Owner · ' + state.profile.deviceId).waitFor()
+  },
+)
+
+test(
+  'startup reads only the checkpoint tail and recovers from a damaged local cache',
+  { timeout: 30000 },
+  async (t) => {
+    const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
+    t.after(() => server.close())
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
+      channel: process.env.CHROME ? undefined : 'chrome',
+    })
+    t.after(() => browser.close())
+    const page = await browser.newPage()
+    page.setDefaultTimeout(6000)
+    await page.clock.setFixedTime(new Date('2027-01-06T15:40:00Z'))
+    const url = server.resolvedUrls!.local[0]
+    await page.goto(url + 'manifest.webmanifest')
+    const date = '2027-01-06'
+    const goal = createCountGoal(createSnapshot('rolling', 'UTC'), {
+      title: 'Stretch',
+      emoji: '🎯',
+      target: 101,
+      start: date,
+      weekly: false,
+    })
+    const task = dayView(goal, date).daily[0]
+    const operations = [
+      goal.lastOperation!,
+      ...Array.from({ length: 99 }, () => logCheck(goal, task, date).lastOperation!),
+    ]
+    await page.evaluate(
+      (ops) =>
+        new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open('habit-local-preview', 1)
+          open.onupgradeneeded = () => {
+            open.result.createObjectStore('profile').put({ accountId: 'rolling', timeZone: 'UTC' }, 'home')
+            const journal = open.result.createObjectStore('journal')
+            ops.forEach((op, i) => journal.put(op, i + 1))
+          }
+          open.onsuccess = () => {
+            open.result.close()
+            resolve()
+          }
+          open.onerror = () => reject(open.error)
+        }),
+      operations,
+    )
+    await page.addInitScript(() => {
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (this.name === 'replica' && key === 'checkpoint' && value.data.ciphertext instanceof ArrayBuffer) {
+          this.transaction.addEventListener('complete', () => {
+            document.documentElement.dataset.checkpoint = String(value.generation)
+          })
+        }
+        return put.call(this, value, key)
+      }
+      const original = IDBObjectStore.prototype.getAll
+      IDBObjectStore.prototype.getAll = function (...args) {
+        if (this.name === 'updates') {
+          const range = args[0]
+          document.documentElement.dataset.after = String(range instanceof IDBKeyRange ? range.lower : -1)
+        }
+        return original.apply(this, args)
+      }
+    })
+    await page.goto(url)
+    await page.getByText('99 of 101', { exact: true }).waitFor()
+    const waitForCheckpoint = (count: number) =>
+      page.waitForFunction((value) => document.documentElement.dataset.checkpoint === String(value), count)
+    await waitForCheckpoint(1)
+    await page.getByRole('button', { name: 'Add one to Stretch' }).click()
+    await page.getByText('100 of 101', { exact: true }).waitFor()
+    await page.reload()
+    await page.getByText('100 of 101', { exact: true }).waitFor()
+    assert.equal(await page.locator('html').getAttribute('data-after'), '1')
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open('habit-local-preview')
+          open.onsuccess = () => {
+            const tx = open.result.transaction('replica', 'readwrite')
+            const store = tx.objectStore('replica')
+            const req = store.get('checkpoint')
+            req.onsuccess = () => {
+              new Uint8Array(req.result.data.ciphertext)[0] ^= 1
+              store.put(req.result, 'checkpoint')
+            }
+            tx.oncomplete = () => {
+              open.result.close()
+              resolve()
+            }
+            tx.onabort = () => reject(tx.error)
+          }
+        }),
+    )
+    await page.reload()
+    await page.getByText('100 of 101', { exact: true }).waitFor()
+    assert.equal(await page.locator('html').getAttribute('data-after'), '0')
+    await waitForCheckpoint(2)
+    await page.reload()
+    await page.getByText('100 of 101', { exact: true }).waitFor()
+    assert.equal(await page.locator('html').getAttribute('data-after'), '2')
+  },
+)
