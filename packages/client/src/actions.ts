@@ -1,11 +1,10 @@
 import {
-  addLocal,
+  PeerJournal,
   saveChange,
   dayView,
   localDate,
   type GoalRevision,
   member,
-  projectPeer,
   requireCapability,
   revisionAt,
   type Installation,
@@ -31,18 +30,23 @@ function reused(): never {
   throw new ActionError('key_reused', 'Key already used with different input.')
 }
 
-export async function actions(state: Installation, persist: Persist, requestedDate?: string) {
+export async function actions(
+  state: Installation,
+  persist: Persist,
+  requestedDate?: string,
+  journal = new PeerJournal(),
+) {
   if (!state.profile.secret) throw new Error('This device can sync encrypted records only.')
   const device = member(state.profile).device
   requireCapability(device, state.profile.accountId, 'decrypt')
-  const { snapshot, operations, unreadable } = await projectPeer(state.peer, state.profile)
+  const { snapshot, operations, unreadable } = await journal.project(state.peer, state.profile)
   return snapshotActions(
     { snapshot, operations, device, pending: state.pending, lastSync: state.lastSync, unreadable, save },
     requestedDate,
   )
 
   async function save(next: Snapshot, id: string) {
-    const peer = await addLocal(state.peer, state.profile, { ...next.lastOperation!, id })
+    const peer = await journal.add(state.peer, state.profile, [{ ...next.lastOperation!, id }])
     await persist({ ...state, peer, pending: [...state.pending, id] })
   }
 }

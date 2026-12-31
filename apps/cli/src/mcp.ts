@@ -2,7 +2,15 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
-import { connect, liveChannel, liveRoom, synchronize, type Installation, type Persist } from '@habit/client'
+import {
+  PeerJournal,
+  connect,
+  liveChannel,
+  liveRoom,
+  synchronize,
+  type Installation,
+  type Persist,
+} from '@habit/client'
 import { ActionError, actions } from '@habit/client/actions'
 import { tools, summary } from '@habit/client/tools'
 
@@ -11,7 +19,13 @@ function result(data: Record<string, unknown>, isError = false): CallToolResult 
 }
 
 // Join one round of the browser's live protocol. Pin both WebRTC roles to the owner.
-async function syncOwner(server: string, state: Installation, persist: Persist, signal: AbortSignal) {
+async function syncOwner(
+  server: string,
+  state: Installation,
+  persist: Persist,
+  signal: AbortSignal,
+  journal: PeerJournal,
+) {
   const { accountId, deviceId, ownerId } = state.profile
   if (!ownerId || ownerId === deviceId) throw new Error('Expected a paired agent profile')
   const offer = deviceId < ownerId
@@ -20,7 +34,7 @@ async function syncOwner(server: string, state: Installation, persist: Persist, 
   try {
     link.send('!sync')
     if ((await link.receive()) !== '!sync') throw new Error('Unexpected live sync frame')
-    const next = await synchronize(state, link, persist, offer ? ownerId : undefined, ownerId)
+    const next = await synchronize(state, link, persist, offer ? ownerId : undefined, ownerId, journal)
     return { pending: next.pending.length, lastSync: next.lastSync }
   } finally {
     link.close()
@@ -60,7 +74,8 @@ export async function serve(
     queue = call.then(() => {})
     return call
   }
-  const local = (date?: string) => actions(current(), persist, date)
+  const journal = new PeerJournal()
+  const local = (date?: string) => actions(current(), persist, date, journal)
   mcp.registerTool('habit_goals', tools.habit_goals, ({ date }, { signal }) =>
     run(async () => (await local(date)).goals(), signal),
   )
@@ -94,6 +109,7 @@ export async function serve(
             current(),
             persist,
             AbortSignal.any([signal, stop.signal, AbortSignal.timeout(25000)]),
+            journal,
           )
         } catch {
           throw new ActionError('sync_failed', 'Could not sync with owner.')
