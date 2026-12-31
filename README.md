@@ -16,7 +16,7 @@ pnpm install --frozen-lockfile
 pnpm start
 ```
 
-Open [http://127.0.0.1:8787](http://127.0.0.1:8787). Choose **Start fresh** → **Skip and set up manually** → **Create goal**. After the first load, the app works offline.
+Open [http://127.0.0.1:8787](http://127.0.0.1:8787). Choose **Get started** → **Continue to Habit** → **Create goal**. After the first load, the app works offline.
 
 Keep using the same browser profile and address. Clearing site data can erase your history. **Settings → Backup & recovery → Export backup** saves a readable JSON file. Keep it private.
 

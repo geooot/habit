@@ -154,8 +154,8 @@ export function App(props: {
 }) {
   const [intro, setIntro] = createSignal(props.sync.introduction)
   const [introError, setIntroError] = createSignal('')
-  async function finish(hint: boolean) {
-    const next = hint ? 'hint' : 'done'
+  async function finish() {
+    const next = 'done'
     try {
       await props.sync.remember(next)
       setIntroError('')
@@ -445,23 +445,12 @@ export function App(props: {
                     <span class="symbol" aria-hidden="true">
                       🎯
                     </span>
-                    <h2>Start with one habit</h2>
-                    <p class="sub">Choose something to do each day or week.</p>
+                    <h2>Create your first goal</h2>
+                    <p class="sub">Start small. Try reading for 10 minutes a day.</p>
                     <button class="primary" onClick={build}>
                       <Icon name="plus" size={18} />
                       Create goal
                     </button>
-                    <Show when={intro() === 'hint' && !props.sync.paired()}>
-                      <aside class="goal-tip">
-                        <span>Add your first goal here</span>
-                        <button aria-label="Dismiss tip" onClick={() => void finish(false)}>
-                          <Icon name="close" size={18} />
-                        </button>
-                      </aside>
-                      <Show when={introError()}>
-                        <p role="alert">{introError()}</p>
-                      </Show>
-                    </Show>
                   </div>
                 }
               >

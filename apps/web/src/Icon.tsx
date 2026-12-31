@@ -49,6 +49,17 @@ export function TabArt() {
             <circle cx="24" cy="24" r="6" fill="#38394d" />
           </g>
         </symbol>
+        <symbol id="obj-chat" viewBox="0 0 48 48">
+          <path
+            fill="url(#iris)"
+            d="M24 5C11 5 3 12 3 23c0 6 3 11 9 14l-3 8 12-5h3c13 0 21-7 21-17S37 5 24 5Z"
+          />
+          <g fill="url(#enamel)">
+            <circle cx="14" cy="23" r="3" />
+            <circle cx="24" cy="23" r="3" />
+            <circle cx="34" cy="23" r="3" />
+          </g>
+        </symbol>
         <symbol id="obj-progress" viewBox="0 0 48 48">
           <rect x="3" y="23" width="12" height="20" rx="3" fill="url(#fresh)" />
           <rect x="18" y="13" width="12" height="30" rx="3" fill="url(#water)" />

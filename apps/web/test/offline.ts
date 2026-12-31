@@ -54,16 +54,16 @@ test(
       })
     }
     const first = await open(false)
-    await button(first, 'Start fresh').click()
-    await button(first, 'Skip and set up manually').click()
-    await button(first, 'Dismiss tip').waitFor()
+    await button(first, 'Get started').click()
+    await button(first, 'Continue to Habit').click()
+    await button(first, 'Create goal').waitFor()
     const firstPainting = await painting(first)
     await first.evaluate(async () => {
       await navigator.serviceWorker.ready
     })
     await first.context().close()
     const page = await open(true)
-    await button(page, 'Dismiss tip').waitFor()
+    await button(page, 'Create goal').waitFor()
     for (const tab of ['Goals', 'Progress', 'Settings']) {
       await button(page, tab).click()
       assert.equal(page.url(), url + tab.toLowerCase())
@@ -81,7 +81,7 @@ test(
     await button(page, 'Create goal').click()
     assert.equal(page.url(), url + '#new=goal')
     await page.goBack()
-    await button(page, 'Dismiss tip').waitFor()
+    await button(page, 'Create goal').waitFor()
     await page.goForward()
     await page.getByLabel('Goal name').fill('Brush teeth')
     page.once('dialog', (dialog) => dialog.dismiss())
@@ -103,7 +103,7 @@ test(
     await stale.clock.setFixedTime(new Date('2027-01-06T23:30:00-08:00'))
     await stale.goto(url)
     await button(stale, 'Add one to Brush teeth').waitFor()
-    assert.equal(await button(stale, 'Dismiss tip').count(), 0)
+    assert.equal(await button(stale, 'Create goal').count(), 0)
     await page.context().setOffline(true)
     await page.evaluate(() => {
       document.addEventListener('animationstart', (event) => {
@@ -291,7 +291,7 @@ test(
   },
 )
 
-test('first-run choices, offline dismissal and responsive layouts', { timeout: 45000 }, async (t) => {
+test('first-run choices, offline setup and responsive layouts', { timeout: 45000 }, async (t) => {
   const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
   t.after(() => server.close())
   const url = server.resolvedUrls!.local[0]
@@ -318,14 +318,14 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
   })
   await page.context().setOffline(true)
   await page.reload()
-  await click('Start fresh')
+  await click('Get started')
   await click('Back')
-  await click('Start fresh')
-  await click('Skip and set up manually')
-  const tip = page.getByRole('button', { name: 'Dismiss tip' })
-  await tip.waitFor()
+  await click('Get started')
+  await click('Continue to Habit')
+  const createGoal = page.getByRole('button', { name: 'Create goal' })
+  await createGoal.waitFor()
   await page.reload()
-  await tip.waitFor()
+  await createGoal.waitFor()
   async function resize(width: number, height: number) {
     await page.setViewportSize({ width, height })
     await page.waitForFunction(
@@ -356,14 +356,11 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
     await resize(width, height)
     const aligned = await page.evaluate(() => {
       const box = (s: string) => document.querySelector(s)!.getBoundingClientRect()
-      const tip = box('.goal-tip'),
-        create = box('.welcome .primary'),
+      const create = box('.welcome .primary'),
         nav = box('nav')
       return (
-        tip.top > create.bottom &&
-        tip.bottom < nav.top &&
+        create.bottom < nav.top &&
         create.top >= 0 &&
-        Math.abs(tip.left + tip.width / 2 - create.left - create.width / 2) < 1 &&
         nav.bottom <= innerHeight &&
         nav.width <= 480 &&
         (innerWidth < 700 || box('.mast').right < create.left)
@@ -387,7 +384,7 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
       const box = (s: string) => document.querySelector(s)!.getBoundingClientRect()
       return (
         box('.mast').right <= 350 &&
-        box('.goal-tip').left >= 390 &&
+        box('.welcome .primary').left >= 390 &&
         box('nav').left >= 390 &&
         box('nav').right <= 740
       )
@@ -398,11 +395,8 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
   await click('Show month')
   await page.locator('.track[data-month] .week:last-child .day').nth(3).click()
   await page.getByRole('button', { name: 'Show month' }).waitFor()
-  await click('Dismiss tip')
-  await tip.waitFor({ state: 'hidden' })
   await page.reload()
-  await page.getByRole('navigation').waitFor()
-  assert.equal(await tip.count(), 0)
+  await createGoal.waitFor()
   await click('Show month')
   await page.locator('.track[data-month]').waitFor()
   await click('Close month')
@@ -452,9 +446,15 @@ test('first-run choices, offline dismissal and responsive layouts', { timeout: 4
   agent.setDefaultTimeout(4500)
   await agent.goto(url)
   await agent.context().setOffline(true)
-  await agent.getByRole('button', { name: 'Start fresh' }).click()
+  await agent.getByRole('button', { name: 'Get started' }).click()
+  assert.equal(await agent.getByLabel('Setup prompt').count(), 0)
+  await agent.getByRole('button', { name: 'Set up with your agent' }).click()
+  await agent.getByRole('dialog', { name: 'Agent access' }).waitFor()
   assert.ok((await agent.getByLabel('Setup prompt').inputValue()).includes('/habit.mjs'))
-  await agent.getByRole('button', { name: 'Skip and set up manually' }).click()
+  await agent.getByRole('button', { name: 'I have a code' }).click()
+  await agent.getByLabel('Device code').waitFor()
+  await agent.getByRole('button', { name: 'Close' }).click()
+  await agent.getByRole('button', { name: 'Continue to Habit' }).click()
   await agent.getByRole('navigation').waitFor()
 
   await agent.setViewportSize({ width: 390, height: 844 })
@@ -499,8 +499,8 @@ test('phone calendar follows document scroll without resizing the week grid', as
   await page.clock.setFixedTime(new Date('2026-12-09T12:00:00Z'))
   await page.goto(server.resolvedUrls!.local[0])
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
-  await click('Start fresh')
-  await click('Skip and set up manually')
+  await click('Get started')
+  await click('Continue to Habit')
   await page.locator('.scroll-calendar').waitFor()
   // Stop midway through a gesture without the browser snapping to a week.
   const style = await page.addStyleTag({ content: 'html { scroll-snap-type: none !important }' })
@@ -570,9 +570,9 @@ test('the calendar reaches the top edge while controls clear the status bar', as
   const top = (selector: string) => page.locator(selector).evaluate((el) => el.getBoundingClientRect().top)
   const theme = () => page.locator('meta[name="theme-color"][media*="dark"]').getAttribute('content')
   await page.goto(server.resolvedUrls!.local[0])
-  await click('Start fresh')
+  await click('Get started')
   assert.equal(await theme(), '#302447')
-  await click('Skip and set up manually')
+  await click('Continue to Habit')
   await page.getByRole('navigation').waitFor()
   assert.equal(await top('.mast'), 0)
   assert.equal(await top('.scene'), 0)
@@ -702,14 +702,14 @@ test('home screen setup is optional, uses each browser prompt once and hides in 
   const done = await guide.getByRole('button', { name: 'Done' }).boundingBox()
   assert.ok(done && done.y + done.height === 308, JSON.stringify(done))
   await guide.getByRole('button', { name: 'Done' }).click()
-  await page.getByRole('button', { name: 'Start fresh' }).click()
+  await page.getByRole('button', { name: 'Get started' }).click()
   assert.equal(await page.locator('.intro header img').count(), 0)
   await checkPinned(568, 320)
   await checkPinned(1024, 768)
   await page.getByRole('button', { name: 'Back' }).click()
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
-  await click('Start fresh')
-  await click('Skip and set up manually')
+  await click('Get started')
+  await click('Continue to Habit')
   await offer('dismissed')
   await click('Settings')
   const appHeading = page.getByRole('heading', { name: 'App', exact: true })
@@ -780,8 +780,8 @@ test('sheets scale the visible background evenly below the status bar', async (t
     assert.equal(await page.evaluate(() => window.scrollY), scroll)
   }
   await checkSheet('Sync or restore')
-  await click('Start fresh')
-  await click('Skip and set up manually')
+  await click('Get started')
+  await click('Continue to Habit')
   await click('Settings')
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   assert.ok(await page.evaluate(() => window.scrollY > 0))
@@ -867,8 +867,8 @@ test('native focus and keyboard dismissal do not scroll or resize a sliding shee
   }
   await openSheet('Add to Home Screen')
   await click('Done')
-  await click('Start fresh')
-  await click('Skip and set up manually')
+  await click('Get started')
+  await click('Continue to Habit')
   await click('Create goal')
   await openSheet('Choose icon')
   await click('Close')
@@ -913,8 +913,8 @@ test(
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
     await page.goto(server.resolvedUrls!.local[0])
-    await click('Start fresh')
-    await click('Skip and set up manually')
+    await click('Get started')
+    await click('Continue to Habit')
     await click('Create goal')
     await page.getByLabel('Goal name').fill('Private habit')
     await click('Create goal')
@@ -996,9 +996,9 @@ test(
     await click('Import backup file')
     await sheet.getByLabel('Backup file').waitFor()
     await click('Close')
-    await click('Start fresh')
-    await click('Skip and set up manually')
-    await page.getByText('Start with one habit').waitFor()
+    await click('Get started')
+    await click('Continue to Habit')
+    await page.getByText('Create your first goal').waitFor()
     assert.equal(await page.getByText('Private habit').count(), 0)
     assert.deepEqual(errors, [])
   },
@@ -1026,8 +1026,8 @@ test('an update refreshes open windows and keeps the new shell offline', { timeo
   await page.goto(url)
   await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated')
   assert.equal(loads, 1)
-  await page.getByRole('button', { name: 'Start fresh' }).click()
-  await page.getByRole('button', { name: 'Skip and set up manually' }).click()
+  await page.getByRole('button', { name: 'Get started' }).click()
+  await page.getByRole('button', { name: 'Continue to Habit' }).click()
   await page.getByRole('button', { name: 'Goals', exact: true }).click()
   const draft = await context.newPage()
   await draft.goto(url + 'goals#new=goal')

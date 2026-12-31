@@ -127,7 +127,7 @@ export function AgentPanel(props: { sync: SyncController; setup?: boolean }) {
     }
   }
   return (
-    <Show when={sync.busy() !== 'Pairing'} fallback={<SyncActivity sync={sync} inSheet={!props.setup} />}>
+    <Show when={sync.busy() !== 'Pairing'} fallback={<SyncActivity sync={sync} inSheet />}>
       <Show
         when={view() !== 'sessions'}
         fallback={
@@ -159,8 +159,8 @@ export function AgentPanel(props: { sync: SyncController; setup?: boolean }) {
                 onFocus={(e) => e.currentTarget.select()}
               />
               <small>
-                Pairing shares a local copy of your history, including notes. Expiry stops future sync. It
-                cannot erase copies.
+                Your agent gets a copy of your history, including notes. When access ends, syncing stops but
+                the agent keeps its copy.
               </small>
               <button class="primary" aria-live="polite" onClick={copy}>
                 {feedback() || 'Copy setup prompt'}
