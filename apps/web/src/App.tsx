@@ -77,7 +77,7 @@ function TaskList(props: {
                   {taskLabel(task)}
                   <small>
                     {totalLabel(props.snapshot, task)}
-                    {task.settled ? (task.score === 1 ? ' · Done' : ' · Over') : ''}
+                    {task.settled ? (task.score === 1 ? ' · Done' : ' · Over limit') : ''}
                   </small>
                 </span>
               </button>
@@ -455,10 +455,10 @@ export function App(props: {
                 }
               >
                 <div class="section">
-                  <h2>{preview() ? 'Scheduled' : day() < today() ? 'Unfinished' : 'Remaining'}</h2>
+                  <h2>{preview() ? 'Scheduled' : day() < today() ? 'Unfinished' : 'To do'}</h2>
                   <Show when={view().daily.length}>
                     <small>
-                      {view().daily.length - remaining().length} of {view().daily.length} done
+                      {view().daily.length - remaining().length} of {view().daily.length} finished
                     </small>
                   </Show>
                 </div>
@@ -466,7 +466,7 @@ export function App(props: {
                   when={remaining().length}
                   fallback={
                     <p class="block message">
-                      {view().daily.length ? 'All done for the day' : 'No daily goals scheduled'}
+                      {view().daily.length ? 'No more daily goals to log' : 'No daily goals scheduled'}
                     </p>
                   }
                 >
@@ -481,7 +481,7 @@ export function App(props: {
                   <TaskList {...listProps} tasks={weekly()} />
                 </Show>
                 <Show when={done().length}>
-                  <h2 class="section">Settled</h2>
+                  <h2 class="section">Finished</h2>
                   <TaskList {...listProps} tasks={done()} />
                 </Show>
               </Show>

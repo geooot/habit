@@ -472,6 +472,7 @@ test(
       await click(p, 'Day')
       await click(p, 'Walk')
       await click(p, 'Edit')
+      await p.getByText('Notes and difficulty (optional)').click()
       await p.getByLabel(/Notes/).fill(i ? 'Park' : 'Beach')
       await click(p, 'Save changes')
       await click(p, 'Settings')

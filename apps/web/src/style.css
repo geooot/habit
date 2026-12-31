@@ -982,6 +982,10 @@ button:disabled {
 .app[inert] {
   display: none;
 }
+.progress-measurement {
+  margin-top: 16px;
+  overflow-wrap: anywhere;
+}
 .metric-panel {
   padding-bottom: calc(var(--nav-gap) + 8px);
 }

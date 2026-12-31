@@ -1,6 +1,6 @@
 import { addDays, metricHistory, type Entry, type Snapshot } from '@habit/client'
 import { createMemo, createSignal, For, Show } from 'solid-js'
-import { allFields, latestGoals, valueLabel } from './goals'
+import { allFields, latestGoals, measurementLabel, valueLabel } from './goals'
 import { displayDate } from './Calendar'
 import { Icon } from './Icon'
 
@@ -119,7 +119,7 @@ export function Progress(props: { snapshot: Snapshot; today: string; edit: (entr
                 </select>
               </label>
               <label>
-                Metric
+                Measurement
                 <select
                   value={metricId()}
                   onChange={(e) => {
@@ -129,12 +129,7 @@ export function Progress(props: { snapshot: Snapshot; today: string; edit: (entr
                 >
                   <option value="">Check-ins</option>
                   <For each={metrics()}>
-                    {(m) => (
-                      <option value={m.metricId}>
-                        {m.label}
-                        {m.unit ? ' (' + m.unit + ')' : ''}
-                      </option>
-                    )}
+                    {(m) => <option value={m.metricId}>{measurementLabel(m)}</option>}
                   </For>
                 </select>
               </label>

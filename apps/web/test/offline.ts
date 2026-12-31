@@ -134,6 +134,8 @@ test(
       .waitFor({ timeout: 4500 })
     await stale.close()
     await button(page, 'Brush teeth').click()
+    assert.equal(await page.getByLabel('Notes', { exact: true }).isVisible(), false)
+    await page.getByText('Notes and difficulty (optional)').click()
     await page
       .getByRole('group', { name: /Difficulty/ })
       .getByText('3')
@@ -884,7 +886,7 @@ test('native focus and keyboard dismissal do not scroll or resize a sliding shee
   assert.equal(await page.locator('footer').evaluate((el) => el.getBoundingClientRect().bottom), 510)
   await page.getByText('Track more details').click()
   await openSheet('Add detail')
-  await page.getByLabel('Measurement name').focus()
+  await page.getByLabel('Detail name').focus()
   await keyboard()
   assert.equal(await page.locator('dialog[open]').evaluate((el) => el.clientHeight), 510)
   assert.equal(await page.evaluate(() => document.documentElement.clientHeight), 844)

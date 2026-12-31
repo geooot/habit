@@ -77,3 +77,8 @@ export function totalLabel(snapshot: Snapshot, task: Task) {
 export function groupLabel(label?: string) {
   return !label || label === 'Row' ? 'Reading' : label
 }
+
+export function measurementLabel(metric: Metric, label = metric.label) {
+  const unit = metric.unit
+  return unit && unit.toLowerCase() !== label.toLowerCase() ? label + ' (' + unit + ')' : label
+}
