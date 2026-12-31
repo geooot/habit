@@ -4,7 +4,6 @@ import {
   goalEdit,
   appearanceChanges,
   type Change,
-  type Field,
   type GoalRevision,
   type Item,
   type Metric,
@@ -16,9 +15,9 @@ import { displayDate } from './Calendar'
 import { EmojiSheet, Form, type CommonProps } from './Forms'
 import { MetricSheet } from './MetricSheet'
 import { Icon } from './Icon'
-import { metricFor, metricTypes, nextStart, scheduleName, weekdays } from './goals'
+import { allFields, groupLabel, metricFor, metricTypes, nextStart, scheduleName, weekdays } from './goals'
 
-type Measurement = { metric: Metric; fieldId: string; repeated: boolean }
+type Measurement = { metric: Metric; fieldId: string }
 const allDays: Weekday[] = [1, 2, 3, 4, 5, 6, 7]
 const methods = {
   check: 'Check it off',
@@ -60,18 +59,24 @@ export function GoalForm(
 ) {
   const previous = untrack(() => props.previous)
   const original = previous?.items[0]
-  const fields = (list: Field[], repeated: boolean) =>
-    list.map((field) => ({ fieldId: field.fieldId, metric: metricFor(props.snapshot, field), repeated }))
   const [measurements, setMeasurements] = createSignal<Measurement[]>(
     untrack(() =>
       original
-        ? [
-            ...fields(original.fields, false),
-            ...original.groups.flatMap((group) => fields(group.fields, true)),
-          ]
+        ? allFields(original).map((field) => ({
+            fieldId: field.fieldId,
+            metric: metricFor(props.snapshot, field),
+          }))
         : [],
     ),
   )
+  const [repeatedIds, setRepeatedIds] = createSignal(
+    original?.groups.flatMap((group) => group.fields.map((field) => field.fieldId)) ?? [],
+  )
+  const repeated = (field: Measurement) => repeatedIds().includes(field.fieldId)
+  const hasRepeats = () => measurements().some(repeated)
+  const originalName = groupLabel(original?.groups[0]?.label)
+  const [groupName, setGroupName] = createSignal(original?.groups.length ? originalName : '')
+  const repeatLabel = () => groupName().trim() || 'Reading'
   const target = original?.target
   const [counts, setCounts] = createSignal(
     target && 'fieldId' in target.measure ? target.measure.fieldId : '',
@@ -112,7 +117,8 @@ export function GoalForm(
     () => previous && goalEdit(props.snapshot, props.date, previous, repeat() === 'week'),
   )
   const start = () => date() || plan()?.start || props.date
-  const layout = () => JSON.stringify([counts(), method(), measurements().map((m) => m.fieldId)])
+  const layout = () =>
+    JSON.stringify([counts(), method(), measurements().map((m) => [m.fieldId, repeated(m)])])
   const initialLayout = untrack(layout)
   const initialAmount = untrack(amount)
   const ruleValues = () =>
@@ -122,6 +128,7 @@ export function GoalForm(
       repeat() === 'interval' && every(),
       namedActivities().map((a) => [a.existing?.itemId, a.name().trim()]),
       layout(),
+      hasRepeats() && repeatLabel(),
       Number(amount()),
     ])
   const initial = untrack(ruleValues)
@@ -256,14 +263,14 @@ export function GoalForm(
       return
     }
     const active = measurements()
-    const byRow = (repeated: boolean) =>
+    const byRow = (perGroup: boolean) =>
       active
-        .filter((m) => m.repeated === repeated)
+        .filter((m) => repeated(m) === perGroup)
         .map(({ metric, fieldId }) => ({
           metricId: metric.metricId,
           fieldId,
           label: metric.label,
-          required: fieldId === counts() || repeated,
+          required: fieldId === counts() || perGroup,
         }))
     const rows = byRow(true)
     const ceiling = number() && limit()
@@ -301,6 +308,10 @@ export function GoalForm(
             : existing.target
         return {
           ...existing,
+          groups:
+            repeatLabel() === originalName
+              ? existing.groups
+              : existing.groups.map((group) => ({ ...group, label: repeatLabel() })),
           target,
           label: !entry && existing.label !== previous?.title ? existing.label : label,
         }
@@ -314,7 +325,7 @@ export function GoalForm(
           ? [
               {
                 groupId: existing?.groups[0]?.groupId ?? crypto.randomUUID(),
-                label: 'Row',
+                label: repeatLabel(),
                 minRows: 1,
                 fields: rows,
               },
@@ -530,7 +541,7 @@ export function GoalForm(
                   />
                 </label>
               </Show>
-              <details open={details().length > 0}>
+              <details open={details().length > 0 || hasRepeats()}>
                 <summary>Track more details</summary>
                 <p class="sub">Record extra information, like the book you read or how you felt.</p>
                 <Show when={details().length}>
@@ -543,7 +554,7 @@ export function GoalForm(
                             <small>
                               {metricTypes[m.metric.valueType]}
                               {m.metric.unit ? ' · ' + m.metric.unit : ''}
-                              {m.repeated ? ' · Each row' : ''}
+                              {repeated(m) ? ' · Per ' + repeatLabel().toLowerCase() : ''}
                             </small>
                           </span>
                           <button
@@ -565,6 +576,47 @@ export function GoalForm(
                 <button type="button" class="link" onClick={() => setSheet('detail')}>
                   <Icon name="plus" size={17} /> Add detail
                 </button>
+                <Show when={measurements().length}>
+                  <details open={!!original?.groups.length}>
+                    <summary>Repeat measurements in one check-in</summary>
+                    <p class="sub">
+                      Choose what to record together, like reps and weight for each set or time and distance
+                      for each lap.
+                    </p>
+                    <For each={measurements()}>
+                      {(field) => (
+                        <label class="toggle">
+                          <input
+                            type="checkbox"
+                            checked={repeated(field)}
+                            onChange={(e) =>
+                              setRepeatedIds((ids) =>
+                                e.currentTarget.checked
+                                  ? [...ids, field.fieldId]
+                                  : ids.filter((id) => id !== field.fieldId),
+                              )
+                            }
+                          />
+                          {field.metric.label}
+                        </label>
+                      )}
+                    </For>
+                    <Show when={hasRepeats()}>
+                      <label>
+                        What do you call each group?
+                        <input
+                          value={groupName()}
+                          placeholder="e.g. Set, Lap, or Reading"
+                          onInput={(e) => setGroupName(e.currentTarget.value)}
+                        />
+                      </label>
+                      <p class="sub hint">
+                        Each check-in starts with {repeatLabel()} 1. Fill in all selected measurements before
+                        saving.
+                      </p>
+                    </Show>
+                  </details>
+                </Show>
               </details>
               <details
                 ref={(el) => {
@@ -681,9 +733,9 @@ export function GoalForm(
           numericOnly={sheet() === 'progress' && !record()}
           available={available().filter((metric) => sheet() === 'detail' || eligible(metric))}
           close={() => setSheet(undefined)}
-          save={(metric, repeated) => {
+          save={(metric) => {
             const fieldId = crypto.randomUUID()
-            setMeasurements((current) => [...current, { metric, fieldId, repeated }])
+            setMeasurements((current) => [...current, { metric, fieldId }])
             setChanged(true)
             setMessage('')
             if (sheet() === 'progress') setCounts(fieldId)

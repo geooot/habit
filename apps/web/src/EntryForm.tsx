@@ -2,7 +2,7 @@ import { createSignal, For, Show, untrack } from 'solid-js'
 import type { Change, Entry, Field, Group, Snapshot, Task, Values } from '@habit/client'
 import { displayDate } from './Calendar'
 import { Form, type CommonProps } from './Forms'
-import { itemFor, metricFor, taskLabel, totalLabel, valueLabel } from './goals'
+import { groupLabel, itemFor, metricFor, taskLabel, totalLabel, valueLabel } from './goals'
 import { Icon } from './Icon'
 
 function Fields(props: { snapshot: Snapshot; fields: Field[]; initial?: Values; prefix: string }) {
@@ -66,6 +66,8 @@ function readValues(data: FormData, snapshot: Snapshot, fields: Field[], prefix 
 
 type Row = Entry['rows'][string][number]
 function RowEditor(props: { snapshot: Snapshot; group: Group; rows: Row[]; update: (rows: Row[]) => void }) {
+  const label = () => groupLabel(props.group.label)
+  const noun = () => label().toLowerCase()
   return (
     <>
       <For each={props.rows}>
@@ -73,12 +75,12 @@ function RowEditor(props: { snapshot: Snapshot; group: Group; rows: Row[]; updat
           <div class="block box repeat-row">
             <div class="split">
               <h2>
-                {props.group.label} {i() + 1}
+                {label()} {i() + 1}
               </h2>
               <button
                 type="button"
                 class="action"
-                aria-label={'Remove row ' + (i() + 1)}
+                aria-label={'Remove ' + noun() + ' ' + (i() + 1)}
                 disabled={props.rows.length <= props.group.minRows}
                 onClick={() => props.update(props.rows.filter((r) => r !== row))}
               >
@@ -96,13 +98,13 @@ function RowEditor(props: { snapshot: Snapshot; group: Group; rows: Row[]; updat
           </div>
         )}
       </For>
-      <div class="split">
+      <div class="split repeat-actions">
         <button
           type="button"
           class="link"
           onClick={() => props.update([...props.rows, { rowId: crypto.randomUUID(), values: {} }])}
         >
-          Add row
+          Add {noun()}
         </button>
         <Show when={props.rows.length}>
           <button
@@ -120,7 +122,7 @@ function RowEditor(props: { snapshot: Snapshot; group: Group; rows: Row[]; updat
               ])
             }}
           >
-            Copy last row
+            Copy last {noun()}
           </button>
         </Show>
       </div>
@@ -146,6 +148,11 @@ function EntryEditor(props: EntryProps & { edit: (entry: Entry) => void }) {
       previous: props.previous ?? (item.mode === 'onePerWindow' ? props.task.entries[0] : undefined),
     }
   })
+  const measure = item.target.measure
+  const summedField =
+    measure.op === 'sum'
+      ? item.groups.flatMap((group) => group.fields).find((field) => field.fieldId === measure.fieldId)
+      : undefined
   const [rows, setRows] = createSignal<Entry['rows']>(
     Object.fromEntries(
       item.groups.map((group) => [
@@ -217,6 +224,14 @@ function EntryEditor(props: EntryProps & { edit: (entry: Entry) => void }) {
         <Show when={!readOnly()}>
           <div onInput={() => setChanged(true)}>
             <Fields snapshot={props.snapshot} fields={item.fields} prefix="" initial={previous?.values} />
+            <Show when={item.groups.length && measure.op === 'entries'}>
+              <p class="sub hint">Everything you save here counts as one check-in.</p>
+            </Show>
+            <Show when={summedField}>
+              {(field) => (
+                <p class="sub hint">Habit adds up all values for {field().label} in this check-in.</p>
+              )}
+            </Show>
             <For each={item.groups}>
               {(group) => (
                 <RowEditor
@@ -281,7 +296,7 @@ function EntryEditor(props: EntryProps & { edit: (entry: Entry) => void }) {
                           <For each={entry.rows[group.groupId]}>
                             {(row, i) => (
                               <small>
-                                {group.label} {i() + 1} · {summary(row.values, group.fields)}
+                                {groupLabel(group.label)} {i() + 1} · {summary(row.values, group.fields)}
                               </small>
                             )}
                           </For>

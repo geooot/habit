@@ -7,11 +7,13 @@ Choose **Create goal** to name your goal, choose how often it repeats and decide
 | Brush teeth | Every day, **Count how many times**, target 2. Tap + once for a half ring. Open the task to add difficulty and notes. |
 | Laundry | Every few days, 14 days apart, **Check it off**. Set the first due date under Starts on. |
 | Cardio | Every week, **Reach a target**. Choose **Add measurement**, name it Minutes and set the target to 120. Watch the week indicator. |
-| Strength | Every week, **Count how many times**, target 2. Under **Track activities separately**, add an activity for each exercise. Under **Track more details**, add Reps and Load as numbers. For each, choose **Advanced options → Repeat in rows** to record each set. |
+| Strength | Every week, **Count how many times**, target 2. Under **Track activities separately**, add an activity for each exercise. Under **Track more details**, add Reps and Load as numbers. Choose **Repeat measurements in one check-in**, select both and name the group Set. |
 | Weigh in | Specific weekdays, Wednesday. Choose **Record a value** and add Weight with a unit. In Progress select Readings. |
 | Calorie limit | Every day, **Stay under a limit**. Add Calories and enter a limit. Enter and confirm one total for the day. |
 
 For a language practice goal, choose **Track activities separately** and enter Spanish and French. A weekly target of 30 minutes applies to each language. Practicing Spanish for 30 minutes completes Spanish and leaves French at zero. Check the preview to see each activity before saving.
+
+Use **Add set** to enter another set or **Copy last set** to start with the same values. Saving three sets together counts as one check-in. If you choose **Reach a target** and track reps, Habit adds up the reps across all sets.
 
 Activities share the same schedule, target and measurements. Each goal supports one repeatable group. A dated edit or archive keeps earlier rules in history. Pull down on the day list to see the month. Progress lets you open and correct individual check-ins.
 

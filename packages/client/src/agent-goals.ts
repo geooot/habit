@@ -222,7 +222,7 @@ export function buildGoal(snapshot: Snapshot, input: Input, today: string) {
         ? [
             {
               groupId: old?.groups[0]?.groupId ?? crypto.randomUUID(),
-              label: 'Row',
+              label: base?.groups[0]?.label ?? 'Row',
               minRows: 1,
               fields: layout.rows,
             },

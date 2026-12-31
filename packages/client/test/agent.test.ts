@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { actions } from '../src/actions.ts'
+import { buildGoal } from '../src/agent-goals.ts'
 import { tools } from '../src/tools.ts'
-import { initialize, addDays, isoWeek, type Installation } from '../src/index.ts'
+import { initialize, addDays, createSnapshot, isoWeek, type Installation } from '../src/index.ts'
 
 async function store() {
   let state = await initialize('test', 'UTC', [], 'Owner')
@@ -131,6 +132,29 @@ test('single readings, confirmed limits and independent repeated workout sets', 
   const tasks = (await local()).due().weekly
   assert.equal(tasks.find((t) => t.label === 'Squats')!.score, 1)
   assert.equal(tasks.find((t) => t.label === 'Presses')!.score, 0)
+})
+
+test('agent field edits preserve the repeat group named in the app', () => {
+  const today = '2026-01-01'
+  const reps = { label: 'Reps', valueType: 'number', repeated: true } as const
+  const initial = buildGoal(
+    createSnapshot('owner', 'UTC'),
+    { title: 'Workout', repeat: 'daily', fields: [reps], key: 'create' },
+    today,
+  )
+  const snapshot = structuredClone(initial)
+  const goal = snapshot.revisions[0]
+  const group = goal.items[0].groups[0]
+  group.label = 'Set'
+  const edited = buildGoal(
+    snapshot,
+    { goalId: goal.goalId, fields: [reps, { ...reps, label: 'Load' }], key: 'add-load' },
+    today,
+  )
+  const updated = edited.revisions[0].items[0].groups[0]
+  assert.equal(updated.groupId, group.groupId)
+  assert.equal(updated.label, 'Set')
+  assert.equal(updated.fields.length, 2)
 })
 
 test('unused goals can move their start and change rules without accumulating revisions', async () => {

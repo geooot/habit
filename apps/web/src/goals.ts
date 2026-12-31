@@ -72,3 +72,8 @@ export function totalLabel(snapshot: Snapshot, task: Task) {
   const target = task.target === null ? '' : (test.op === 'atMost' ? ' / limit ' : ' of ') + task.target
   return String(task.actual ?? 0) + target + (unit ? ' ' + unit : field ? ' ' + field.label : '')
 }
+
+// Older goals and goals created by agents use the generic label "Row".
+export function groupLabel(label?: string) {
+  return !label || label === 'Row' ? 'Reading' : label
+}

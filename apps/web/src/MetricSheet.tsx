@@ -7,7 +7,7 @@ export function MetricSheet(props: {
   numericOnly: boolean
   available: Metric[]
   close: () => void
-  save: (metric: Metric, repeated: boolean) => void
+  save: (metric: Metric) => void
 }) {
   let dialog!: HTMLDialogElement
   const [reuse, setReuse] = createSignal('')
@@ -36,7 +36,7 @@ export function MetricSheet(props: {
         metric.choices = values.map((label) => ({ label, id: crypto.randomUUID() }))
       }
     }
-    props.save(metric, data.has('repeated'))
+    props.save(metric)
     dialog.close()
   }
   return (
@@ -115,13 +115,6 @@ export function MetricSheet(props: {
             </Show>
           </Show>
         </Show>
-        <details>
-          <summary>Advanced options</summary>
-          <label class="toggle">
-            <input type="checkbox" name="repeated" /> Repeat in rows
-          </label>
-          <p class="sub">Record several measurements in one check-in, like a time for each lap.</p>
-        </details>
         <button class="primary wide" type="submit">
           Add measurement
         </button>
