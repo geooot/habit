@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, rm, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
@@ -71,6 +71,27 @@ test('the server exposes the built PWA and keeps the worker revalidatable', asyn
     '/missing.js',
   ]) {
     assert.equal((await fetch(url + path)).status, 404)
+  }
+})
+
+test('old Nix cache validators cannot hide a same-size release', async (t) => {
+  const webRoot = await mkdtemp(join(tmpdir(), 'habit-test-'))
+  t.after(() => rm(webRoot, { recursive: true, force: true }))
+  const { url } = await start(t, { webRoot })
+  for (const file of ['sw.js', 'index.html', 'habit.mjs', 'habit.mjs.sha256']) {
+    await writeFile(join(webRoot, file), 'new')
+    await utimes(join(webRoot, file), 1, 1)
+    // Previous builds emitted a weak ETag from length and mtime in milliseconds.
+    for (const [header, value] of [
+      ['If-None-Match', 'W/"3-3e8"'],
+      ['If-Modified-Since', new Date(1000).toUTCString()],
+    ]) {
+      const response = await fetch(url + '/' + file, {
+        headers: { [header]: value, 'Cache-Control': 'max-age=0' },
+      })
+      assert.equal(response.status, 200, file + ' with ' + header)
+      assert.equal(await response.text(), 'new')
+    }
   }
 })
 

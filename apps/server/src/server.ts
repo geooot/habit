@@ -131,6 +131,10 @@ export async function listen({
       /^\/?habit\.mjs(?:\.sha256)?$/.test(file) ||
       matchesGlob(file, '**/*.{html,js,css,webmanifest,png,jpg,svg,woff2,wasm}'),
     cacheControl: false,
+    // Nix normalizes mtimes, so same-size releases share both static file
+    // validators. Always send the current shell, worker and CLI on revalidation.
+    etag: false,
+    lastModified: false,
     setHeaders(reply) {
       reply.header(
         'Cache-Control',
