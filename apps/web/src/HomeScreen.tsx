@@ -1,4 +1,4 @@
-import { createSignal, onSettled, Show } from 'solid-js'
+import { createSignal, Show } from 'solid-js'
 import { Icon } from './Icon'
 
 type InstallPrompt = Event & {
@@ -6,39 +6,27 @@ type InstallPrompt = Event & {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
 }
 
-export function HomeScreen() {
-  const standalone = matchMedia('(display-mode: standalone)')
-  const [installed, setInstalled] = createSignal(
-    standalone.matches || ('standalone' in navigator && navigator.standalone === true),
-  )
-  let prompt: InstallPrompt | undefined
-  let guide!: HTMLDialogElement
+// The browser can offer installation before the user navigates to Settings.
+const standalone = matchMedia('(display-mode: standalone)')
+const [installed, setInstalled] = createSignal(
+  standalone.matches || ('standalone' in navigator && navigator.standalone === true),
+)
+let prompt: InstallPrompt | undefined
+function markInstalled() {
+  prompt = undefined
+  setInstalled(true)
+}
+window.addEventListener('beforeinstallprompt', (event) => {
+  event.preventDefault()
+  prompt = event as InstallPrompt
+})
+window.addEventListener('appinstalled', markInstalled)
+standalone.addEventListener('change', () => {
+  if (standalone.matches) markInstalled()
+})
 
-  onSettled(() => {
-    const listeners = new AbortController()
-    const options = { signal: listeners.signal }
-    const markInstalled = () => {
-      prompt = undefined
-      setInstalled(true)
-    }
-    window.addEventListener(
-      'beforeinstallprompt',
-      (event) => {
-        event.preventDefault()
-        prompt = event as InstallPrompt
-      },
-      options,
-    )
-    window.addEventListener('appinstalled', markInstalled, options)
-    standalone.addEventListener(
-      'change',
-      () => {
-        if (standalone.matches) markInstalled()
-      },
-      options,
-    )
-    return () => listeners.abort()
-  })
+export function HomeScreen(props: { settings?: boolean }) {
+  let guide!: HTMLDialogElement
 
   async function add() {
     if (prompt) {
@@ -55,12 +43,23 @@ export function HomeScreen() {
     if (guide.isConnected) guide.showModal()
   }
 
-  return (
-    <Show when={!installed()}>
-      <button class="link install" onClick={() => void add()}>
+  function InstallButton() {
+    return (
+      <button class={props.settings ? 'block link install' : 'link install'} onClick={() => void add()}>
         <Icon name="homeScreen" size={19} />
         Add to Home Screen
       </button>
+    )
+  }
+
+  return (
+    <Show when={!installed()}>
+      <Show when={props.settings} fallback={<InstallButton />}>
+        <section>
+          <h2>App</h2>
+          <InstallButton />
+        </section>
+      </Show>
       <dialog
         ref={(el) => {
           guide = el
@@ -80,6 +79,20 @@ export function HomeScreen() {
               In Safari, tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>. If you see{' '}
               <strong>Open as Web App</strong>, turn it on. Tap <strong>Add</strong>.
             </p>
+            <Show when={props.settings}>
+              <details>
+                <summary>Did Habit open without your data?</summary>
+                <p>
+                  Return to Habit in Safari. Go to <strong>Settings</strong> → <strong>Export backup</strong>,
+                  then tap <strong>Download backup</strong> to save the file in Files.
+                </p>
+                <p>
+                  Open Habit from the Home Screen. Tap <strong>Sync or restore</strong> →{' '}
+                  <strong>Import backup file</strong> and select the file. Tap <strong>Check backup</strong>,
+                  verify the counts, then tap <strong>Replace and restore</strong>.
+                </p>
+              </details>
+            </Show>
             <h3>Other browsers</h3>
             <p>
               Open the browser menu and look for <strong>Install app</strong> or{' '}

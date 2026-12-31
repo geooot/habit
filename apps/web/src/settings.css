@@ -164,6 +164,10 @@
 .settings-layout :is(small, .sub) {
   line-height: 1.45;
 }
+.settings-layout .install {
+  min-height: 52px;
+  align-self: start;
+}
 .settings-list {
   padding-inline: 16px;
 }
