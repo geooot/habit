@@ -271,6 +271,14 @@ export function Settings(props: { sync: SyncController }) {
           <p class="sub">
             Experimental sync · Keep a trusted copy. Clearing site data removes this browser’s keys.
           </p>
+          <section>
+            <h2>About</h2>
+            <div class="block settings-list">
+              <a href="https://github.com/geooot/habit" target="_blank" rel="noopener noreferrer">
+                Habit on GitHub <Icon name="external" size={18} />
+              </a>
+            </div>
+          </section>
         </div>
       </div>
       <Show when={setup()}>

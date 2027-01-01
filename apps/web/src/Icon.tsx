@@ -4,6 +4,7 @@ const paths = {
   plus: 'M12 5v14M5 12h14',
   tick: 'M5 12l4 4L19 6',
   next: 'm9 6 6 6-6 6',
+  external: 'M6 18 18 6M7 6h11v11',
   back: 'm15 6-6 6 6 6',
   down: 'm6 9 6 6 6-6',
   close: 'm6 6 12 12M6 18 18 6',
