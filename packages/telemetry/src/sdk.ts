@@ -1,3 +1,5 @@
+import type { RelayChannel } from './index.ts'
+import { observeMailbox } from './mailbox.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { ROOT_CONTEXT, SpanKind, SpanStatusCode } from '@opentelemetry/api'
@@ -48,6 +50,12 @@ export function createTelemetry(service: string, metrics: boolean, traces: boole
   const duration = meter.createHistogram('http.server.request.duration', seconds)
   const work = meter.createHistogram('habit.operation.duration', seconds)
   const running = meter.createUpDownCounter('habit.operation.active')
+  const pairing = meter.createCounter('habit.pairing.rooms')
+  const wait = meter.createHistogram('habit.pairing.wait', seconds)
+  if (service === 'habit-server') {
+    pairing.add(0, { event: 'started' })
+    pairing.add(0, { event: 'matched' })
+  }
   const upgrades = meter.createCounter('habit.signal.upgrades')
   const connections = meter.createUpDownCounter('habit.websocket.connections')
   const messages = meter.createCounter('habit.websocket.messages')
@@ -62,7 +70,18 @@ export function createTelemetry(service: string, metrics: boolean, traces: boole
   const retries = meter.createCounter('habit.peer.connect.retries')
   return {
     retries,
-    websocket(channel: 'signaling') {
+    mailbox(read: Parameters<typeof observeMailbox>[1]) {
+      if (metrics) return observeMailbox(meter, read)
+    },
+    pairingStarted() {
+      const start = performance.now()
+      pairing.add(1, { event: 'started' })
+      return () => {
+        pairing.add(1, { event: 'matched' })
+        wait.record((performance.now() - start) / 1000)
+      }
+    },
+    websocket(channel: RelayChannel) {
       if (!metrics) return
       return {
         connections(delta: 1 | -1) {
@@ -109,16 +128,18 @@ export function createTelemetry(service: string, metrics: boolean, traces: boole
         span?.end()
       })
     },
-    operation(operation: 'sync' | 'recovery' | 'signaling') {
+    operation(operation: 'sync' | 'recovery' | 'signaling', channel?: RelayChannel) {
+      const labels = channel ? { operation, channel } : { operation }
       const start = performance.now()
       const span = tracer?.startSpan('habit.' + operation)
-      running.add(1, { operation })
+      running.add(1, labels)
       let finished = false
-      return (outcome: 'success' | 'error' | 'timeout' | 'cancelled' | 'disconnected') => {
+      return (outcome: 'success' | 'exchanged' | 'error' | 'timeout' | 'cancelled' | 'disconnected') => {
         if (finished) return
         finished = true
-        running.add(-1, { operation })
-        work.record((performance.now() - start) / 1000, { operation, outcome })
+        running.add(-1, labels)
+        work.record((performance.now() - start) / 1000, { ...labels, outcome })
+        if (channel) span?.setAttribute('channel', channel)
         span?.setAttribute('outcome', outcome)
         if (outcome === 'error' || outcome === 'timeout') span?.setStatus({ code: SpanStatusCode.ERROR })
         span?.end()

@@ -1,33 +1,9 @@
-import { startTelemetry } from '@habit/telemetry'
+import { captureExports } from './otlp.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import Fastify from 'fastify'
-import test, { type TestContext } from 'node:test'
+import test from 'node:test'
 import WebSocket from 'ws'
 import { listen } from '../src/server.ts'
-
-async function captureExports(t: TestContext) {
-  const env = process.env
-  process.env = Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('OTEL_')))
-  t.after(() => {
-    process.env = env
-  })
-  assert.equal(await startTelemetry('habit-server'), undefined)
-  const payloads = new Map<string, string>()
-  const receiver = Fastify()
-  receiver.post('/v1/:signal', (request) => {
-    payloads.set(request.url, JSON.stringify(request.body))
-    return {}
-  })
-  process.env.OTEL_EXPORTER_OTLP_ENDPOINT = await receiver.listen({ host: '127.0.0.1', port: 0 })
-  t.after(() => receiver.close())
-  process.env.OTEL_SDK_DISABLED = 'true'
-  assert.equal(await startTelemetry('habit-peer'), undefined)
-  delete process.env.OTEL_SDK_DISABLED
-  const telemetry = await startTelemetry('habit-server')
-  assert.ok(telemetry)
-  return { telemetry, payloads }
-}
 
 test('OTLP exports service load and failures without request or peer secrets', async (t) => {
   const { telemetry, payloads } = await captureExports(t)
@@ -87,6 +63,10 @@ test('WebSocket metrics count UTF-8 payload bytes, rejected messages and success
     assert.equal(String((await once(b, 'message'))[0]), hello)
     b.send(invalid)
     await Promise.all([once(a, 'close'), once(b, 'close')])
+    const recovery = new WebSocket(base + 'habit-recovery-v1-' + crypto.randomUUID())
+    await once(recovery, 'open')
+    recovery.close()
+    await once(recovery, 'close')
   } finally {
     await server.close()
     await telemetry.shutdown()
@@ -116,8 +96,13 @@ test('WebSocket metrics count UTF-8 payload bytes, rejected messages and success
     assert.equal(Number(size.count), messages.length)
     assert.equal(size.sum, total)
   }
-  volume('signaling', 'inbound', hello, invalid)
-  volume('signaling', 'outbound', 'ready', 'ready', hello)
-  assert.equal(value(point('connections', 'signaling')), 0)
-  assert.equal(value(point('errors', 'signaling', 'inbound')), 1)
+  const rooms = metrics.find((m: { name: string }) => m.name === 'habit.pairing.rooms')
+  assert.deepEqual(rooms.sum.dataPoints.map(value), [1, 1])
+  const wait = metrics.find((m: { name: string }) => m.name === 'habit.pairing.wait')
+  assert.equal(Number(wait.histogram.dataPoints[0].count), 1)
+  assert.equal(value(point('connections', 'recovery')), 0)
+  volume('pairing', 'inbound', hello, invalid)
+  volume('pairing', 'outbound', 'ready', 'ready', hello)
+  assert.equal(value(point('connections', 'pairing')), 0)
+  assert.equal(value(point('errors', 'pairing', 'inbound')), 1)
 })

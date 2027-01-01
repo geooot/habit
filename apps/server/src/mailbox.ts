@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import type { MailboxChanges, Telemetry } from '@habit/telemetry'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { requireCapability } from '@habit/client'
@@ -43,7 +44,7 @@ function active(directory: Directory) {
     .map((m) => m.device.deviceId)
 }
 
-export function mailboxes(app: FastifyInstance, path: string) {
+export function mailboxes(app: FastifyInstance, path: string, telemetry?: Telemetry) {
   const db = new DatabaseSync(path)
   db.exec(`
     PRAGMA synchronous=FULL;
@@ -77,15 +78,32 @@ export function mailboxes(app: FastifyInstance, path: string) {
       COMMIT;
     `)
   }
+  const metrics = telemetry?.mailbox(() => {
+    // octet_length uses SQLite's stored byte length without reading the encrypted payload.
+    const row = db
+      .prepare(
+        'SELECT count(*) AS packets, coalesce(sum(octet_length(payload)),0) AS bytes, min(created) AS oldest FROM queue',
+      )
+      .get()!
+    return {
+      packets: Number(row.packets),
+      bytes: Number(row.bytes),
+      oldest: row.oldest === null ? null : Number(row.oldest),
+    }
+  })
   function expire() {
     // Later packets may depend on a missing prefix. Invalidate the stream
     // together so its sender can rebuild from the last committed vector.
-    db.prepare(`DELETE FROM queue WHERE (box,sender,recipient) IN
-      (SELECT box,sender,recipient FROM queue WHERE created<=?)`).run(Date.now() - retention)
+    const expired = db
+      .prepare(`DELETE FROM queue WHERE (box,sender,recipient) IN
+      (SELECT box,sender,recipient FROM queue WHERE created<=?)`)
+      .run(Date.now() - retention)
     db.prepare('DELETE FROM receipts WHERE created<=?').run(Date.now() - retention)
+    return Number(expired.changes)
   }
   const prune = () => {
-    expire()
+    const expired = expire()
+    metrics?.committed({ expired })
     db.prepare('DELETE FROM requests WHERE expires <= ?').run(Date.now())
   }
   prune()
@@ -93,6 +111,7 @@ export function mailboxes(app: FastifyInstance, path: string) {
   timer.unref()
   app.addHook('onClose', async () => {
     clearInterval(timer)
+    metrics?.close()
     db.close()
   })
 
@@ -107,6 +126,7 @@ export function mailboxes(app: FastifyInstance, path: string) {
     return Object.fromEntries(rows.map((row) => [String(row.recipient), String(row.nonce)]))
   }
   function exchange(
+    changes: MailboxChanges,
     mail: Mail,
     directory: Directory,
     signed: string,
@@ -127,10 +147,13 @@ export function mailboxes(app: FastifyInstance, path: string) {
     }
     // Revocation and expiry remove pending deliveries in both directions.
     const ids = JSON.stringify(devices)
-    expire()
+    changes.expired = expire()
     for (const table of ['queue', 'receipts']) {
-      db.prepare(`DELETE FROM ${table} WHERE box=? AND (sender NOT IN (SELECT value FROM json_each(?)) OR
-        recipient NOT IN (SELECT value FROM json_each(?)))`).run(box, ids, ids)
+      const deleted = db
+        .prepare(`DELETE FROM ${table} WHERE box=? AND (sender NOT IN (SELECT value FROM json_each(?)) OR
+        recipient NOT IN (SELECT value FROM json_each(?)))`)
+        .run(box, ids, ids)
+      if (table === 'queue') changes.removed = Number(deleted.changes)
     }
     db.prepare('DELETE FROM vectors WHERE box=? AND device NOT IN (SELECT value FROM json_each(?))').run(
       box,
@@ -141,9 +164,10 @@ export function mailboxes(app: FastifyInstance, path: string) {
     if (ack) {
       const deleted = db
         .prepare(`DELETE FROM queue WHERE rowid=(
-        SELECT min(rowid) FROM queue WHERE box=? AND sender=? AND recipient=?) AND nonce=?`)
-        .run(box, ack.sender, device, ack.nonce)
-      if (deleted.changes)
+        SELECT min(rowid) FROM queue WHERE box=? AND sender=? AND recipient=?) AND nonce=? RETURNING created`)
+        .get(box, ack.sender, device, ack.nonce)
+      if (deleted) {
+        changes.acknowledgedAfterMs = Date.now() - Number(deleted.created)
         db.prepare('INSERT OR REPLACE INTO receipts VALUES(?,?,?,?,?)').run(
           box,
           ack.sender,
@@ -151,6 +175,7 @@ export function mailboxes(app: FastifyInstance, path: string) {
           proof,
           Date.now(),
         )
+      }
     }
     const outgoing = tails(box, device)
     if (post) {
@@ -170,6 +195,7 @@ export function mailboxes(app: FastifyInstance, path: string) {
         proof,
         update!,
       )
+      changes.queued = 1
       outgoing[recipient] = nonce
     }
     const packet = db
@@ -221,12 +247,14 @@ export function mailboxes(app: FastifyInstance, path: string) {
       }
       try {
         db.exec('BEGIN IMMEDIATE')
-        const result = exchange(mail, directory, signed, proof, update, vector, current)
+        const changes: MailboxChanges = {}
+        const result = exchange(changes, mail, directory, signed, proof, update, vector, current)
         if (typeof result === 'number') {
           db.exec('ROLLBACK')
           return reply.code(result).send()
         }
         db.exec('COMMIT')
+        metrics?.committed(changes)
         return result
       } catch {
         if (db.isTransaction) db.exec('ROLLBACK')

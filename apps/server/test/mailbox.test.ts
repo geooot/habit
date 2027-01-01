@@ -19,6 +19,7 @@ import {
 } from '@habit/client'
 import { actions } from '@habit/client/actions'
 import { listen } from '../src/server.ts'
+import { captureExports } from './otlp.ts'
 
 async function devices(temporary = true) {
   const phone = await initialize('account', 'UTC', [], 'Private owner label')
@@ -406,4 +407,41 @@ test('temporary agent edits reconcile with offline check-ins and survive expiry'
   assert.deepEqual(final.goals().upcoming, [])
   assert.deepEqual(final.due().daily[0], current)
   assert.equal(final.due().unreadable, 0)
+})
+
+test('mailbox telemetry counts committed packets, signed receipts and backlog without identifiers', async (t) => {
+  const { telemetry, payloads } = await captureExports(t)
+  const server = await listen({ telemetry })
+  t.after(server.close)
+  const { phone, agent } = await devices(false)
+  const first = await syncMailbox(server.url, await edit(agent, 'one'), save, signal())
+  const received = await syncMailbox(server.url, phone, save, signal())
+  await syncMailbox(server.url, received, save, signal())
+  const next = await syncMailbox(server.url, await edit(first, 'two'), save, signal())
+  await telemetry.shutdown()
+  const exported = payloads.get('/v1/metrics')!
+  for (const secret of [
+    phone.profile.deviceId,
+    agent.profile.deviceId,
+    phone.profile.secret!,
+    first.peer.update,
+    'Private agent label',
+    'Confidential morning walk',
+  ])
+    assert.ok(!exported.includes(secret))
+  const metrics = JSON.parse(exported).resourceMetrics[0].scopeMetrics[0].metrics
+  const metric = (name: string) =>
+    metrics.find((item: { name: string }) => item.name === 'habit.mailbox.' + name)
+  const gauge = (name: string) => Number(metric(name).gauge.dataPoints[0].asDouble)
+  assert.equal(gauge('queued'), 1)
+  assert.equal(gauge('queued.size'), peerDelta(first.peer, next.peer).length)
+  assert.ok(gauge('oldest.age') >= 0)
+  const counts = metric('packets').sum.dataPoints.map(
+    (p: { attributes: { value: { stringValue: string } }[]; asDouble: number }) => [
+      p.attributes[0].value.stringValue,
+      Number(p.asDouble),
+    ],
+  )
+  assert.deepEqual(Object.fromEntries(counts), { queued: 2, acknowledged: 1, expired: 0, removed: 0 })
+  assert.equal(Number(metric('delivery.duration').histogram.dataPoints[0].count), 1)
 })
