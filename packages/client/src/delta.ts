@@ -195,7 +195,7 @@ async function swap(link: Link, bytes: Uint8Array) {
   let done = false
   for (let offset = 0; ; offset += chunk) {
     const part = data.slice(offset, offset + chunk)
-    link.send(part || '.')
+    await link.send(part || '.')
     const received = await link.receive()
     if (received === '.') done = true
     else {

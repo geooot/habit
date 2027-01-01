@@ -17,6 +17,6 @@ export type Profile = {
   ownerId?: string
 }
 export interface Link {
-  send: (data: string) => void
+  send: (data: string) => void | Promise<void>
   receive: () => Promise<string>
 }

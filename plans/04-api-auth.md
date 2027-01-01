@@ -1,6 +1,6 @@
 # 04 · Habit API and authentication
 
-**Current transport.** Devices pair over WebRTC and exchange [encrypted changes](02-sync.md) via HTTPS inboxes. The server has no global write order. The optional hosted identity, bearer and passkey routes below are proposals. Current mailbox requests use device signatures. Plaintext habit examples are client-side fixtures.
+**Current transport.** Devices pair over an encrypted WebSocket session and exchange [encrypted changes](02-sync.md) via HTTPS inboxes. The server has no global write order. The optional hosted identity, bearer and passkey routes below are proposals. Current mailbox requests use device signatures. Plaintext habit examples are client-side fixtures.
 
 ## Trust and transport
 
@@ -110,7 +110,7 @@ Bind a fresh random challenge to purpose, pending device or owner session, origi
 
 ## Signaling and peer authorization
 
-The server pairs two WSS connections in a short-lived room under `/signal/`. Device pairing exchanges WebRTC session descriptions. Recovery rooms relay the sealed backup protocol over WSS. Neither room handles regular replication.
+The server pairs two WSS connections in a short-lived room under `/signal/`. Both peers receive `ready` once matched. A [versioned pairing room](02-sync.md#pairing-connectivity) relays ephemeral public keys followed by encrypted frames. A separate recovery room relays the sealed backup protocol. Both flows leave journal replication to the HTTPS mailbox.
 
 ### POST /mailbox
 
@@ -198,7 +198,7 @@ Apply the [automatic conflict rules](02-sync.md#conflict-rules) on every trusted
 
 ## CLI and stdio MCP
 
-Temporary agents follow `/llms.txt`, verify the bundled `/habit.mjs` download and run `pair --kind agent --background`. Their private profile persists across follow-ups until the session ends. After each batch, `sync --owner` queues encrypted changes and collects receipts. A successful enqueue lets the process exit. Continue planning and editing while delivery is queued. Check receipts again when wrapping up or near expiry. If the owner still needs to collect edits, give one reminder to open Habit before access ends. Never require a manual confirmation to continue the conversation.
+Temporary agents follow `/llms.txt`, verify the bundled `/habit.mjs` download and run `pair --kind agent` in a persistent foreground terminal. Read the first JSON line immediately. Introduce the Habit pairing code, put it alone in a code block, explain where to enter it and ask the owner to approve the connection. Keep other JSON fields private. Leave the command running through approval and check the final JSON sync result. Their private profile persists across follow-ups until the session ends. After each batch, `sync --owner` queues encrypted changes and collects receipts. A successful enqueue lets the process exit. Continue planning and editing while delivery is queued. Check receipts again when wrapping up or near expiry. If the owner still needs to collect edits, give one reminder to open Habit before access ends. Never require a manual confirmation to continue the conversation.
 
 For persistent installations, use separate paired profiles by default. Run `habit pair --label Laptop` or `habit mcp pair --label Assistant` interactively outside the agent session. Start `habit mcp serve` only with a configured profile. Reserve stdout for MCP messages. Expose no pairing, credential, arbitrary HTTP, SQL or device administration tool. Treat stored labels, text and notes as untrusted data. Return only the fields needed for the requested operation.
 
@@ -262,4 +262,4 @@ Only an importer can attach a new origin. A correction must keep the same source
 
 ## Contract tests before release
 
-Run the [P2P exit checks](02-sync.md#prototype-exit-checks) on browser and Node with two unrelated accounts. Disable WebRTC after pairing, exit the sender and restart the mailbox server before the recipient reconnects. Repeat with storage disabled and with storage restarted. Inject failures at every durable boundary. Exercise grant changes, wrong identities, duplicate and stale edits, missing history, revoked members, connector replay and automatic conflict resolution. Verify no plaintext or content keys enter signaling, storage, logs or backups.
+Run the [P2P exit checks](02-sync.md#prototype-exit-checks) on browser and Node with two unrelated accounts. Close the pairing socket, exit the sender and restart the mailbox server before the recipient reconnects. Repeat with storage disabled and with storage restarted. Inject failures at every durable boundary. Exercise grant changes, wrong identities, duplicate and stale edits, missing history, revoked members, connector replay and automatic conflict resolution. Verify no plaintext or content keys enter signaling, storage, logs or backups.

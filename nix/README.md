@@ -44,7 +44,7 @@ The web process runs as a dynamic user. Its environment uses `HOST`, `PORT` and 
 
 The server stores mailboxes in `/var/lib/habit/habit-mailbox.sqlite` under the service’s private state directory. Keep this writable across upgrades. Use `HABIT_MAILBOX_PATH` to change the location. Permit HTTPS POST requests to `/mailbox` up to 26 MiB. The server retains the signed public directory, active devices’ signed progress vectors and up to seven days of encrypted journal deltas and receipts. Back up the SQLite database before upgrading. The server migrates existing queued deliveries on startup. Update storage peers and other clients with the server. This temporary queue cannot replace a backup. Keep the deployment private.
 
-Only pairing needs a direct WebRTC path. Signaling rooms expire after two minutes waiting or two minutes from matching. At most 64 rooms, 240 WebSocket attempts per minute across the instance and 64 KiB per message are allowed. Paired devices can sync independently over HTTPS.
+Allow WebSocket upgrades on `/signal/` and HTTPS POST requests to `/mailbox`. [Pairing](../docs/sync.md#pairing-connectivity) and recovery use two-client rooms that expire after two minutes waiting or two minutes from matching. The server allows at most 64 rooms, 240 WebSocket attempts per minute across the instance and 16 KiB per frame. Paired devices sync independently over HTTPS.
 
 ## Standalone storage peer
 

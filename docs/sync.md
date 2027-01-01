@@ -21,9 +21,19 @@ The server upgrades existing mailbox deliveries in place. The incremental mailbo
 
 The server commits encrypted messages in SQLite. Set `HABIT_MAILBOX_PATH` to a private writable path outside the web root. The default is `habit-mailbox.sqlite` in the server working directory. **Awaiting receipt** means a device has yet to confirm durable storage. Each device gets an ordered queue of encrypted operations. A new device receives the existing journal once. Later edits send only what the recipient is missing, accounting for changes already queued. The server retains the latest signed directory and device progress, and keeps outstanding messages for up to seven days. If a queue expires, the sender must sync again to rebuild the missing part. Review the [sync design](../plans/02-sync.md) before deploying.
 
+## Pairing connectivity
+
+Pairing uses a short-lived WebSocket connection from each device to the Habit server. Use HTTPS and allow secure WebSockets on `/signal/`. Both devices can be behind firewalls on different networks. Keep them online together through approval and key installation. After that, each device can send and receive encrypted changes independently over HTTPS.
+
+The joining device generates a random 16-character code. Share it privately with the owner and use it for one attempt. The server matches a hash of the code. The devices use the code and fresh session keys to [authenticate and encrypt the exchange](../plans/02-sync.md#pairing-connectivity) before sending device details. Approval still controls membership. Only devices granted read access receive a copy of the account key encrypted for their own public key.
+
+Update the server, reopen the app online and download a fresh CLI before starting a new pairing. Older clients use an incompatible pairing protocol. Existing devices keep their memberships, keys and queued changes. If a pairing attempt expires or disconnects, check the list of devices before requesting a fresh code.
+
 ## Pair the CLI or a storage peer
 
 Run each command from the checkout. Use separate private directories owned by your user. The CLI creates a missing directory with mode 0700. Keep the directory outside the repository.
+
+The CLI uses Node's built-in SQLite support to hold a single-writer lock on an empty `profile.lock` file. No listening socket is required. Leave the file in place. The operating system releases the lock when the process exits, even after a crash. Stop older CLI or storage workers before opening the same profile with this version, since older versions use a different lock.
 
 ```sh
 pnpm habit storage --server http://127.0.0.1:8787 --label Homelab
@@ -88,7 +98,7 @@ Backups and storage transfers are limited to 32 MiB each. A peer can serve an ol
 
 ## Storage and trust
 
-- Only pairing requires direct WebRTC connectivity. The server sees network candidates during pairing, public membership information, encrypted packages, message sizes and delivery timing. No external STUN or TURN server is configured.
+- The relay sees the derived room ID, ephemeral public keys, message sizes and timing. The mailbox sees public membership, encrypted packages, delivery metadata and journal progress. Protect the app and CLI distribution origin, since modified client code could access local keys.
 - The shared client signs changes with device keys, encrypts them with AES-GCM and uploads signed Yjs updates containing encrypted journal operations over HTTPS. The owner signs membership and wraps content keys for each authorized reader. A peer with only the sync capability receives ciphertext and membership metadata. It cannot read goals, notes or values.
 - IndexedDB holds encrypted records and a non-extractable local key. Code served by the app origin can use that key. The CLI stores an encrypted file and a local key side by side, so protect the whole directory and host. A sync-only profile has no habit content key even with access to both files.
 - The browser uses the same signed, encrypted journal from the first edit, even if you never pair a device. Pairing grants access to the existing journal. IndexedDB appends encrypted Yjs updates and saves sync metadata separately. Older installations migrate automatically when opened.

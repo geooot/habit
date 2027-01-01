@@ -6,6 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { createInterface } from 'node:readline'
 import { mkdir, mkdtemp, rm, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -698,6 +699,9 @@ for (const end of ['expiry', 'disconnect'])
         viewport: { width: 390, height: 844 },
         permissions: ['clipboard-read', 'clipboard-write'],
       })
+      await context.addInitScript(() =>
+        Object.defineProperty(window, 'RTCPeerConnection', { value: undefined }),
+      )
       context.setDefaultTimeout(10000)
       let page = await context.newPage()
       t.after(async () => {
@@ -720,6 +724,16 @@ for (const end of ['expiry', 'disconnect'])
       assert.match(prompt, /Keep going while edits are queued/)
       assert.match(prompt, /remind me once/)
       const guide = await (await fetch(server.url + '/llms.txt')).text()
+      for (const instructions of [prompt, guide]) {
+        assert.match(instructions, /foreground/)
+        assert.match(instructions, /Habit pairing code/)
+        assert.match(instructions, /code alone in a code block/)
+        assert.match(instructions, /I have a code.*Review device/s)
+        assert.match(instructions, /Approve agent/)
+        assert.match(instructions, /Do not display any other JSON fields/)
+        assert.doesNotMatch(instructions, /--background|show me only/i)
+      }
+      assert.ok(prompt.includes(end === 'expiry' ? 'Set up with your agent' : 'Settings → Agent access'))
       assert.match(guide, /sync --owner after each batch/)
       assert.match(guide, /one gentle reminder/)
       assert.match(guide, /awaitingOwner false/)
@@ -733,43 +747,78 @@ for (const end of ['expiry', 'disconnect'])
       )
       await writeFile(join(dir, 'habit.mjs'), bytes)
       const args = ['habit.mjs', '--dir', './profile']
-      const { stdout } = await promisify(execFile)(
-        process.execPath,
-        [
-          ...args,
-          'pair',
-          '--server',
-          server.url,
-          '--kind',
-          'agent',
-          '--access',
-          'edit',
-          '--label',
-          'Test assistant',
-          '--duration',
-          '1h',
-          '--background',
-        ],
-        { cwd: dir, timeout: 15000 },
-      )
-      const { code, log, pid } = JSON.parse(stdout)
-      assert.equal((await stat(log)).mode & 0o777, 0o600)
-      // The launcher and its captured pipes have gone away before the owner even enters the code.
-      process.kill(pid, 0)
+      const pairArgs = [
+        ...args,
+        'pair',
+        '--server',
+        server.url,
+        '--kind',
+        'agent',
+        '--access',
+        'edit',
+        '--label',
+        'Test assistant',
+        '--duration',
+        '1h',
+      ]
+      async function foreground() {
+        const child = spawn(process.execPath, pairArgs, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] })
+        t.after(() => {
+          if (child.exitCode === null) child.kill()
+        })
+        const done = once(child, 'close')
+        const lines = createInterface({ input: child.stdout })
+        const output: string[] = []
+        lines.on('line', (line) => output.push(line))
+        let errors = ''
+        child.stderr.on('data', (chunk) => (errors += chunk))
+        const [first] = await once(lines, 'line', { signal: AbortSignal.timeout(15000) })
+        const { code } = JSON.parse(first)
+        assert.deepEqual(JSON.parse(first), { code })
+        assert.equal(child.exitCode, null)
+        return {
+          code,
+          async complete() {
+            assert.equal((await done)[0], 0, errors)
+            assert.equal(output.length, 2)
+            assert.deepEqual(JSON.parse(output[1]), { status: 'paired', synchronized: true })
+            return errors
+          },
+        }
+      }
+      async function background() {
+        const { stdout } = await promisify(execFile)(process.execPath, [...pairArgs, '--background'], {
+          cwd: dir,
+          timeout: 15000,
+        })
+        const { code, log, pid } = JSON.parse(stdout)
+        assert.equal((await stat(log)).mode & 0o777, 0o600)
+        // The launcher exited before the owner entered the code.
+        process.kill(pid, 0)
+        return {
+          code,
+          async complete() {
+            for (let i = 0; i < 200; i++) {
+              if ((await readFile(log, 'utf8')).includes('Paired and synchronized')) break
+              await delay(50)
+            }
+            const output = await readFile(log, 'utf8')
+            assert.match(output, /Paired and synchronized/)
+            return output
+          },
+        }
+      }
+      const { code, complete } = await (end === 'expiry' ? foreground() : background())
+      assert.match(code, /^[\w-]{16}$/)
       await click('I have a code')
       await page.getByLabel('Device code').fill(code)
       await click('Review device')
       await page.getByRole('combobox').selectOption('15')
       assert.equal(await page.getByLabel('Verification').count(), 0)
       await click('Approve agent')
-      for (let i = 0; i < 200; i++) {
-        if ((await readFile(log, 'utf8')).includes('Paired and synchronized')) break
-        await delay(50)
-      }
-      const output = await readFile(log, 'utf8')
-      assert.match(output, /Paired and synchronized/)
+      const output = await complete()
       assert.ok(!output.includes(code))
-      assert.doesNotMatch(output, /Compare on both devices|Type yes/)
+      assert.doesNotMatch(output, /Compare on both devices|Type yes|Device code/)
       const card = page.locator('.agent-session')
       await card.getByText('Test assistant', { exact: true }).waitFor()
       assert.equal(await page.getByLabel('Setup prompt').count(), 0)
@@ -838,10 +887,6 @@ for (const end of ['expiry', 'disconnect'])
         assert.equal((await cli('sync', '--owner')).awaitingOwner, true)
         const waiting = await cli('sync', '--status')
         assert.equal(waiting.queued, 1)
-        // No post-pairing WebRTC is available on this device.
-        await context.addInitScript(() => {
-          Object.defineProperty(window, 'RTCPeerConnection', { value: undefined })
-        })
         page = await context.newPage()
         await page.goto(server.url)
         await page.getByText('3 of 3 · Done', { exact: true }).waitFor()

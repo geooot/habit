@@ -10,7 +10,6 @@ import {
   enroll,
   enrollment,
   pairingCode,
-  pairingRoom,
   removeDevice,
   sponsor,
   syncMailbox,
@@ -192,13 +191,13 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   }
   const server = location.origin
   async function withChannel(
-    room: string,
+    pairingCode: string,
     init: boolean,
     signal: AbortSignal,
     task: (link: Channel) => Promise<unknown>,
     timeout?: number,
   ) {
-    const link = await connect(server, room, init, signal, timeout)
+    const link = await connect(server, pairingCode, init, signal, timeout)
     try {
       await task(link)
     } finally {
@@ -215,7 +214,6 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   async function pair(input: string, storageOnly = false, agentOnly = false) {
     let paired: Member | undefined
     const success = await run('Pairing', async (signal) => {
-      const room = await pairingRoom(input.trim())
       const commit = writer()
       const owner = state
       const review: Review = (details) => {
@@ -232,7 +230,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
           ? { ...owner, profile: await enableRecovery(owner.profile, store.recoveryKey) }
           : owner
 
-      await withChannel(room, true, signal, async (link) => {
+      await withChannel(input.trim(), true, signal, async (link) => {
         const joined = await sponsor(
           prepared,
           link,
@@ -256,7 +254,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
       const value = pairingCode()
       setCode(value)
       await withChannel(
-        await pairingRoom(value),
+        value,
         false,
         signal,
         (link) => {

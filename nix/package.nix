@@ -94,7 +94,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   '';
 
   meta = {
-    description = "Habit web app, WebRTC signaling server and command line client";
+    description = "Habit web app, WebSocket pairing and HTTPS mailbox server and command line client";
     mainProgram = "habit-server";
     platforms = lib.platforms.linux;
   };

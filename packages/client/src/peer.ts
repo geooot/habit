@@ -559,7 +559,7 @@ export async function exchange(
   requireCapability(member(profile, profile.deviceId).device, profile.accountId, 'sync')
   const next = savePeer(doc, profile.accountId)
   await commit(next)
-  link.send('stored')
+  await link.send('stored')
   if ((await link.receive()) !== 'stored') throw new Error('Missing durable acknowledgement')
   return next
 }
