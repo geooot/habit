@@ -27,6 +27,6 @@ Configure alerts in your monitoring backend. As a starting point, investigate a 
 
 On `habit-server`, compare the rates of `habit.websocket.messages` and `habit.websocket.bytes` by `direction` (`inbound` or `outbound`) with p95 of `habit.websocket.message.size` in bytes. If traffic spikes while `habit.websocket.connections` stays flat, check whether each connection is sending more messages or larger ones.
 
-Counts include complete inbound messages even when Habit rejects them, and outbound messages once the local write succeeds. Bytes measure application payloads, excluding framing, ping/pong, TLS and direct WebRTC transfers. A successful write doesn't confirm receipt by the peer.
+Counts include complete inbound messages even when Habit rejects them, and outbound messages once the local write succeeds. Bytes include pairing handshakes, encrypted pairing frames and recovery transfers. They exclude framing, ping/pong and TLS. A successful room exchange only records relay activity. Device approval is private to the clients. A successful write doesn't confirm receipt by the peer.
 
 Break down `habit.websocket.errors` by `error.type`. Habit records invalid messages as `protocol` (inbound), failed writes as `delivery` (outbound) and WebSocket library errors as `socket` (direction unknown). One connection failure can cause multiple errors.

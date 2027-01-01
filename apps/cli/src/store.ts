@@ -1,8 +1,7 @@
-import { createServer } from 'node:net'
+import { DatabaseSync } from 'node:sqlite'
 import { mkdir, realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHash, randomBytes } from 'node:crypto'
-import { once } from 'node:events'
+import { randomBytes } from 'node:crypto'
 import type { Installation } from '@habit/client'
 import { fileBlob } from './file.ts'
 
@@ -49,14 +48,15 @@ export async function readStore(path: string) {
 }
 export async function openStore(path: string) {
   const dir = await privateDirectory(path)
-  // A kernel-held lock disappears on process exit, even on an interrupted save.
-  const lock = createServer((socket) => socket.destroy())
-  const name = createHash('sha256').update(dir).digest('hex')
-  lock.listen(process.platform === 'linux' ? '\0habit-' + name : join(dir, 'habit.sock'))
+  // Keep a write reservation on a separate, empty file. The OS releases it
+  // on exit, including SIGKILL. Never unlink it or lock the replaced blob.
+  const lock = new DatabaseSync(join(dir, 'profile.lock'))
   try {
-    await once(lock, 'listening')
+    lock.exec('BEGIN IMMEDIATE')
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE')
+    lock.close()
+    // SQLITE_BUSY means another CLI or storage worker owns this profile.
+    if (error instanceof Error && 'errcode' in error && error.errcode === 5)
       throw new ProfileBusyError('This profile is already open.')
     throw error
   }

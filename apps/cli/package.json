@@ -9,6 +9,7 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
     "dev": "node --conditions=development src/main.ts",
+    "test": "node --conditions=development --test test/*.test.ts",
     "test:delivery": "node --conditions=development --test test/delivery.ts"
   },
   "dependencies": {
@@ -17,7 +18,6 @@
     "@modelcontextprotocol/sdk": "1.32.3",
     "chokidar": "6.0.1",
     "qr": "0.7.2",
-    "werift": "0.29.4",
     "zod": "4.6.7"
   },
   "devDependencies": {

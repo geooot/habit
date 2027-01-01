@@ -143,7 +143,7 @@ test('approval is required on both displays before a membership is saved', async
     assert.equal(writes, 0)
   }
 })
-test('different WebRTC channel bindings fail before a comparison or key transfer', async () => {
+test('different pairing channel bindings fail before a comparison or key transfer', async () => {
   const [a, b] = channels()
   b.binding = 'different'
   const phone = await owner()

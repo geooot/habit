@@ -36,10 +36,10 @@ Start with daily entry counts, then add weekday, anchored interval and weekly wi
 
 Run the [encrypted inbox exit checks](02-sync.md#prototype-exit-checks). The server persists queued updates and the latest public membership directory in SQLite. Keep the [P2P experiment](../prototypes/p2p/README.md) and [PowerSync findings](05-sync-prototype.md) for comparison.
 
-- Pair using WebRTC, then disable WebRTC and test automatic and manual HTTPS delivery, concurrent edits and undo.
+- Pair browsers, the downloadable CLI and a storage device through the WebSocket relay. Test mismatched codes, key substitution, replay and cancellation. Verify automatic and manual HTTPS delivery, concurrent edits and undo after the pairing session closes.
 - Verify that each recipient gets only missing journal operations, including after an interrupted upload. Queue edits, exit Node after the mailbox commits and restart the server before the phone opens. Test an unavailable mailbox across a CLI restart. Repeat with a sync-only backup peer and verify its separate receipt.
 - Verify independent device identities, author grants, rekeying, account isolation, recovery and deterministic conflict decisions. Exercise lost acknowledgements, large histories and untrusted updates.
-- Test a physical iPhone on the tailnet and mobile data. Check WebRTC failures during pairing, then switch apps, force-quit, relaunch offline and receive queued work over HTTPS after a service worker update. Check Solid 2 and the selected shadcn components on device.
+- Test a physical iPhone on the tailnet and mobile data. Check WebSocket interruptions during pairing, then switch apps, force-quit, relaunch offline and receive queued work over HTTPS after a service worker update. Check Solid 2 and the selected shadcn components on device.
 - Record versions, failure behavior, storage and network costs and backup procedures. Select production libraries only after these tests. No Postgres provisioning is required for this path.
 
 ## M3 · Install and use the day view offline

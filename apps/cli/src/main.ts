@@ -7,7 +7,6 @@ import { parseArgs } from 'node:util'
 import { profiles, serveAll } from './profiles.ts'
 import { createInterface } from 'node:readline/promises'
 import { checkStorage, listenForPeers, syncOwner } from './listeners.ts'
-import { installPolyfill } from 'werift/polyfill/dom'
 import encodeQR from 'qr'
 import {
   connect,
@@ -19,7 +18,6 @@ import {
   member,
   pairingCode,
   pairingQR,
-  pairingRoom,
   type Access,
   type Installation,
 } from '@habit/client'
@@ -30,7 +28,8 @@ import { openStore, readStore, privateDirectory } from './store.ts'
 const help = `habit [--dir DIRECTORY] [--profile NAME] COMMAND
   profile list | create NAME | switch NAME
   pair --server https://habit.example --access sync|read|log|edit --label NAME [--kind agent] [--duration 1h]
-  pair --kind agent --background  Return the device code and a private status log when listening
+  pair --kind agent               Print JSON code, wait without stdin, then print JSON sync result
+  pair --kind agent --background  Detach and return JSON with code, worker PID and private log path
   sync --owner                    Exchange encrypted updates through the account mailbox
   sync --status                   Show last known queue and delivery status
   goals | due | create-goal | update-goal | log --json JSON   Structured input and output
@@ -59,6 +58,7 @@ async function backgroundPair(path: string) {
       process.argv.slice(2).filter((arg) => arg !== '--background'),
       {
         detached: true,
+        env: { ...process.env, HABIT_PAIR_WORKER: '1' },
         stdio: ['ignore', file.fd, file.fd, 'ipc'],
       },
     )
@@ -76,6 +76,7 @@ async function backgroundPair(path: string) {
 }
 
 async function main() {
+  process.umask(0o077)
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
@@ -200,19 +201,15 @@ async function main() {
         { kind, durationMinutes },
       )
       const code = pairingCode()
-      const uninstall = installPolyfill({
-        mediaRegister: [],
-        peerConnectionConfig: {
-          iceServers: [],
-          iceUseDefaultStunServer: false,
-          iceAdditionalHostAddresses: ['127.0.0.1'],
-        },
-      })
+      // The launcher disconnects its IPC channel as soon as it has the code.
+      // Keep the output mode fixed so a worker never logs the device code.
+      const worker = process.env.HABIT_PAIR_WORKER === '1'
       let link: Awaited<ReturnType<typeof connect>> | undefined
       try {
-        link = await connect(server, await pairingRoom(code), false, stop.signal, 120000, () => {
-          if (kind === 'agent' && process.send) {
-            process.send(code)
+        link = await connect(server, code, false, stop.signal, 120000, () => {
+          if (kind === 'agent') {
+            if (worker) process.send?.(code)
+            else console.log(JSON.stringify({ code }))
             return
           }
           if (process.stderr.isTTY && process.stderr.columns >= 74)
@@ -246,10 +243,10 @@ async function main() {
           persist,
           AbortSignal.any([stop.signal, AbortSignal.timeout(25000)]),
         )
-        console.log('Paired and synchronized')
+        if (kind === 'agent' && !worker) console.log(JSON.stringify({ status: 'paired', synchronized: true }))
+        else console.log('Paired and synchronized')
       } finally {
         link?.close()
-        uninstall()
       }
       if (!storage || action === 'pair') return
     }

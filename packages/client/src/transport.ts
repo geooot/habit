@@ -1,3 +1,5 @@
+import { base64url } from 'jose'
+import { pairingRoom } from './pairing.ts'
 import type { Link } from './protocol.ts'
 
 export type Channel = Link & { binding: string; close(): void }
@@ -21,148 +23,153 @@ export function endpoint(server: string, room: string) {
   return url.href
 }
 
-function fingerprint(description: RTCSessionDescription | null) {
-  const value = description?.sdp.match(/^a=fingerprint:sha-256 ([0-9a-f:]+)\r?$/im)?.[1]
-  if (!value || !/^([0-9a-f]{2}:){31}[0-9a-f]{2}$/i.test(value))
-    throw new Error('Missing secure WebRTC fingerprint')
-  return value.toLowerCase()
+const encoder = new TextEncoder()
+const decoder = new TextDecoder('utf-8', { fatal: true })
+const curve = { name: 'ECDH', namedCurve: 'P-256' }
+const verificationError = () => new Error('Pairing verification failed. Request a fresh device code.')
+
+// Use ephemeral keys so recording the relay traffic and later learning the
+// code does not reveal the exchange. Authenticate both keys, their roles and
+// the room before sending any device details. The relay never gets the code.
+async function secureChannel(
+  wire: Link,
+  close: () => void,
+  code: string,
+  room: string,
+  owner: boolean,
+): Promise<Channel> {
+  const pair = await crypto.subtle.generateKey(curve, false, ['deriveBits'])
+  const local = base64url.encode(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)))
+  await wire.send(local)
+  const remote = await wire.receive()
+  if (!/^[\w-]{87}$/.test(remote) || remote === local) throw verificationError()
+  const raw = new Uint8Array(base64url.decode(remote))
+  if (raw[0] !== 4 || base64url.encode(raw) !== remote) throw verificationError()
+  const publicKey = await crypto.subtle.importKey('raw', raw, curve, false, [])
+  const secret = await crypto.subtle.deriveBits({ name: 'ECDH', public: publicKey }, pair.privateKey, 256)
+  const material = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveKey'])
+  const binding = JSON.stringify(['habit-pair-v2', room, ...(owner ? [local, remote] : [remote, local])])
+  const key = (fromOwner: boolean, usage: 'encrypt' | 'decrypt') =>
+    crypto.subtle.deriveKey(
+      {
+        name: 'HKDF',
+        hash: 'SHA-256',
+        salt: encoder.encode(code),
+        info: encoder.encode(JSON.stringify([binding, fromOwner ? 'owner' : 'joining'])),
+      },
+      material,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      [usage],
+    )
+  const [outgoing, incoming] = await Promise.all([key(owner, 'encrypt'), key(!owner, 'decrypt')])
+  // Implicit sequence numbers on an ordered WebSocket authenticate order and
+  // prevent reuse. Each direction has a distinct key, fresh for this session.
+  function nonce(index: number) {
+    if (index >= 128) throw verificationError()
+    const iv = new Uint8Array(12)
+    iv[11] = index
+    return { name: 'AES-GCM', iv }
+  }
+  let sent = 0,
+    received = 0
+  const channel: Channel = {
+    binding,
+    close,
+    async send(data) {
+      try {
+        const bytes = encoder.encode(data)
+        if (bytes.length > 12000) throw new Error('Pairing frame too large.')
+        const sealed = await crypto.subtle.encrypt(nonce(sent++), outgoing, bytes)
+        await wire.send(base64url.encode(new Uint8Array(sealed)))
+      } catch (error) {
+        close()
+        throw error
+      }
+    },
+    async receive() {
+      const frame = await wire.receive()
+      try {
+        const sealed = new Uint8Array(base64url.decode(frame))
+        if (base64url.encode(sealed) !== frame) throw verificationError()
+        const bytes = await crypto.subtle.decrypt(nonce(received++), incoming, sealed)
+        return decoder.decode(bytes)
+      } catch {
+        close()
+        throw verificationError()
+      }
+    },
+  }
+  await channel.send('ready')
+  if ((await channel.receive()) !== 'ready') throw verificationError()
+  return channel
 }
 
-// Both installations must agree on the rendezvous and the actual WebRTC
-// channel. Each validates its own signaling URL, which can differ across
-// a reverse proxy. The offerer's DTLS fingerprint always comes first.
 export async function connect(
   server: string,
-  room: string,
-  initiator: boolean,
+  code: string,
+  owner: boolean,
   signal?: AbortSignal,
   timeout = 20000,
   onListening?: () => void,
 ): Promise<Channel> {
+  const room = await pairingRoom(code)
   signal?.throwIfAborted()
-  const url = endpoint(server, room)
-  const socket = new WebSocket(url)
+  const socket = new WebSocket(endpoint(server, room))
   if (onListening) socket.addEventListener('open', onListening, { once: true })
-  const pc = new RTCPeerConnection({ iceServers: [] })
-  const pending = Promise.withResolvers<Channel>()
-  let waiting: ReturnType<typeof Promise.withResolvers<string>> | undefined
   const inbox: string[] = []
-  let disconnected: ReturnType<typeof setTimeout> | undefined
-  let closed = false
-  let channel: RTCDataChannel | undefined
-  const abort = () => stop(new Error('Connection cancelled'))
-  const timer = setTimeout(
-    () => stop(new Error('No peer available. Check the code, connection and server.')),
+  let waiting: ReturnType<typeof Promise.withResolvers<string>> | undefined
+  let failure: Error | undefined
+  const abort = () => close(new Error('Connection cancelled'))
+  let timer = setTimeout(
+    () => close(new Error('No peer available. Check the code, connection and server.')),
     timeout,
   )
-  function stop(error = new Error('Peer disconnected')) {
-    if (closed) return
-    closed = true
-    clearTimeout(disconnected)
+  function close(error = new Error('Peer disconnected. Request a fresh device code.')) {
+    if (failure) return
+    failure = error
     clearTimeout(timer)
     signal?.removeEventListener('abort', abort)
-    pending.reject(error)
     waiting?.reject(error)
     socket.close()
-    pc.close()
   }
   signal?.addEventListener('abort', abort, { once: true })
-  function attach(dc: RTCDataChannel) {
-    if (channel || dc.label !== 'habit-v1') return stop()
-    channel = dc
-    dc.onmessage = (event) => {
-      if (typeof event.data !== 'string' || event.data.length > 16384 || inbox.length >= 256) return stop()
-      if (waiting) {
-        waiting.resolve(event.data)
-        waiting = undefined
-      } else inbox.push(event.data)
-    }
-    dc.onerror = () => stop()
-    dc.onclose = () => stop()
-    dc.onopen = () => {
-      try {
-        const local = fingerprint(pc.localDescription),
-          remote = fingerprint(pc.remoteDescription)
-        if (local === remote) throw new Error('Invalid WebRTC peer')
-        const binding = JSON.stringify([
-          'habit-channel-v2',
-          room,
-          initiator ? local : remote,
-          initiator ? remote : local,
-        ])
-        socket.close()
-        clearTimeout(timer)
-        pending.resolve({
-          binding,
-          close: () => stop(),
-          send(data) {
-            if (closed) throw new Error('Peer disconnected')
-            if (data.length > 16384) throw new Error('Frame too large')
-            dc.send(data)
-          },
-          async receive() {
-            if (inbox.length) return inbox.shift()!
-            if (closed || waiting) throw new Error('Channel unavailable')
-            const request = Promise.withResolvers<string>()
-            waiting = request
-            const limit = setTimeout(() => stop(new Error('Peer response timed out')), 120000)
-            try {
-              return await request.promise
-            } finally {
-              clearTimeout(limit)
-            }
-          },
-        })
-      } catch {
-        stop(new Error('WebRTC authentication unavailable'))
-      }
+  socket.onerror = () =>
+    close(new Error('Could not reach the pairing server. Update Habit and check your connection.'))
+  socket.onclose = () => close()
+  socket.onmessage = ({ data }) => {
+    if (failure) return
+    if (typeof data !== 'string' || data.length > 16384 || inbox.length >= 128)
+      return close(verificationError())
+    if (!waiting) inbox.push(data)
+    else {
+      waiting.resolve(data)
+      waiting = undefined
     }
   }
-  pc.ondatachannel = (e) => attach(e.channel)
-  pc.onconnectionstatechange = () => {
-    clearTimeout(disconnected)
-    if (closed) return
-    if (pc.connectionState === 'failed') stop(new Error('WebRTC connection failed'))
-    // A network transition can briefly interrupt ICE without closing the data channel.
-    if (pc.connectionState === 'disconnected') disconnected = setTimeout(() => stop(), 10000)
+  const wire: Link = {
+    send(data) {
+      if (failure) throw failure
+      if (socket.readyState !== WebSocket.OPEN) throw new Error('Pairing connection closed.')
+      socket.send(data)
+    },
+    async receive() {
+      signal?.throwIfAborted()
+      if (inbox.length) return inbox.shift()!
+      if (failure) throw failure
+      if (waiting) throw new Error('Already waiting for a pairing message.')
+      waiting = Promise.withResolvers<string>()
+      return waiting.promise
+    },
   }
-  socket.onerror = () => stop(new Error('Could not reach signaling server.'))
-  async function publish() {
-    if (pc.iceGatheringState !== 'complete')
-      await new Promise<void>((resolve) => {
-        pc.onicegatheringstatechange = () => {
-          if (pc.iceGatheringState === 'complete' || closed) resolve()
-        }
-      })
-    const { type, sdp } = pc.localDescription!
-    socket.send(JSON.stringify({ type, sdp }))
+  try {
+    if ((await wire.receive()) !== 'ready') throw verificationError()
+    clearTimeout(timer)
+    timer = setTimeout(() => close(new Error('Pairing expired. Request a fresh device code.')), 120000)
+    return await secureChannel(wire, close, code, room, owner)
+  } catch (error) {
+    close()
+    if (error instanceof DOMException && error.name !== 'AbortError') throw verificationError()
+    throw error
   }
-  let ready = false,
-    negotiated = false
-  socket.onclose = () => {
-    if (!negotiated) stop(new Error('Signaling connection closed. Try again.'))
-  }
-  async function signalMessage(data: string) {
-    if (data === 'ready' && !ready) {
-      ready = true
-      if (initiator) {
-        attach(pc.createDataChannel('habit-v1'))
-        await pc.setLocalDescription(await pc.createOffer())
-        await publish()
-      }
-      return
-    }
-    const remote = JSON.parse(data)
-    if (!ready || negotiated || remote.type !== (initiator ? 'answer' : 'offer'))
-      throw new Error('Unexpected signal')
-    negotiated = true
-    await pc.setRemoteDescription(remote)
-    if (!initiator) {
-      await pc.setLocalDescription(await pc.createAnswer())
-      await publish()
-    }
-  }
-  socket.onmessage = (e) =>
-    void signalMessage(e.data).catch(() => stop(new Error('Could not establish WebRTC connection.')))
-  return pending.promise
 }

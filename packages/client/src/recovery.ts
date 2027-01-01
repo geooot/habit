@@ -27,10 +27,10 @@ const chunk = 12000
 async function send(link: Channel, data: string) {
   if (data.length > maxBackupBytes) throw new Error('Backup exceeds transfer limit.')
   for (let i = 0; i < data.length; i += chunk) {
-    link.send(data.slice(i, i + chunk))
+    await link.send(data.slice(i, i + chunk))
     if ((await link.receive()) !== 'ack') throw new Error('Invalid backup acknowledgement.')
   }
-  link.send('!')
+  await link.send('!')
   if ((await link.receive()) !== 'ack') throw new Error('Incomplete backup.')
 }
 async function read(link: Channel, limit: number) {
@@ -38,13 +38,13 @@ async function read(link: Channel, limit: number) {
   for (;;) {
     const part = await link.receive()
     if (part === '!') {
-      link.send('ack')
+      await link.send('ack')
       return data
     }
     if (!part || part.length > chunk || data.length + part.length > limit)
       throw new Error('Invalid backup frame.')
     data += part
-    link.send('ack')
+    await link.send('ack')
   }
 }
 
@@ -83,7 +83,7 @@ export async function serveBackup(state: Installation, link: Channel) {
     length: peer.update.length,
   })
   await send(link, profile.directory!)
-  link.send(receipt)
+  await link.send(receipt)
   await send(link, peer.update)
 }
 
@@ -92,7 +92,9 @@ export async function recoverBackup(id: string, key: string, link: Channel) {
   if (!sealed) throw new Error('No recovery data available. Sync the owner with this peer first.')
   const pkg = await unlock<Package>(key, 'habit-recovery-v1', sealed)
   const { owner, ownerId, accountId, epoch, revision } = pkg
-  link.send(await sign(pkg.signing, 'habit-recovery-request-v1', { binding: link.binding, id, revision }))
+  await link.send(
+    await sign(pkg.signing, 'habit-recovery-request-v1', { binding: link.binding, id, revision }),
+  )
   const signed = await read(link, 1024 * 1024)
   const directory = await verify<Directory>(owner, 'habit-directory-v1', signed)
   if (

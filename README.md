@@ -5,7 +5,7 @@
 
 Habit is an offline habit tracker. Set a schedule, see what’s due today, and log a check-in or a measurement. For a weekly goal like “walk for 120 minutes,” every walk counts toward the same total, whichever days you go.
 
-Your history lives in your browser. You can use Habit on one device or pair devices over WebRTC. Encrypted changes sync through HTTPS inboxes, so devices can come online at different times.
+Your history lives in your browser. You can use Habit on one device or pair devices over an end-to-end encrypted WebSocket session. Encrypted changes sync through HTTPS inboxes, so devices can come online at different times.
 
 ## Run locally
 

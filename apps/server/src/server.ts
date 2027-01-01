@@ -10,12 +10,9 @@ import Fastify from 'fastify'
 import fastifyStatic from '@fastify/static'
 import { fileURLToPath } from 'node:url'
 import { WebSocket } from 'ws'
-import { z } from 'zod'
 
-const signalSchema = z.strictObject({
-  type: z.enum(['offer', 'answer']),
-  sdp: z.string().regex(/\S/),
-})
+const pairRoom = /^habit-pair-v2-[\w-]{43}$/
+const recoveryRoom = /^habit-recovery-v1-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 
 type Options = {
   telemetry?: Telemetry
@@ -33,8 +30,7 @@ type Room = {
   end?: ReturnType<Telemetry['operation']>
   peers: WebSocket[]
   timer: NodeJS.Timeout
-  offerer?: WebSocket
-  answered?: boolean
+  exchanged?: boolean
 }
 
 // Tailscale Serve terminates TLS and preserves Host, including nonstandard
@@ -64,7 +60,7 @@ export async function listen({
   }
   const app = Fastify()
   await app.register(websocket, {
-    options: { maxPayload: 64 * 1024 },
+    options: { maxPayload: 16 * 1024 },
     preClose(done) {
       for (const peer of this.websocketServer.clients) peer.terminate()
       this.websocketServer.close(done)
@@ -158,7 +154,7 @@ export async function listen({
       websocket: true,
       preValidation: async (request, reply) => {
         const { id } = request.params
-        if (!request.ws || request.url !== '/signal/' + id || !/^[A-Za-z0-9_-]{16,128}$/.test(id))
+        if (!request.ws || request.url !== '/signal/' + id || (!pairRoom.test(id) && !recoveryRoom.test(id)))
           return reply.code(404).send()
         const headers = request.headers
         if (headers.origin !== undefined && !browserOrigins(headers.host, origin).includes(headers.origin))
@@ -180,7 +176,9 @@ export async function listen({
       const finish = (code: number, expired = false) => {
         if (rooms.get(id) !== room) return
         rooms.delete(id)
-        room.end?.(expired ? 'timeout' : code !== 1000 ? 'error' : room.answered ? 'success' : 'disconnected')
+        room.end?.(
+          expired ? 'timeout' : code !== 1000 ? 'error' : room.exchanged ? 'success' : 'disconnected',
+        )
         clearTimeout(room.timer)
         for (const peer of room.peers) peer.close(code)
       }
@@ -193,23 +191,24 @@ export async function listen({
         traffic.invalid()
         finish(1008)
       }
+      const pairing = pairRoom.test(id)
+      let frames = 0
       ws.on('message', (data, binary) => {
         const other = room.peers.find((peer) => peer !== ws)
-        if (binary || other?.readyState !== WebSocket.OPEN || room.answered) return invalid()
-        if (id.startsWith('habit-recovery-v1-')) {
-          if (data.toString().length > 16384 || other.bufferedAmount > 65536) return invalid()
-          traffic.send(other, data.toString())
-          return
-        }
-        try {
-          const signal = signalSchema.parse(JSON.parse(data.toString()))
-          if (!room.offerer && signal.type === 'offer') room.offerer = ws
-          else if (room.offerer === other && signal.type === 'answer') room.answered = true
-          else return invalid()
-          traffic.send(other, JSON.stringify(signal))
-        } catch {
-          invalid()
-        }
+        if (binary || other?.readyState !== WebSocket.OPEN) return invalid()
+        const frame = data.toString()
+        if (pairing) {
+          // One ephemeral public key, then opaque authenticated frames. Allow
+          // enough queued data for the largest signed directory (1 MiB).
+          if (
+            ++frames > 129 ||
+            other.bufferedAmount > 2 * 1024 * 1024 ||
+            !(frames === 1 ? /^[\w-]{87}$/ : /^[\w-]{22,16384}$/).test(frame)
+          )
+            return invalid()
+        } else if (other.bufferedAmount > 65536) return invalid()
+        room.exchanged = true
+        traffic.send(other, frame)
       })
       if (room.peers.length === 2) {
         room.timer.refresh()

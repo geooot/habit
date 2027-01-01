@@ -38,7 +38,9 @@ test('OTLP exports service load and failures without request or peer secrets', a
     })
     assert.equal(missing.status, 404)
     assert.equal((await fetch(server.url + '/api/storage/status')).status, 404)
-    const ws = new WebSocket(server.url.replace('http:', 'ws:') + '/signal/secret-room-12345678')
+    const ws = new WebSocket(
+      server.url.replace('http:', 'ws:') + '/signal/habit-pair-v2-secret-' + 'a'.repeat(36),
+    )
     await once(ws, 'close')
   } finally {
     await server.close()
@@ -75,14 +77,14 @@ test('WebSocket metrics count UTF-8 payload bytes, rejected messages and success
   const { telemetry, payloads } = await captureExports(t)
   const server = await listen({ telemetry })
   const base = server.url.replace('http:', 'ws:') + '/signal/'
-  const offer = JSON.stringify({ type: 'offer', sdp: 'secret-🌱' })
-  const invalid = 'secret-invalid'
+  const hello = 'secret-' + 'b'.repeat(80)
+  const invalid = 'secret-invalid-🌱'
   try {
-    const a = new WebSocket(base + 'secret-room-12345678')
-    const b = new WebSocket(base + 'secret-room-12345678')
+    const a = new WebSocket(base + 'habit-pair-v2-secret-' + 'a'.repeat(36))
+    const b = new WebSocket(base + 'habit-pair-v2-secret-' + 'a'.repeat(36))
     await Promise.all([once(a, 'message'), once(b, 'message')])
-    a.send(offer)
-    assert.equal(String((await once(b, 'message'))[0]), offer)
+    a.send(hello)
+    assert.equal(String((await once(b, 'message'))[0]), hello)
     b.send(invalid)
     await Promise.all([once(a, 'close'), once(b, 'close')])
   } finally {
@@ -114,8 +116,8 @@ test('WebSocket metrics count UTF-8 payload bytes, rejected messages and success
     assert.equal(Number(size.count), messages.length)
     assert.equal(size.sum, total)
   }
-  volume('signaling', 'inbound', offer, invalid)
-  volume('signaling', 'outbound', 'ready', 'ready', offer)
+  volume('signaling', 'inbound', hello, invalid)
+  volume('signaling', 'outbound', 'ready', 'ready', hello)
   assert.equal(value(point('connections', 'signaling')), 0)
   assert.equal(value(point('errors', 'signaling', 'inbound')), 1)
 })

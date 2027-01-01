@@ -298,14 +298,17 @@ export function readPairingQR(payload: string) {
 }
 export async function pairingRoom(code: string) {
   if (!codePattern.test(code)) throw new Error('Enter the 16-character device code.')
-  return base64url.encode(
-    new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode('habit-pair:' + code))),
+  return (
+    'habit-pair-v2-' +
+    base64url.encode(
+      new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode('habit-pair-v2:' + code))),
+    )
   )
 }
-function sendText(link: Channel, value: string) {
+async function sendText(link: Channel, value: string) {
   if (!value || value.length > 1024 * 1024) throw new Error('Invalid membership length')
-  for (let i = 0; i < value.length; i += 12000) link.send(value.slice(i, i + 12000))
-  link.send('end.')
+  for (let i = 0; i < value.length; i += 12000) await link.send(value.slice(i, i + 12000))
+  await link.send('end.')
 }
 async function receiveText(link: Channel) {
   let value = ''
@@ -339,7 +342,7 @@ export type Review = (
   details: Terms & { label: string; access: Access; comparison: string },
 ) => Promise<boolean | { durationMinutes: number }>
 // The random device code never reaches signaling. Both peers prove possession
-// over the complete request and DTLS binding before admitting an agent.
+// over the complete request and encrypted session binding before admitting an agent.
 async function agentProof(
   link: Channel,
   code: string | undefined,
@@ -359,8 +362,8 @@ async function agentProof(
   const transcript = (sender: string) => bytes(['habit-agent-pair-v1', sender, sponsor, request])
   const proof = await crypto.subtle.sign('HMAC', key, transcript(role))
   return {
-    send() {
-      link.send(base64url.encode(new Uint8Array(proof)))
+    async send() {
+      await link.send(base64url.encode(new Uint8Array(proof)))
     },
     async verify() {
       const remote = await link.receive()
@@ -407,7 +410,7 @@ export async function approve(
     signing: self.signing,
     binding: link.binding,
   }
-  link.send(JSON.stringify(sponsor))
+  await link.send(JSON.stringify(sponsor))
   const request: Request = JSON.parse(await link.receive())
   checkSession(link, request.binding)
   if (
@@ -422,11 +425,11 @@ export async function approve(
   await proof?.verify()
   const terms = await compare(sponsor, request, review)
   // Require a live acknowledgement after the owner approves, before saving.
-  proof?.send()
+  await proof?.send()
   if ((await link.receive()) !== 'confirmed') throw new Error('Joining device declined')
   const next = await admit(profile, request.keys, request.label, request.access, terms)
   await save(next)
-  sendText(link, next.directory!)
+  await sendText(link, next.directory!)
   if ((await link.receive()) !== 'installed')
     throw new Error('Enrollment not confirmed. Review paired devices.')
   return next
@@ -454,13 +457,13 @@ export async function join(
     label: keys.label,
     binding: link.binding,
   }
-  link.send(JSON.stringify(request))
+  await link.send(JSON.stringify(request))
   if (keys.kind === 'agent') {
     const proof = await agentProof(link, code, sponsor, request, 'agent')
-    proof.send()
+    await proof.send()
     await proof.verify()
   } else await compare(sponsor, request, review)
-  link.send('confirmed')
+  await link.send('confirmed')
   const profile = await refresh(
     {
       deviceId: keys.public.deviceId,
@@ -489,7 +492,7 @@ export async function join(
   if (JSON.stringify(granted.capabilities) !== JSON.stringify(permissions[keys.access]))
     throw new Error('Different capabilities')
   await save(profile)
-  link.send('installed')
+  await link.send('installed')
   return profile
 }
 
@@ -500,16 +503,16 @@ export async function authenticate(link: Channel, profile: Profile, target?: str
     id: profile.deviceId,
     account: profile.accountId,
   })
-  if (!target) link.send(proof)
+  if (!target) await link.send(proof)
   const remoteProof = await link.receive()
   if (target) {
     await verifyProof(profile, target, link, remoteProof)
-    link.send(proof)
-    sendText(link, profile.directory!)
+    await link.send(proof)
+    await sendText(link, profile.directory!)
   }
   const next = await refresh(profile, await receiveText(link))
   const sender = await verifyProof(next, target ?? expectedPeer, link, remoteProof)
-  if (!target) sendText(link, next.directory!)
+  if (!target) await sendText(link, next.directory!)
   if (sender.device.deviceId === self.device.deviceId) throw new Error('Cannot sync with yourself')
   return { profile: next, remote: sender.device }
 }
