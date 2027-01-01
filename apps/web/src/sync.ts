@@ -13,6 +13,7 @@ import {
   removeDevice,
   sponsor,
   syncMailbox,
+  syncFailure,
   requireCapability,
   member,
   type Member,
@@ -40,7 +41,12 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   let snapshot!: Snapshot
   let callback: ((next: Snapshot) => void) | undefined
   let background: AbortController | undefined
-  const [offline, setOffline] = createSignal(false)
+  const [failure, setFailure] = createSignal('')
+  let retry = 0
+  function synced() {
+    retry = 0
+    setFailure('')
+  }
   // Serialize durable commits only. No network operation can block a local edit.
   let writes = Promise.resolve()
   function enqueue<T>(task: () => Promise<T>) {
@@ -97,8 +103,9 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   }
   await show(state)
   await expire()
+  class ConcurrentEdit extends Error {}
   async function commit(next: Installation, base: Installation) {
-    if (state !== base) throw new Error('Data changed while syncing. Please retry.')
+    if (state !== base) throw new ConcurrentEdit('Data changed while syncing. Please retry.')
     await store.write(next)
     state = next
     const membership = next.profile.directory !== base.profile.directory
@@ -116,8 +123,9 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     if (unreadable()) return 'Some updates could not be verified'
     if (!paired())
       return 'This device only · ' + localCount() + ' local ' + (localCount() === 1 ? 'change' : 'changes')
+    if (failure())
+      return failure() + (active.pending.length ? ' · ' + active.pending.length + ' pending' : '')
     if (active.pending.length) return active.pending.length + ' pending · Saved on this device'
-    if (offline()) return 'Mailbox unavailable · Saved on this device'
     if (active.mailbox?.waiting.length) return 'Encrypted changes queued for delivery'
     if (!active.lastSync) return 'Saved on this device'
     return (
@@ -243,6 +251,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
         )
         paired = joined.profile.members.at(-1)
       })
+      synced()
       return 'Device paired and synced'
     })
     return success ? paired : undefined
@@ -276,7 +285,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
       requireCapability(peer, profile.accountId, 'sync')
       const timeout = AbortSignal.any([signal, AbortSignal.timeout(20000)])
       let next = await syncMailbox(server, state, writer(), timeout, peer.deviceId)
-      setOffline(false)
+      synced()
       // Back up now and Check connection must wait for the storage device
       // itself to commit. Queue acceptance alone cannot promise a backup.
       if (!peer.capabilities.includes('decrypt')) {
@@ -310,13 +319,17 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     const before = state
     try {
       await syncMailbox(server, before, writer(), AbortSignal.any([task.signal, AbortSignal.timeout(25000)]))
-      setOffline(false)
-    } catch {
-      if (!task.signal.aborted && state === before) setOffline(true)
+      synced()
+    } catch (error) {
+      if (!task.signal.aborted && !(error instanceof ConcurrentEdit)) {
+        // A failed post also persists its nonce. State changes do not imply success.
+        retry = Math.min(60000, retry ? 2 * retry : 5000)
+        setFailure(syncFailure(error))
+      }
     } finally {
       if (background === task) {
         background = undefined
-        schedule(state.pending.length && state !== before ? 50 : offline() ? 5000 : 1500)
+        schedule(retry || (state.pending.length && state !== before ? 50 : 1500))
       }
     }
   }
@@ -354,12 +367,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     })
   }
   async function retrieve(id: string, key: string, signal: AbortSignal) {
-    const link = await recoveryChannel(
-      server,
-      id,
-      true,
-      AbortSignal.any([signal, AbortSignal.timeout(120000)]),
-    )
+    const link = await recoveryChannel(server, id, true, signal)
     try {
       return await recoverBackup(id, key, link)
     } finally {
@@ -422,6 +430,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
         await persist(await removeDevice(base, id), base)
         try {
           await syncMailbox(server, state, writer(), AbortSignal.any([signal, AbortSignal.timeout(10000)]))
+          synced()
           return 'Device revoked'
         } catch {
           return 'Device revoked here. Sync to distribute the change.'

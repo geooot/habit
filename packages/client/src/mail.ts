@@ -1,14 +1,16 @@
 import { base64url, calculateJwkThumbprint, decodeJwt, type JWK } from 'jose'
 import { z } from 'zod'
 import { requireCapability, validateDevice } from '@habit/domain'
-import { verify, type Directory } from './pairing.ts'
+import { maxMembers, verify, type Directory } from './pairing.ts'
 
+export { maxDirectory, maxPairFrames } from './pairing.ts'
 export const mailType = 'habit-mail-v1'
 export const retention = 7 * 86400000
 export const maxVector = 512 * 1024
 export const maxUpdate = 24 * 1024 * 1024
 const id = z.string().regex(/^[-0-9a-f]{36}$/)
 const hash = z.string().regex(/^[\w-]{43}$/)
+const position = z.strictObject({ sender: id, nonce: z.uuid() })
 const request = z.strictObject({
   box: hash,
   device: id,
@@ -19,7 +21,8 @@ const request = z.strictObject({
   prepare: z.boolean().optional(),
   vector: hash.optional(),
   post: z.strictObject({ hash, recipient: id.optional(), previous: z.uuid().optional() }).optional(),
-  ack: z.strictObject({ sender: id, nonce: z.uuid() }).optional(),
+  ack: position.optional(),
+  reset: position.optional(),
 })
 export type Mail = z.infer<typeof request>
 export type Packet = { sender: string; proof: string; update: string }
@@ -44,7 +47,7 @@ export async function digest(update: string) {
 // directory by claiming the same account or device ID.
 export async function readDirectory(box: string, signed: string) {
   const data = decodeJwt(signed) as unknown as Directory
-  if (!Array.isArray(data.members) || data.members.length > 128) throw new Error('Invalid directory')
+  if (!Array.isArray(data.members) || data.members.length > maxMembers) throw new Error('Invalid directory')
   const owner = data.members.find((m) => m.device.deviceId === data.ownerId)
   if (!owner || (await mailboxId(owner.signing)) !== box) throw new Error('Wrong mailbox')
   const directory = await verify<Directory>(owner.signing, 'habit-directory-v1', signed)

@@ -409,6 +409,17 @@ test('temporary agent edits reconcile with offline check-ins and survive expiry'
   assert.equal(final.due().unreadable, 0)
 })
 
+function packetCounts(exported: string) {
+  const metrics = JSON.parse(exported).resourceMetrics[0].scopeMetrics[0].metrics
+  const events = metrics.find((item: { name: string }) => item.name === 'habit.mailbox.packets')
+  return Object.fromEntries(
+    events.sum.dataPoints.map((p: { attributes: { value: { stringValue: string } }[]; asDouble: number }) => [
+      p.attributes[0].value.stringValue,
+      Number(p.asDouble),
+    ]),
+  )
+}
+
 test('mailbox telemetry counts committed packets, signed receipts and backlog without identifiers', async (t) => {
   const { telemetry, payloads } = await captureExports(t)
   const server = await listen({ telemetry })
@@ -436,12 +447,93 @@ test('mailbox telemetry counts committed packets, signed receipts and backlog wi
   assert.equal(gauge('queued'), 1)
   assert.equal(gauge('queued.size'), peerDelta(first.peer, next.peer).length)
   assert.ok(gauge('oldest.age') >= 0)
-  const counts = metric('packets').sum.dataPoints.map(
-    (p: { attributes: { value: { stringValue: string } }[]; asDouble: number }) => [
-      p.attributes[0].value.stringValue,
-      Number(p.asDouble),
-    ],
-  )
-  assert.deepEqual(Object.fromEntries(counts), { queued: 2, acknowledged: 1, expired: 0, removed: 0 })
+  assert.deepEqual(packetCounts(exported), { queued: 2, acknowledged: 1, expired: 0, removed: 0, reset: 0 })
   assert.equal(Number(metric('delivery.duration').histogram.dataPoints[0].count), 1)
+})
+
+test('a rolled-back replica resets a dependent stream without acknowledging it or losing local work', async (t) => {
+  const { telemetry, payloads } = await captureExports(t)
+  const server = await listen({ telemetry })
+  t.after(server.close)
+  let { phone, agent } = await devices(false)
+  const initial = agent
+  phone = await syncMailbox(server.url, await edit(phone, 'base'), save, signal())
+  agent = await syncMailbox(server.url, agent, save, signal())
+  phone = await syncMailbox(server.url, phone, save, signal())
+  assert.deepEqual(phone.mailbox?.waiting, [])
+  for (const key of ['second', 'third'])
+    phone = await syncMailbox(server.url, await edit(phone, key), save, signal())
+  const failed = phone.mailbox!.outgoing![agent.profile.deviceId].nonce
+  const local = await edit(initial, 'offline')
+  agent = await syncMailbox(server.url, local, save, signal())
+  assert.equal(agent.lastSync, undefined)
+  assert.equal(agent.pending.length, 0)
+  assert.deepEqual(agent.mailbox?.waiting, [phone.profile.deviceId])
+  assert.equal((await projectPeer(agent.peer, agent.profile)).operations.length, 1)
+  phone = await syncMailbox(server.url, phone, save, signal())
+  assert.notEqual(phone.mailbox?.outgoing?.[agent.profile.deviceId]?.nonce, failed)
+  assert.deepEqual(phone.mailbox?.waiting, [agent.profile.deviceId])
+  agent = await syncMailbox(server.url, agent, save, signal())
+  phone = await syncMailbox(server.url, phone, save, signal())
+  for (const state of [agent, phone]) {
+    assert.equal((await projectPeer(state.peer, state.profile)).operations.length, 4)
+    assert.deepEqual(state.mailbox?.waiting, [])
+  }
+  await telemetry.shutdown()
+  const counts = packetCounts(payloads.get('/v1/metrics')!)
+  assert.equal(counts.reset, 2)
+  assert.equal(counts.queued, counts.acknowledged + counts.reset)
+})
+
+test('a signed non-journal packet does not block another sender or outgoing edits', async (t) => {
+  const server = await listen()
+  t.after(server.close)
+  let { phone, agent } = await devices(false)
+  let other = await addDevice(phone)
+  agent.profile = await refresh(agent.profile, phone.profile.directory!)
+  // Yjs array "messages" with one plaintext string instead of an envelope.
+  agent.peer = { version: 1, accountId: 'account', update: 'AQEqAAgBCG1lc3NhZ2VzAXcEanVuawA' }
+  agent = await syncMailbox(server.url, agent, save, signal(), phone.profile.deviceId)
+  other = await syncMailbox(server.url, await edit(other, 'other'), save, signal())
+  phone = await syncMailbox(server.url, await edit(phone, 'local'), save, signal())
+  assert.equal(phone.peerSync?.[agent.profile.deviceId], undefined)
+  assert.ok(phone.peerSync?.[other.profile.deviceId])
+  assert.equal(phone.pending.length, 0)
+  other = await syncMailbox(server.url, other, save, signal())
+  for (const state of [phone, other])
+    assert.equal((await projectPeer(state.peer, state.profile)).operations.length, 2)
+})
+
+test('an empty backup probe cannot confirm a rolled-back storage replica', async (t) => {
+  const server = await listen()
+  t.after(server.close)
+  let phone = await initialize('account', 'UTC', [], 'Owner')
+  const keys = await enrollment('Storage', 'sync')
+  phone.profile = await admit(phone.profile, keys.public, keys.label, keys.access)
+  const id = keys.public.deviceId
+  const profile = await refresh(
+    {
+      accountId: phone.profile.accountId,
+      deviceId: id,
+      ownerId: phone.profile.deviceId,
+      signing: keys.signing,
+      epoch: 0,
+      members: [member(phone.profile)],
+    },
+    phone.profile.directory!,
+  )
+  const empty = { profile, peer: emptyPeer(), pending: [], automatic: true }
+  phone = await syncMailbox(server.url, await edit(phone, 'one'), save, signal())
+  await syncMailbox(server.url, empty, save, signal())
+  phone = await syncMailbox(server.url, phone, save, signal())
+  assert.deepEqual(phone.mailbox?.waiting, [])
+  phone = await syncMailbox(server.url, phone, save, signal(), id)
+  const restored = await syncMailbox(server.url, empty, save, signal())
+  assert.equal(restored.peer.update, '')
+  phone = await syncMailbox(server.url, phone, save, signal())
+  assert.deepEqual(phone.mailbox?.waiting, [id])
+  const repaired = await syncMailbox(server.url, restored, save, signal())
+  assert.equal(repaired.peer.update, phone.peer.update)
+  phone = await syncMailbox(server.url, phone, save, signal())
+  assert.deepEqual(phone.mailbox?.waiting, [])
 })

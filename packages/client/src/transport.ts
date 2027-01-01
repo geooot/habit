@@ -1,5 +1,5 @@
 import { base64url } from 'jose'
-import { pairingRoom } from './pairing.ts'
+import { maxPairFrames, pairingRoom } from './pairing.ts'
 import type { Link } from './protocol.ts'
 
 export type Channel = Link & { binding: string; close(): void }
@@ -66,9 +66,9 @@ async function secureChannel(
   // Implicit sequence numbers on an ordered WebSocket authenticate order and
   // prevent reuse. Each direction has a distinct key, fresh for this session.
   function nonce(index: number) {
-    if (index >= 128) throw verificationError()
+    if (index >= maxPairFrames) throw verificationError()
     const iv = new Uint8Array(12)
-    iv[11] = index
+    new DataView(iv.buffer).setUint32(8, index)
     return { name: 'AES-GCM', iv }
   }
   let sent = 0,
@@ -139,7 +139,7 @@ export async function connect(
   socket.onclose = () => close()
   socket.onmessage = ({ data }) => {
     if (failure) return
-    if (typeof data !== 'string' || data.length > 16384 || inbox.length >= 128)
+    if (typeof data !== 'string' || data.length > 16384 || inbox.length >= maxPairFrames)
       return close(verificationError())
     if (!waiting) inbox.push(data)
     else {

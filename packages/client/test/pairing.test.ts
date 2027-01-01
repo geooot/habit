@@ -1,3 +1,5 @@
+import { CompactEncrypt, importJWK } from 'jose'
+import { sign } from '../src/pairing.ts'
 import { actions } from '../src/actions.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -24,6 +26,7 @@ import {
   logCheck,
   emptyPeer,
   recoveryRoom,
+  recoveryChannel,
   enrollment,
   join,
   member,
@@ -217,9 +220,10 @@ test('recovery from a sync-only peer is read-only, channel-bound and does not di
   const start = await initialize('house', 'UTC', [goal.lastOperation!, saved.lastOperation!], 'Phone')
   const key = start.profile.recoveryKey!
   const [a, b] = channels()
+  const keys = await enrollment('Storage', 'sync')
   const [approved, storage] = await Promise.all([
     approve(a, start.profile, ok, save),
-    join(b, await enrollment('Storage', 'sync'), ok, save),
+    join(b, keys, ok, save),
   ])
   const id = storage.deviceId
   const replica = { ...start, profile: storage, lastSync: new Date().toISOString() }
@@ -282,10 +286,9 @@ test('recovery from a sync-only peer is read-only, channel-bound and does not di
 
 test('existing owners can enable recovery without adding another device or sharing the key', async () => {
   const [a, b] = channels()
-  const [phone, storage] = await Promise.all([
-    approve(a, await owner(), ok, save),
-    join(b, await enrollment('Storage', 'sync'), ok, save),
-  ])
+  const original = await owner()
+  const keys = await enrollment('Storage', 'sync')
+  const [phone, storage] = await Promise.all([approve(a, original, ok, save), join(b, keys, ok, save)])
   const [server, client] = channels()
   const serving = serveBackup(
     { profile: storage, peer: emptyPeer(), automatic: true, pending: [], lastSync: new Date().toISOString() },
@@ -402,4 +405,143 @@ test('one-code agent pairing requires the same code and owner approval before sa
     assert.equal(reviews, scenario === 'denied' || scenario === 'disconnected' ? 1 : 0, scenario)
     assert.equal(writes, 0, scenario)
   }
+})
+
+test('large cutoffs are shared once across readers and recovery and retain exact hashes', async () => {
+  const { phone, reader } = await paired()
+  const temporary = await enrollment('Agent', 'edit')
+  const storage = await enrollment('Storage', 'sync')
+  let profile = await enableRecovery(phone, newRecoveryKey())
+  profile = await admit(profile, storage.public, storage.label, storage.access)
+  profile = await admit(profile, temporary.public, temporary.label, temporary.access)
+  const hashes = Array.from({ length: 16000 }, () =>
+    Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url'),
+  )
+  profile = await revoke(profile, temporary.public.deviceId, hashes)
+  const length = profile.directory!.length
+  assert.ok(length > 1024 * 1024)
+  const extra = await enrollment('Another reader', 'read')
+  profile = await admit(profile, extra.public, extra.label, extra.access)
+  assert.ok(profile.directory!.length - length < 3000)
+  const next = await refresh(reader, profile.directory!)
+  assert.deepEqual(next.history?.[0].accepted, hashes)
+  assert.ok(member(next, temporary.public.deviceId).device.revokedAt)
+  assert.ok(!profile.directory!.includes(hashes[0]))
+  await assert.rejects(
+    admit(profile, temporary.public, temporary.label, temporary.access),
+    /Already enrolled/,
+  )
+})
+
+test('retired agents do not consume active slots, even after 128 sessions', async () => {
+  let profile = await owner()
+  for (let i = 0; i < 128; i++) {
+    const keys = await enrollment('Agent', 'edit', { kind: 'agent', durationMinutes: 60 })
+    profile = await admit(profile, keys.public, keys.label, keys.access, keys)
+    profile = await revoke(profile, keys.public.deviceId, [])
+  }
+  const [a, b] = channels()
+  const keys = await enrollment('Reader', 'read')
+  const [next, reader] = await Promise.all([approve(a, profile, ok, save), join(b, keys, ok, save)])
+  assert.equal(reader.members.filter((m) => m.device.revokedAt).length, 128)
+  assert.equal(next.epoch, 129)
+  const directory = JSON.parse(Buffer.from(next.directory!.split('.')[1], 'base64url').toString())
+  assert.equal(directory.members.length, 2)
+})
+
+test('a late requester gets the full restore window after matching', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let closed = false
+  let deliver!: (data: string) => void
+  const original = globalThis.WebSocket
+  t.after(() => {
+    globalThis.WebSocket = original
+  })
+  class Socket {
+    constructor() {
+      deliver = (data) => this.onmessage({ data })
+    }
+    onmessage!: (event: { data: string }) => void
+    send() {}
+    close() {
+      closed = true
+    }
+  }
+  globalThis.WebSocket = Socket as unknown as typeof WebSocket
+  const pending = recoveryChannel(
+    'https://habit.example',
+    crypto.randomUUID(),
+    false,
+    new AbortController().signal,
+  )
+  t.mock.timers.tick(110000)
+  deliver('ready')
+  deliver(crypto.randomUUID())
+  const channel = await pending
+  t.mock.timers.tick(119999)
+  assert.equal(closed, false)
+  t.mock.timers.tick(1)
+  assert.equal(closed, true)
+  await assert.rejects(channel.receive(), /unavailable/)
+})
+
+test('a storage peer restores verified edits by a former member from the shared archive', async () => {
+  const state = await initialize('house', 'UTC', [], 'Phone')
+  const [a, b] = channels()
+  const editorKeys = await enrollment('Editor', 'edit')
+  const [approved, editor] = await Promise.all([
+    approve(a, state.profile, ok, save),
+    join(b, editorKeys, ok, save),
+  ])
+  let edited = { ...state, profile: editor }
+  const local = await actions(edited, async (next) => {
+    edited = next
+  })
+  await local.create({ title: 'Walk', repeat: 'daily', key: 'walk' })
+  const rotated = await removeDevice({ ...edited, profile: approved }, editor.deviceId)
+  const [c, d] = channels()
+  const storageKeys = await enrollment('Storage', 'sync')
+  const [, storage] = await Promise.all([
+    approve(c, rotated.profile, ok, save),
+    join(d, storageKeys, ok, save),
+  ])
+  assert.equal(storage.history, undefined)
+  assert.equal(storage.secret, undefined)
+  const [server, client] = channels()
+  const [, restored] = await Promise.all([
+    serveBackup({ ...rotated, profile: storage, lastSync: new Date().toISOString() }, server).finally(
+      server.close,
+    ),
+    recoverBackup(storage.deviceId, state.profile.recoveryKey!, client).finally(client.close),
+  ])
+  const view = await projectPeer(restored.state.peer, restored.state.profile)
+  assert.equal(view.operations.length, 1)
+  assert.equal(view.snapshot.revisions[0].title, 'Walk')
+})
+
+test('a reader upgrades a legacy per-reader history to the shared archive without losing its cutoff', async () => {
+  const { phone, reader } = await paired()
+  const guest = await enrollment('Guest', 'edit')
+  const approved = await admit(phone, guest.public, guest.label, guest.access)
+  const rotated = await revoke(approved, guest.public.deviceId, ['old-cutoff'])
+  // Build the former wire format independently of the current publisher.
+  const { secret, timeZone, history, revision, epoch, ownerId, accountId } = rotated
+  const content = new TextEncoder().encode(JSON.stringify({ secret, timeZone, history }))
+  const sealed = await new CompactEncrypt(content)
+    .setProtectedHeader({ alg: 'ECDH-ES', enc: 'A256GCM' })
+    .encrypt(await importJWK(member(phone, reader.deviceId).receiving!, 'ECDH-ES'))
+  const legacy = await sign(phone.signing, 'habit-directory-v1', {
+    revision,
+    epoch,
+    ownerId,
+    accountId,
+    members: rotated.members.map((m) => ({ ...m, label: '' })),
+    packages: { [reader.deviceId]: sealed },
+  })
+  const previous = await refresh(reader, legacy)
+  assert.deepEqual(previous.history, history)
+  const next = await enableRecovery({ ...rotated, directory: legacy }, newRecoveryKey())
+  const current = await refresh(previous, next.directory!)
+  assert.deepEqual(current.history, history)
+  assert.deepEqual(member(current, guest.public.deviceId).signing, guest.public.signing)
 })

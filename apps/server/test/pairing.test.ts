@@ -119,7 +119,7 @@ test('a recorded confirmation cannot open a new session even with the same code'
   assert.ok(result.every((r) => r.status === 'rejected'))
 })
 
-test('a full 1 MiB directory fits through the bounded pairing relay in order', async (t) => {
+test('a full 4 MiB directory fits through the bounded pairing relay in order', async (t) => {
   const server = await listen()
   t.after(server.close)
   const code = pairingCode()
@@ -128,7 +128,7 @@ test('a full 1 MiB directory fits through the bounded pairing relay in order', a
     connect(server.url, code, true, signal),
     connect(server.url, code, false, signal),
   ])
-  const size = 1024 * 1024
+  const size = 4 * 1024 * 1024
   for (let offset = 0; offset < size; offset += 12000) {
     await owner.send('x'.repeat(Math.min(12000, size - offset)))
   }

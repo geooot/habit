@@ -6,6 +6,7 @@ import { requireCapability } from '@habit/client'
 import {
   digest,
   maxUpdate,
+  maxDirectory,
   maxVector,
   readDirectory,
   readMail,
@@ -17,10 +18,7 @@ const body = z.strictObject({
   box: z.string().regex(/^[\w-]{43}$/),
   device: z.string().max(36),
   revision: z.number().int().positive(),
-  directory: z
-    .string()
-    .max(1024 * 1024)
-    .optional(),
+  directory: z.string().max(maxDirectory).optional(),
   proof: z.string().max(2048),
   vector: z
     .string()
@@ -135,7 +133,7 @@ export function mailboxes(app: FastifyInstance, path: string, telemetry?: Teleme
     vector: string | undefined,
     current?: RecordRow,
   ) {
-    const { box, device, post, ack, nonce } = mail
+    const { box, device, post, ack, reset, nonce } = mail
     if (lookup(box)?.signed !== current?.signed) return 409
     const devices = active(directory)
     if (!devices.includes(device)) return 403
@@ -160,6 +158,19 @@ export function mailboxes(app: FastifyInstance, path: string, telemetry?: Teleme
       ids,
     )
     if (mail.revision !== directory.revision) return { directory: signed, receipts: [], tails: {} }
+    if (reset) {
+      // Discard only the failed stream and its dependent suffix. Never issue
+      // a receipt. Missing tails trigger ordinary sender reconciliation.
+      if (!vector || ack || post || reset.sender === device) return 403
+      const head = db
+        .prepare('SELECT nonce FROM queue WHERE box=? AND sender=? AND recipient=? ORDER BY rowid LIMIT 1')
+        .get(box, reset.sender, device)
+      if (head?.nonce !== reset.nonce) return 409
+      const deleted = db
+        .prepare('DELETE FROM queue WHERE box=? AND sender=? AND recipient=?')
+        .run(box, reset.sender, device)
+      changes.reset = Number(deleted.changes)
+    }
     if (vector) db.prepare('INSERT OR REPLACE INTO vectors VALUES(?,?,?,?)').run(box, device, proof, vector)
     if (ack) {
       const deleted = db
@@ -214,7 +225,10 @@ export function mailboxes(app: FastifyInstance, path: string, telemetry?: Teleme
 
   app.post(
     '/mailbox',
-    { bodyLimit: maxUpdate + 2 * 1024 * 1024, config: { rateLimit: { max: 600, timeWindow: '1 minute' } } },
+    {
+      bodyLimit: maxUpdate + maxDirectory + maxVector + 8192,
+      config: { rateLimit: { max: 600, timeWindow: '1 minute' } },
+    },
     async (req, reply) => {
       const parsed = body.safeParse(req.body)
       if (!parsed.success) return reply.code(400).send()

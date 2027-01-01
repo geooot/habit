@@ -1,3 +1,4 @@
+import { maxPairFrames } from '@habit/client/mail'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtemp, mkdir, writeFile, rm, utimes } from 'node:fs/promises'
@@ -198,7 +199,7 @@ test('pairing rejects malformed, binary, oversized and excess frames', async (t)
   const [a, b] = await pair(connect)
   a.send('A'.repeat(87))
   await receive(b)
-  for (let i = 0; i < 128; i++) {
+  for (let i = 0; i < maxPairFrames; i++) {
     a.send('B'.repeat(32))
     await receive(b)
   }

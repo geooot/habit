@@ -5,6 +5,7 @@ import {
   member,
   serveBackup,
   syncMailbox,
+  syncFailure,
   deliveryStatus,
   requireCapability,
   type Persist,
@@ -56,6 +57,7 @@ export async function listenForPeers(
   if (!member(current().profile).device.capabilities.includes('decrypt'))
     void recoveryListener(server, current().profile.deviceId)
   console.error('Listening as ' + current().profile.deviceId)
+  let failure: string | undefined
   let retry = 1000
   while (!signal.aborted) {
     const end = telemetry?.operation('sync')
@@ -67,10 +69,15 @@ export async function listenForPeers(
         persist,
         AbortSignal.any([signal, AbortSignal.timeout(25000)]),
       )
+      if (failure) console.error('Mailbox sync resumed.')
+      failure = undefined
       if (next !== before) console.log('Synchronized')
       end?.('success')
       retry = 1500
-    } catch {
+    } catch (error) {
+      const reason = syncFailure(error)
+      if (!signal.aborted && failure !== reason) console.error('Mailbox sync failed.', reason)
+      failure = reason
       end?.(signal.aborted ? 'cancelled' : 'error')
       if (!signal.aborted) telemetry?.retries.add(1, { operation: 'sync' })
       retry = Math.min(15000, retry * 2)

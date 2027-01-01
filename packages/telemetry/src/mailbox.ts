@@ -5,6 +5,7 @@ export type MailboxChanges = {
   acknowledgedAfterMs?: number
   expired?: number
   removed?: number
+  reset?: number
 }
 
 export function observeMailbox(
@@ -25,7 +26,7 @@ export function observeMailbox(
   meter.addBatchObservableCallback(observe, instruments)
 
   const events = meter.createCounter('habit.mailbox.packets')
-  for (const event of ['queued', 'acknowledged', 'expired', 'removed']) events.add(0, { event })
+  for (const event of ['queued', 'acknowledged', 'expired', 'removed', 'reset']) events.add(0, { event })
   const latency = meter.createHistogram('habit.mailbox.delivery.duration', {
     unit: 's',
     advice: {
@@ -33,10 +34,11 @@ export function observeMailbox(
     },
   })
   return {
-    committed({ queued, acknowledgedAfterMs, expired, removed }: MailboxChanges) {
+    committed({ queued, acknowledgedAfterMs, expired, removed, reset }: MailboxChanges) {
       if (queued) events.add(queued, { event: 'queued' })
       if (expired) events.add(expired, { event: 'expired' })
       if (removed) events.add(removed, { event: 'removed' })
+      if (reset) events.add(reset, { event: 'reset' })
       if (acknowledgedAfterMs !== undefined) {
         events.add(1, { event: 'acknowledged' })
         latency.record(Math.max(0, acknowledgedAfterMs) / 1000)

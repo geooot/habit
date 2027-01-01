@@ -294,7 +294,7 @@ export async function openPreview(onBlocked: () => void) {
   async function write(next: Installation) {
     const expected = generation
     const prepared = await prepare(key, next, expected + 1, { state: saved, head })
-    const tx = db.transaction(['profile', 'replica', 'updates'], 'readwrite')
+    const tx = db.transaction(['profile', 'replica', 'updates'], 'readwrite', { durability: 'strict' })
     const profiles = tx.objectStore('profile')
     const meta = tx.objectStore('replica')
     const [current, latest] = await Promise.all([profiles.get('home'), meta.get('head')])
