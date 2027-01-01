@@ -156,7 +156,13 @@
 .settings-list {
   padding-inline: 16px;
 }
-.settings-list button {
+.settings-list a {
+  display: flex;
+  align-items: center;
+  color: inherit;
+  text-decoration: none;
+}
+.settings-list :is(button, a) {
   width: 100%;
   min-height: 52px;
   text-align: left;
