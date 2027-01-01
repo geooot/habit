@@ -52,12 +52,7 @@ export function Introduction(props: {
               {goals().length
                 ? 'You can keep planning in chat or continue to Habit to see your goals.'
                 : 'Switch back to your chat to plan your goals.'}{' '}
-              <Show
-                when={!sync.current().automatic}
-                fallback={goals().length ? '' : 'Come back before access ends to see them here.'}
-              >
-                Automatic sync is off. Use Sync now in Settings before access ends.
-              </Show>
+              {goals().length ? '' : 'Come back before access ends to see them here.'}
             </p>
           </Show>
         </header>

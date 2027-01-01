@@ -181,7 +181,7 @@ test(
     const reopened = await open(true)
     await reopened.getByText('1 of 2', { exact: true }).waitFor()
     await reopened.getByText('1 of 1 · Done').waitFor()
-    await reopened.getByText(/6 local changes/).waitFor()
+    assert.equal(await reopened.getByText(/local changes/).count(), 0)
     assert.equal(await painting(reopened), firstPainting)
     await reopened.getByRole('button', { name: /January 6, 2027, 50% complete/ }).waitFor()
     await reopened.clock.setFixedTime(new Date('2027-01-07T00:05:00-08:00'))
@@ -789,38 +789,14 @@ test('sheets scale the visible background evenly below the status bar', async (t
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   assert.ok(await page.evaluate(() => window.scrollY > 0))
   await checkSheet('Import backup file')
-  await click('Storage peers')
-  const sheet = page.locator('dialog[open] > .storage-setup')
-  await sheet.evaluate(async (panel) => {
-    await Promise.all(panel.getAnimations().map((animation) => animation.finished))
-  })
-  const picker = sheet.getByLabel('Installation')
-  await picker.selectOption('nixos')
-  await picker.focus()
-  // A native picker can leave the visual viewport shorter by a toolbar
-  // even though the layout viewport still extends behind the home indicator.
-  await page.evaluate(() => {
-    Object.defineProperty(visualViewport!, 'height', { value: innerHeight - 62, configurable: true })
-    visualViewport!.dispatchEvent(new Event('resize'))
-  })
-  const bottom = () => sheet.evaluate((panel) => panel.getBoundingClientRect().bottom)
-  assert.equal(await bottom(), 844)
-  await sheet.getByText('Server and profile').click()
-  await sheet.getByLabel('Signaling server').focus()
-  await page.evaluate(() => visualViewport!.dispatchEvent(new Event('resize')))
-  assert.equal(await bottom(), 844)
-  await page.evaluate(() => {
-    Object.defineProperty(visualViewport!, 'height', { value: 510, configurable: true })
-    visualViewport!.dispatchEvent(new Event('resize'))
-  })
-  assert.equal(await bottom(), 510)
-  await picker.focus()
-  assert.equal(await bottom(), 844)
-  await sheet.locator('.backup-body').evaluate((el) => (el.scrollTop = el.scrollHeight))
-  await click('I have a code')
-  await sheet.getByLabel('Storage peer code').waitFor()
-  assert.equal(await sheet.locator('.backup-body').evaluate((el) => el.scrollTop), 0)
-  assert.equal(await bottom(), 844)
+  assert.equal(await page.getByText(/storage peer/i).count(), 0)
+  await click('Recovery key')
+  await page.locator('dialog[open]').waitFor()
+  assert.equal(await page.getByText(/storage peer|sync-only device/i).count(), 0)
+  await click('Close')
+  await page.locator('dialog[open]').waitFor({ state: 'hidden' })
+  assert.equal(await page.getByText('Device sync').count(), 0)
+  await checkSheet('Pair a device')
 })
 
 test('native focus and keyboard dismissal do not scroll or resize a sliding sheet', async (t) => {
@@ -1067,7 +1043,7 @@ test('an update refreshes open windows and keeps the new shell offline', { timeo
 })
 
 test(
-  'paired v4 storage migrates once, appends edits and leaves journal rows alone on settings changes',
+  'paired v4 storage migrates once, appends edits and resumes sync despite a saved opt-out',
   { timeout: 30000 },
   async (t) => {
     const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
@@ -1092,7 +1068,7 @@ test(
     const state = await initialize('paired', 'UTC', [goal.lastOperation!], 'Owner')
     const other = await enrollment('Tablet', 'edit')
     state.profile = await admit(state.profile, other.public, other.label, other.access)
-    state.automatic = false
+    const mailbox = page.waitForRequest((request) => new URL(request.url()).pathname === '/mailbox')
     await page.evaluate(
       async (state) => {
         const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, [
@@ -1129,7 +1105,7 @@ test(
           open.onerror = () => reject(open.error)
         })
       },
-      JSON.parse(JSON.stringify(state)),
+      JSON.parse(JSON.stringify({ ...state, automatic: false })),
     )
     const rows = () =>
       page.evaluate(
@@ -1160,14 +1136,10 @@ test(
     assert.equal(updated.length, 2)
     assert.equal(updated[0], original[0])
     await page.getByRole('button', { name: 'Settings' }).click()
-    await page.getByText('2 pending · Saved on this device').waitFor()
-    const toggle = page.getByRole('switch', { name: 'Automatic sync' })
-    await toggle.click()
-    await page.locator('input[role=switch]:checked:enabled').waitFor()
+    await mailbox
+    assert.equal(await page.getByRole('switch').count(), 0)
     await page.reload()
-    await page.getByRole('button', { name: 'Settings' }).click()
-    await page.getByText('2 pending · Saved on this device').waitFor()
-    assert.ok(await toggle.isChecked())
+    await page.getByText('This device', { exact: true }).waitFor()
     assert.deepEqual(await rows(), updated)
     await page.getByText('This device', { exact: true }).click()
     await page.getByText('Owner · ' + state.profile.deviceId).waitFor()

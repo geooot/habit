@@ -208,7 +208,6 @@ export function App(props: {
   const weekly = createMemo(() => view().weekly.filter((task) => !task.settled))
   const done = createMemo(() => [...view().daily, ...view().weekly].filter((task) => task.settled))
   const empty = () => !goals().length
-  const status = () => props.sync.status()
 
   // Compare consecutive views of the same day, including changes arriving via sync.
   // A rerender, tab switch or initial load should never celebrate an old check-in.
@@ -425,7 +424,6 @@ export function App(props: {
                     today={today()}
                     newGoal={build}
                     edit={(goal) => showForm({ edit: goal.goalId })}
-                    status={status()}
                   />
                 </Show>
                 <Show when={tab() === 'Progress'}>
@@ -485,7 +483,6 @@ export function App(props: {
                   <TaskList {...listProps} tasks={done()} />
                 </Show>
               </Show>
-              <p class="status">{status()}</p>
             </Calendar>
           </Show>
           <nav aria-label="Main" style={{ '--tab': tabs.indexOf(tab()) * 100 + '%' }}>

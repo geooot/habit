@@ -9,11 +9,11 @@ Connect both clients to the same signaling server. A desktop can use localhost w
 1. In a fresh second browser profile, choose **Sync or restore → Sync an existing setup**. If you already finished setup, choose **Settings → Connections → Pair a device → Join an existing account**. A profile with local edits cannot join another account.
 2. On the owner device, open **Settings → Connections → Pair a device → Scan QR code** and point the camera at the joining device. Camera images stay local. You can also type the device code and choose **Review device**.
 3. Check the requested access and compare the verification text on both displays. Approve on both devices only if the full text matches. The first sync starts immediately.
-4. Leave **Automatic sync** on. Habit checks the mailbox while open, after edits and when returning online. Once a sender has queued its changes it can close. Open the other device to pick them up.
+4. Habit automatically checks the mailbox while open, after edits and when returning online. Once a sender has queued its changes it can close. Open the other device to pick them up.
 
 When two devices edit the same record offline, Habit keeps the latest edit automatically. It compares the devices’ edit times in milliseconds. An exact tie goes to the account owner, then the lowest device ID in alphabetical order. Keep device clocks accurate. Separate check-ins still count independently, and a task that allows only one reading per window keeps one value.
 
-If automatic sync is off, tap **Sync now** beside a device in **Settings → Paired devices** to receive changes and send pending edits. **Sync now** checks which journal operations the selected device still needs and requests a fresh receipt. Selecting a storage peer also waits for that peer to confirm the backup.
+To sync immediately, choose **⋯ → Sync now** beside a device in **Settings → Paired devices** to receive changes and send pending edits. **Sync now** checks which journal operations the selected device still needs and requests a fresh receipt. Selecting a storage peer also waits for that peer to confirm the backup.
 
 If pairing reports a signaling error behind a TLS proxy, check that both addresses reach the same process and the proxy passes WebSocket upgrades on `/signal/`. Tailscale Serve preserves the hostname and port. Leave `ORIGIN` unset to support both localhost and Tailscale. Setting it to an HTTPS origin restricts browser connections to that exact origin.
 
@@ -39,9 +39,9 @@ The CLI uses Node's built-in SQLite support to hold a single-writer lock on an e
 pnpm habit storage --server http://127.0.0.1:8787 --label Homelab
 ```
 
-On the owner device, open **Settings → Connections → Storage peers**. Pick the installation type. Open **Server and profile** to change the signaling address or create a separate profile for another account. Use an HTTPS address that the storage machine can reach. Run the generated command on that machine. Wide terminals show a QR code alongside the device code. Choose **I have a code**, scan or type the code, then compare the verification text before approving in both places. The storage setup flow rejects requests for read or edit access.
+On the owner device, open **Settings → Connections → Pair a device**. Scan or enter the code. Verify the request says **Sync only** and compare the verification text before approving on both devices.
 
-The `storage` command pairs with sync-only access and starts serving immediately. Leave it running. It uses a separate profile at `~/.local/share/habit-storage`. Run `pnpm habit storage` again to resume that profile. Use `--dir` to select a different private folder. For a managed service follow the [NixOS guide](../nix/README.md). Once the peer is listening, choose **Check connection**, then **View recovery key** and save the key and full peer ID.
+The `storage` command pairs with sync-only access and starts serving immediately. Leave it running. It uses a separate profile at `~/.local/share/habit-storage`. Run `pnpm habit storage` again to resume that profile. Use `--dir` to select a different private folder. For a managed service follow the [NixOS guide](../nix/README.md). Once the peer is listening, open **Settings → Recovery key** and save the key and full peer ID.
 
 The storage peer is a separate process. After pairing it checks the same mailbox as the other devices. Recovery uses a live WebSocket relay on the Habit server.
 
@@ -60,7 +60,7 @@ pnpm habit storage status
 pnpm habit storage serve --all
 ```
 
-`storage pair` exits after pairing. `storage serve` serves the selected peer. With `--all`, the daemon watches for newly paired profiles, even when started empty. Changing your selection leaves running listeners alone. Use `storage status` while the daemon runs to read the saved peer ID, server and last successful sync. This reads the local snapshot. In Settings, use **Sync now** beside a peer to verify a new exchange.
+`storage pair` exits after pairing. `storage serve` serves the selected peer. With `--all`, the daemon watches for newly paired profiles, even when started empty. Changing your selection leaves running listeners alone. Use `storage status` while the daemon runs to read the saved peer ID, server and last successful sync. This reads the local snapshot. In Settings, use **⋯ → Sync now** beside a peer to verify a new exchange.
 
 The selection applies to storage, regular CLI and MCP commands. Named profiles keep separate role directories under `~/.local/share/habit/profiles/NAME/`. The built-in `default` keeps the original CLI, storage and MCP paths. An explicit `--dir` selects a separate registry with its own active selection and uses that exact directory for the legacy default store. Use the same directory for pairing and serving. Protect the entire directory, including each profile’s `local.key` and `profile.blob`.
 
@@ -90,7 +90,7 @@ Use a scheduled date for your own goal. Logging and reading work offline. The si
 
 - **File backup** — In Settings choose **Export backup** to download an unencrypted JSON file. Anyone with the file can read it. Any device with readable history can export its own copy offline. The file includes accepted goals, revisions, metrics, check-ins, corrections and undo history, including local work. It excludes pairing credentials, recovery keys and unmatched offline check-ins. Copy any unmatched readings from Settings before replacing your data.
 - **Storage backup** — Pair a [sync-only peer](#pair-the-cli-or-a-storage-peer) and run the updated CLI with `serve`. On the owner device, open **Recovery key**, save the key and full peer ID, then tap **Back up now**. Keep the Habit server address too. Existing owners need to complete this step once after updating. Subsequent syncs update the encrypted copy. Only the owner’s recovery key can unlock it.
-- **Restore** — Choose **Sync or restore** on first launch, or **Import backup file** or **Import from storage peer** in Settings. JSON files need no key. Older encrypted `.habit` files require the original exporting device’s recovery key. Storage recovery needs the owner’s key, the peer ID and an online peer reachable through the same signaling server. Check the date and counts before choosing **Replace and restore**. Changes missing from that backup cannot be restored.
+- **Restore** — Choose **Sync or restore** on first launch, or **Import backup file** in Settings to restore a file. Storage peer restore is available during first launch. JSON files need no key. Older encrypted `.habit` files require the original exporting device’s recovery key. Storage recovery needs the owner’s key, the peer ID and an online peer reachable through the same signaling server. Check the date and counts before choosing **Replace and restore**. Changes missing from that backup cannot be restored.
 
 Restoring replaces the local installation with a new account owned by this device. It never merges accounts or grants access to the old account. Pair other installations again using fresh profiles. If you use storage recovery, save the new owner’s key. Keep the original backups until you verify the restored data.
 

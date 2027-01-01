@@ -291,7 +291,7 @@ test('existing owners can enable recovery without adding another device or shari
   const [phone, storage] = await Promise.all([approve(a, original, ok, save), join(b, keys, ok, save)])
   const [server, client] = channels()
   const serving = serveBackup(
-    { profile: storage, peer: emptyPeer(), automatic: true, pending: [], lastSync: new Date().toISOString() },
+    { profile: storage, peer: emptyPeer(), pending: [], lastSync: new Date().toISOString() },
     server,
   )
   await assert.rejects(recoverBackup(storage.deviceId, newRecoveryKey(), client), /No recovery data/)

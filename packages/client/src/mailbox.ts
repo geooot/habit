@@ -16,7 +16,7 @@ export function syncFailure(error: unknown) {
     return 'Mailbox timed out. Check your connection.'
   if (error instanceof Error && error.message === 'Device lacks sync access to this account')
     return 'Sync access expired or was revoked. Check paired devices.'
-  return 'Sync failed. Check the connection and run a manual sync for details.'
+  return 'Sync failed. Check your connection and try again.'
 }
 
 export function deliveryStatus(state: Installation) {

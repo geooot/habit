@@ -17,7 +17,6 @@ export type Installation = {
   profile: Profile
   peer: PeerState
   pending: string[]
-  automatic: boolean
   lastSync?: string
   peerSync?: Record<string, string>
   mailbox?: {
@@ -44,7 +43,6 @@ export async function initialize(
     profile,
     peer: await addLocals(emptyPeer(), profile, operations),
     pending: operations.map((op) => op.id),
-    automatic: true,
   }
 }
 
@@ -104,9 +102,9 @@ export async function enroll(keys: Enrollment, link: Channel, review: Review, sa
     link,
     keys,
     review,
-    (profile) => save({ profile, peer: emptyPeer(), pending: [], automatic: true }),
+    (profile) => save({ profile, peer: emptyPeer(), pending: [] }),
     code,
   )
-  const state = { profile, peer: emptyPeer(), pending: [], automatic: true }
+  const state = { profile, peer: emptyPeer(), pending: [] }
   return state
 }

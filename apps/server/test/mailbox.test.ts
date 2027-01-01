@@ -49,7 +49,6 @@ async function addDevice(phone: Installation, temporary = false) {
     ),
     peer: emptyPeer(),
     pending: [],
-    automatic: true,
   }
   return agent
 }
@@ -522,7 +521,7 @@ test('an empty backup probe cannot confirm a rolled-back storage replica', async
     },
     phone.profile.directory!,
   )
-  const empty = { profile, peer: emptyPeer(), pending: [], automatic: true }
+  const empty = { profile, peer: emptyPeer(), pending: [] }
   phone = await syncMailbox(server.url, await edit(phone, 'one'), save, signal())
   await syncMailbox(server.url, empty, save, signal())
   phone = await syncMailbox(server.url, phone, save, signal())

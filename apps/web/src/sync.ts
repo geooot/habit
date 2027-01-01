@@ -28,7 +28,16 @@ import type { openPreview } from './storage'
 export async function createController(store: Awaited<ReturnType<typeof openPreview>>) {
   const [current, setCurrent] = createSignal(store.state)
   const [busy, setBusy] = createSignal('')
-  const [syncing, setSyncing] = createSignal<string>()
+  const [activeDevice, setActiveDevice] = createSignal<string>()
+  class SyncRequestError extends Error {}
+  const [notice, setNotice] = createSignal<{ id: string; text: string; error: boolean; mailbox: boolean }>()
+  const [expiryError, setExpiryError] = createSignal('')
+  let noticeTimer: number | undefined
+  function report(id: string, text: string, error = false, mailbox = false) {
+    clearTimeout(noticeTimer)
+    setNotice({ id, text, error, mailbox })
+    if (!error) noticeTimer = window.setTimeout(() => setNotice(undefined), 5000)
+  }
   const [message, setMessage] = createSignal('')
   const [code, setCode] = createSignal('')
   const [approval, setApproval] = createSignal<Parameters<Review>[0] & { approved?: boolean }>()
@@ -46,6 +55,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   function synced() {
     retry = 0
     setFailure('')
+    if (notice()?.mailbox) setNotice(undefined)
   }
   // Serialize durable commits only. No network operation can block a local edit.
   let writes = Promise.resolve()
@@ -57,7 +67,6 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     )
     return result
   }
-  const [localCount, setLocalCount] = createSignal(0)
   const paired = () => current().profile.members.length > 1
   const canJoin = () => !paired() && !current().peer.accountId
   let timer: number | undefined
@@ -65,7 +74,6 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     const view = await journal.project(next.peer, next.profile)
     store.scheduleCheckpoint()
     snapshot = view.snapshot
-    setLocalCount(view.operations.length)
     setUnreadable(view.unreadable)
     setUnmatched(view.unmatched)
     setCurrent(next)
@@ -94,9 +102,10 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
           }
         }
       })
+      setExpiryError('')
       scheduleExpiry()
     } catch {
-      setMessage('Could not revoke expired access. Reopen Habit to retry.')
+      setExpiryError('Could not revoke expired access. Reopen Habit to retry.')
       clearTimeout(expiryTimer)
       expiryTimer = window.setTimeout(expire, 30000)
     }
@@ -116,27 +125,6 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
   }
   function persist(next: Installation, base: Installation) {
     return enqueue(() => commit(next, base))
-  }
-  function status() {
-    const active = current()
-    if (unmatched().length) return 'Offline check-ins need attention in Settings'
-    if (unreadable()) return 'Some updates could not be verified'
-    if (!paired())
-      return 'This device only · ' + localCount() + ' local ' + (localCount() === 1 ? 'change' : 'changes')
-    if (failure())
-      return failure() + (active.pending.length ? ' · ' + active.pending.length + ' pending' : '')
-    if (active.pending.length) return active.pending.length + ' pending · Saved on this device'
-    if (active.mailbox?.waiting.length) return 'Encrypted changes queued for delivery'
-    if (!active.lastSync) return 'Saved on this device'
-    return (
-      'Last synced ' +
-      new Date(active.lastSync).toLocaleString(undefined, {
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-      })
-    )
   }
   function save(next: Snapshot) {
     return enqueue(() => saveLocal(next))
@@ -174,25 +162,31 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
         resolve(value)
       }
     })
-  async function run(action: string, task: (signal: AbortSignal) => Promise<string>) {
+  async function run(action: string, task: (signal: AbortSignal) => Promise<string>, id?: string) {
     if (controller) return
     background?.abort()
     controller = new AbortController()
+    setNotice(undefined)
+    setActiveDevice(id)
     setBusy(action)
     setMessage('')
     try {
       await writes
-      setMessage(await task(controller.signal))
+      const result = await task(controller.signal)
+      setMessage(result)
+      if (id) report(id, result)
       return true
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Connection failed. Try again.')
+      const reason = error instanceof Error ? error.message : 'Connection failed. Try again.'
+      setMessage(reason)
+      if (id && !controller.signal.aborted) report(id, reason, true, error instanceof SyncRequestError)
       return false
     } finally {
       decision?.(false)
       setApproval(undefined)
       setCode('')
       setBusy('')
-      setSyncing(undefined)
+      setActiveDevice(undefined)
       controller = undefined
       schedule()
     }
@@ -219,7 +213,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
       base = next
     }
   }
-  async function pair(input: string, storageOnly = false, agentOnly = false) {
+  async function pair(input: string, agentOnly = false) {
     let paired: Member | undefined
     const success = await run('Pairing', async (signal) => {
       const commit = writer()
@@ -227,20 +221,11 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
       const review: Review = (details) => {
         if (agentOnly && (details.kind !== 'agent' || details.access === 'sync'))
           throw new Error('Use a temporary agent pairing code.')
-        if (storageOnly && details.access !== 'sync')
-          throw new Error('This code requests access to your habits. Use a sync-only storage code.')
         return confirm(details)
       }
-      // Owners created before recovery support need a signed recovery package
-      // in the directory the peer receives during the initial exchange.
-      const prepared =
-        storageOnly && !owner.profile.recoveryKey
-          ? { ...owner, profile: await enableRecovery(owner.profile, store.recoveryKey) }
-          : owner
-
       await withChannel(input.trim(), true, signal, async (link) => {
         const joined = await sponsor(
-          prepared,
+          owner,
           link,
           review,
           async (next) => {
@@ -252,7 +237,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
         paired = joined.profile.members.at(-1)
       })
       synced()
-      return 'Device paired and synced'
+      return ''
     })
     return success ? paired : undefined
   }
@@ -277,31 +262,42 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     })
   }
   function sync(id: string) {
-    return run('Syncing', async (signal) => {
-      if (!paired()) throw new Error('Pair a device first.')
-      setSyncing(id)
-      const profile = state.profile
-      const peer = member(profile, id).device
-      requireCapability(peer, profile.accountId, 'sync')
-      const timeout = AbortSignal.any([signal, AbortSignal.timeout(20000)])
-      let next = await syncMailbox(server, state, writer(), timeout, peer.deviceId)
-      synced()
-      // Back up now and Check connection must wait for the storage device
-      // itself to commit. Queue acceptance alone cannot promise a backup.
-      if (!peer.capabilities.includes('decrypt')) {
-        while (next.mailbox?.waiting.includes(peer.deviceId)) {
-          if (timeout.aborted) throw new Error('Backup queued. The storage peer has not confirmed receipt.')
-          await new Promise((resolve) => setTimeout(resolve, 400))
-          next = await syncMailbox(server, state, writer(), timeout)
+    return run(
+      'Syncing',
+      async (signal) => {
+        if (!paired()) throw new Error('Pair a device first.')
+        const profile = state.profile
+        const peer = member(profile, id).device
+        requireCapability(peer, profile.accountId, 'sync')
+        const timeout = AbortSignal.any([signal, AbortSignal.timeout(20000)])
+        async function exchange(target?: string) {
+          try {
+            return await syncMailbox(server, state, writer(), timeout, target)
+          } catch (error) {
+            if (error instanceof ConcurrentEdit || signal.aborted) throw error
+            throw new SyncRequestError(syncFailure(error))
+          }
         }
-        return 'Synced with device'
-      }
-      return next.mailbox?.waiting.length ? 'Queued for delivery' : 'Up to date'
-    })
+        let next = await exchange(peer.deviceId)
+        synced()
+        // Manual storage sync must wait for the storage device
+        // itself to commit. Queue acceptance alone cannot promise a backup.
+        if (!peer.capabilities.includes('decrypt')) {
+          while (next.mailbox?.waiting.includes(peer.deviceId)) {
+            if (timeout.aborted) throw new Error('Backup queued. The storage peer has not confirmed receipt.')
+            await new Promise((resolve) => setTimeout(resolve, 400))
+            next = await exchange()
+          }
+          return 'Synced with device'
+        }
+        return next.mailbox?.waiting.includes(id) ? 'Queued for delivery' : 'Up to date'
+      },
+      id,
+    )
   }
   function schedule(ms = 75) {
     clearTimeout(timer)
-    if (!paired() || !state.automatic || !navigator.onLine || document.hidden || controller) return
+    if (!paired() || !navigator.onLine || document.hidden || controller) return
     if (
       state.mailbox?.revision === state.profile.revision &&
       !state.profile.members.some(
@@ -312,8 +308,7 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     timer = window.setTimeout(checkInbox, ms)
   }
   async function checkInbox() {
-    if (!paired() || !state.automatic || !navigator.onLine || document.hidden || controller || background)
-      return
+    if (!paired() || !navigator.onLine || document.hidden || controller || background) return
     const task = new AbortController()
     background = task
     const before = state
@@ -396,16 +391,20 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
     introduction: store.introduction,
     remember: store.remember,
     save,
-    status,
+    failure: () => {
+      const row = notice()
+      return row?.mailbox && row.text === failure() ? '' : failure()
+    },
     current,
     busy,
-    syncing,
+    activeDevice,
+    notice,
+    expiryError,
     message,
     approval,
     code,
     unreadable,
     unmatched,
-    localCount,
     paired,
     canJoin,
     subscribe(fn: (value: Snapshot) => void) {
@@ -425,24 +424,21 @@ export async function createController(store: Awaited<ReturnType<typeof openPrev
       decision?.(false)
     },
     revoke(id: string) {
-      return run('Revoking', async (signal) => {
-        const base = state
-        await persist(await removeDevice(base, id), base)
-        try {
-          await syncMailbox(server, state, writer(), AbortSignal.any([signal, AbortSignal.timeout(10000)]))
-          synced()
-          return 'Device revoked'
-        } catch {
-          return 'Device revoked here. Sync to distribute the change.'
-        }
-      })
-    },
-    automatic(value: boolean) {
-      return run('Saving', async () => {
-        await persist({ ...state, automatic: value }, state)
-        if (value) schedule()
-        return ''
-      })
+      return run(
+        'Revoking',
+        async (signal) => {
+          const base = state
+          await persist(await removeDevice(base, id), base)
+          try {
+            await syncMailbox(server, state, writer(), AbortSignal.any([signal, AbortSignal.timeout(10000)]))
+            synced()
+            return 'Device revoked'
+          } catch {
+            throw new Error('Device revoked here. Sync to distribute the change.')
+          }
+        },
+        id,
+      )
     },
   }
 }
