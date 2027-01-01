@@ -9,7 +9,6 @@ export function Goals(props: {
   today: string
   newGoal: () => void
   edit: (goal: GoalRevision) => void
-  status: string
 }) {
   return (
     <main>
@@ -86,7 +85,6 @@ export function Goals(props: {
             }}
           </For>
         </Show>
-        <p class="status">{props.status}</p>
       </div>
     </main>
   )

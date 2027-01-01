@@ -927,12 +927,6 @@ dialog[open]:has(:is(input, textarea):focus) {
   display: grid;
   place-items: center;
 }
-.status {
-  color: var(--sub);
-  font-size: 12px;
-  text-align: center;
-  margin: 20px 0;
-}
 .welcome {
   display: grid;
   justify-items: center;
@@ -1311,7 +1305,6 @@ footer button,
   }
   .goals-empty,
   main > .pad > .message,
-  main > .pad > .status,
   .goal-preview,
   .form > h1,
   footer [role='alert'],

@@ -1,7 +1,6 @@
 import { HomeScreen } from './HomeScreen'
 import { PairDevice } from './PairDevice'
-import { StorageSetup } from './StorageSetup'
-import { Backups, BackupSheet } from './Backups'
+import { Backups } from './Backups'
 import { AgentPanel, deviceAccess, disconnectAgent } from './AgentPanel'
 import { createSignal, For, onSettled, Show } from 'solid-js'
 import type { Member } from '@habit/client'
@@ -50,7 +49,7 @@ export function ConnectionSheet(props: {
           <Show when={props.pairing} fallback={<AgentPanel sync={sync} setup={props.setup} />}>
             <Show
               when={!sync.approval() && sync.busy() !== 'Waiting for owner'}
-              fallback={<SyncActivity sync={sync} inSheet />}
+              fallback={<SyncActivity sync={sync} />}
             >
               <PairDevice
                 sync={sync}
@@ -71,13 +70,40 @@ export function ConnectionSheet(props: {
 
 export function Settings(props: { sync: SyncController }) {
   const sync = props.sync
-  const [setup, setSetup] = createSignal<'storage' | 'key' | 'pair' | 'agent'>()
+  const [setup, setSetup] = createSignal<'pair' | 'agent'>()
   const profile = () => sync.current()?.profile
   const owner = () => profile()?.ownerId === profile()?.deviceId
   const others = () =>
     profile()?.members.filter((m) => !m.device.revokedAt && m.device.deviceId !== profile()?.deviceId) ?? []
-  const group = (read: boolean) => others().filter((m) => m.device.capabilities.includes('decrypt') === read)
+  function feedback(id?: string) {
+    return (
+      <Show when={sync.notice()}>
+        {(notice) => (
+          <Show
+            when={
+              id
+                ? notice().id === id && notice().error
+                : !others().some((m) => m.device.deviceId === notice().id)
+            }
+          >
+            <p class="sync-message" role={notice().error ? 'alert' : 'status'}>
+              {notice().text}
+            </p>
+          </Show>
+        )}
+      </Show>
+    )
+  }
   function row(m: Member) {
+    const menuId = 'device-actions-' + m.device.deviceId
+    let menu!: HTMLDivElement
+    const active = () => sync.activeDevice() === m.device.deviceId
+    const syncing = () => active() && sync.busy() === 'Syncing'
+    const waiting = () => sync.current()?.mailbox?.waiting.includes(m.device.deviceId)
+    const result = () => {
+      const notice = sync.notice()
+      return notice?.id === m.device.deviceId && !notice.error ? notice.text : undefined
+    }
     const lastSync = () => sync.current()?.peerSync?.[m.device.deviceId]
     const canRead = m.device.capabilities.includes('decrypt')
     return (
@@ -91,42 +117,78 @@ export function Settings(props: { sync: SyncController }) {
                 {new Date(m.device.expiresAt!).toLocaleString()}
               </small>
             </Show>
-            <Show when={sync.current()?.mailbox?.waiting.includes(m.device.deviceId)}>
-              <small>Awaiting receipt</small>
+            <Show when={syncing() || (waiting() && sync.notice()?.id !== m.device.deviceId)}>
+              <small role="status">{syncing() ? 'Syncing…' : 'Awaiting receipt'}</small>
             </Show>
             <small>{deviceAccess(m)}</small>
-            <Show when={!canRead || lastSync()}>
-              <small>
-                {lastSync() ? 'Last sync ' + new Date(lastSync()!).toLocaleString() : 'No recorded sync'}
+            <Show when={result() || !canRead || lastSync()}>
+              <small role="status">
+                {result() ??
+                  (lastSync() ? 'Last sync ' + new Date(lastSync()!).toLocaleString() : 'No recorded sync')}
               </small>
             </Show>
+            <small>{m.device.deviceId.slice(0, 8)}</small>
           </div>
-          <button class="link" disabled={!!sync.busy()} onClick={() => void sync.sync(m.device.deviceId)}>
-            {sync.syncing() === m.device.deviceId ? 'Syncing…' : 'Sync now'}
+          <button
+            class="device-options"
+            aria-label={'Actions for ' + m.label}
+            popovertarget={menuId}
+            disabled={!!sync.busy() && !syncing()}
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect()
+              menu.style.right = document.documentElement.clientWidth - rect.right + 'px'
+              const above = rect.bottom + 112 > window.innerHeight && rect.top > 112
+              menu.style.top = window.scrollY + (above ? rect.top - 4 : rect.bottom + 4) + 'px'
+              menu.style.transform = above ? 'translateY(-100%)' : ''
+            }}
+          >
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <circle cx="5" cy="12" r="2" />
+              <circle cx="12" cy="12" r="2" />
+              <circle cx="19" cy="12" r="2" />
+            </svg>
           </button>
-        </div>
-        <div class="split">
-          <small>{m.device.deviceId.slice(0, 8)}</small>
-          <Show when={owner()}>
+          <div
+            id={menuId}
+            ref={(el) => {
+              menu = el
+            }}
+            popover="auto"
+            class="device-menu"
+          >
             <button
-              class="link remove"
-              disabled={!!sync.busy()}
+              disabled={!!sync.busy() && !syncing()}
               onClick={() => {
-                if (m.device.kind === 'agent') return void disconnectAgent(sync, m)
-                if (
-                  confirm(
-                    'Revoke ' +
-                      m.label +
-                      '? Existing copies cannot be erased. Sync the remaining devices to apply this change.',
-                  )
-                )
-                  void sync.revoke(m.device.deviceId)
+                menu.hidePopover()
+                if (syncing()) sync.cancel()
+                else void sync.sync(m.device.deviceId)
               }}
             >
-              Revoke
+              {syncing() ? 'Cancel sync' : 'Sync now'}
             </button>
-          </Show>
+            <Show when={owner()}>
+              <button
+                class="remove"
+                disabled={!!sync.busy()}
+                onClick={() => {
+                  menu.hidePopover()
+                  if (m.device.kind === 'agent') return void disconnectAgent(sync, m)
+                  if (
+                    confirm(
+                      'Revoke ' +
+                        m.label +
+                        '? Existing copies cannot be erased. Sync the remaining devices to apply this change.',
+                    )
+                  )
+                    void sync.revoke(m.device.deviceId)
+                }}
+              >
+                {active() && sync.busy() === 'Revoking' ? 'Revoking…' : 'Revoke'}
+              </button>
+            </Show>
+          </div>
         </div>
+        {feedback(m.device.deviceId)}
       </div>
     )
   }
@@ -138,64 +200,13 @@ export function Settings(props: { sync: SyncController }) {
       <div class="pad panes settings-layout">
         <div>
           <HomeScreen settings />
-          <section>
-            <h2>Device sync</h2>
-            <div class="block box sync-status">
-              <div>
-                <strong>{sync.status()}</strong>
-                <small>{sync.paired() ? 'End-to-end encrypted' : 'Encrypted locally on this device'}</small>
-              </div>
-              <Show when={sync.paired()}>
-                <label class="split">
-                  Automatic sync
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    checked={!!sync.current()?.automatic}
-                    disabled={!!sync.busy()}
-                    onChange={(e) => void sync.automatic(e.currentTarget.checked)}
-                  />
-                </label>
-                <small>
-                  {sync.current().automatic
-                    ? 'Habit syncs while open and when you return.'
-                    : 'Use Sync now beside a paired device to share changes.'}
-                </small>
-              </Show>
-            </div>
-            <Show when={setup() !== 'storage' && setup() !== 'pair' && setup() !== 'agent'}>
-              <SyncActivity sync={sync} />
-            </Show>
-            <Show when={sync.unmatched().length}>
-              <details class="sync-message">
-                <summary>View unmatched offline check-ins</summary>
-                <p>
-                  These check-ins used different goal rules for the same period. They remain on this device
-                  but are excluded from progress and backups. Copy the details before replacing your data.
-                </p>
-                <For each={sync.unmatched()}>
-                  {(entry) => <p style="overflow-wrap:anywhere">{JSON.stringify(entry)}</p>}
-                </For>
-              </details>
-            </Show>
-            <Show when={sync.unreadable()}>
-              <p role="alert" class="sync-message">
-                {sync.unreadable()} updates could not be verified and are excluded from progress.
-              </p>
-            </Show>
-          </section>
-          <section>
-            <h2>Connections</h2>
-            <div class="block settings-list">
-              <Show when={owner()}>
+          <Show when={owner()}>
+            <section>
+              <h2>Connections</h2>
+              <div class="block settings-list">
                 <button disabled={!!sync.busy()} onClick={() => setSetup('pair')}>
                   Pair a device <Icon name="next" size={18} />
                 </button>
-              </Show>
-              <button disabled={!!sync.busy()} onClick={() => setSetup('storage')}>
-                Storage peers <Icon name="next" size={18} />
-              </button>
-              <Show when={owner()}>
                 <button disabled={!!sync.busy()} onClick={() => setSetup('agent')}>
                   Agent access
                   <Show when={sync.agents().length}>
@@ -203,14 +214,9 @@ export function Settings(props: { sync: SyncController }) {
                   </Show>
                   <Icon name="next" size={18} />
                 </button>
-              </Show>
-            </div>
-            <Show when={group(false).length}>
-              <div class="block box">
-                <For each={group(false)}>{row}</For>
               </div>
-            </Show>
-          </section>
+            </section>
+          </Show>
           <Show when={profile()}>
             {(p) => (
               <section>
@@ -222,7 +228,36 @@ export function Settings(props: { sync: SyncController }) {
                       {owner() ? 'Owner' : 'Can edit goals and entries'} · {p().deviceId}
                     </small>
                   </details>
-                  <For each={group(true)}>{row}</For>
+                  <For each={others()}>{row}</For>
+                  {feedback()}
+                  <Show when={sync.expiryError()}>
+                    <p role="alert" class="sync-message">
+                      {sync.expiryError()}
+                    </p>
+                  </Show>
+                  <Show when={sync.failure()}>
+                    <p role="alert" class="sync-message">
+                      {sync.failure()}
+                    </p>
+                  </Show>
+                  <Show when={sync.unmatched().length}>
+                    <details class="sync-message">
+                      <summary>View unmatched offline check-ins</summary>
+                      <p>
+                        These check-ins used different goal rules for the same period. They remain on this
+                        device but are excluded from progress and backups. Copy the details before replacing
+                        your data.
+                      </p>
+                      <For each={sync.unmatched()}>
+                        {(entry) => <p style="overflow-wrap:anywhere">{JSON.stringify(entry)}</p>}
+                      </For>
+                    </details>
+                  </Show>
+                  <Show when={sync.unreadable()}>
+                    <p role="alert" class="sync-message">
+                      {sync.unreadable()} updates could not be verified and are excluded from progress.
+                    </p>
+                  </Show>
                 </div>
               </section>
             )}
@@ -238,14 +273,8 @@ export function Settings(props: { sync: SyncController }) {
           </p>
         </div>
       </div>
-      <Show when={setup() === 'pair' || setup() === 'agent'}>
+      <Show when={setup()}>
         <ConnectionSheet sync={sync} pairing={setup() === 'pair'} close={() => setSetup(undefined)} />
-      </Show>
-      <Show when={setup() === 'storage'}>
-        <StorageSetup sync={sync} close={(key) => setSetup(key ? 'key' : undefined)} />
-      </Show>
-      <Show when={setup() === 'key'}>
-        <BackupSheet sync={sync} initial="key" close={() => setSetup(undefined)} />
       </Show>
     </main>
   )

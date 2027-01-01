@@ -101,9 +101,9 @@ report back when they open Habit, or wait for a receipt to keep planning.
 - When wrapping up or if access is nearly over, run sync --owner again.
   If still awaiting the owner, give one gentle reminder with the actual
   deadline, e.g. "When you get a chance, open Habit before [time] so it
-  can pick up your changes." Skip the reminder if delivery is confirmed. If the
-  user has turned off automatic sync or asks to sync immediately, they can
-  tap Sync now beside the agent under Settings > Paired devices.
+  can pick up your changes." Skip the reminder if delivery is confirmed. To sync
+  immediately, the user can
+  choose Sync now from the three-dot menu beside the agent under Settings > Paired devices.
 
 ## Goal and check-in details
 

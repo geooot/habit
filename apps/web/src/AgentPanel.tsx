@@ -33,7 +33,11 @@ function localTime(value: string) {
 
 function AgentSessions(props: { sync: SyncController; setup?: boolean; add: () => void }) {
   const sync = props.sync
-  const [notice, setNotice] = createSignal('')
+  const [disconnected, setDisconnected] = createSignal<string>()
+  const notice = () => {
+    const result = sync.notice()
+    return result && result.id === disconnected() ? result.text : undefined
+  }
   return (
     <div class="agent-sessions">
       <Show
@@ -59,7 +63,7 @@ function AgentSessions(props: { sync: SyncController; setup?: boolean; add: () =
                       disabled={!!sync.busy()}
                       onClick={async () => {
                         const revoked = await disconnectAgent(sync, agent)
-                        if (revoked !== undefined) setNotice(sync.message())
+                        if (revoked !== undefined) setDisconnected(agent.device.deviceId)
                       }}
                     >
                       Disconnect
@@ -85,11 +89,7 @@ function AgentSessions(props: { sync: SyncController; setup?: boolean; add: () =
           }}
         </For>
         <Show when={!props.setup}>
-          <p class="sub">
-            {sync.current().automatic
-              ? 'Habit syncs automatically when you return while access is active.'
-              : 'Automatic sync is off. Use Sync now beside your agent in Paired devices.'}
-          </p>
+          <p class="sub">Habit syncs automatically when you return while access is active.</p>
         </Show>
       </Show>
       <Show when={notice()}>
@@ -128,7 +128,7 @@ export function AgentPanel(props: { sync: SyncController; setup?: boolean }) {
     }
   }
   return (
-    <Show when={sync.busy() !== 'Pairing'} fallback={<SyncActivity sync={sync} inSheet />}>
+    <Show when={sync.busy() !== 'Pairing'} fallback={<SyncActivity sync={sync} />}>
       <Show
         when={view() !== 'sessions'}
         fallback={

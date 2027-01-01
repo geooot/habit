@@ -69,11 +69,21 @@ test('failed background posts back off despite nonce writes and clear the warnin
   for (const ms of [5000, 10000, 20000, 40000, 60000, 60000]) {
     await run()
     assert.equal(delay, ms)
-    assert.match(controller.status(), /Mailbox full.*1 pending/)
+    assert.match(controller.failure(), /Mailbox full/)
+    assert.equal(controller.current().pending.length, 1)
     assert.ok(saved.at(-1)?.mailbox?.posting)
   }
+  assert.equal(await controller.sync(keys.public.deviceId), false)
+  assert.equal(controller.notice()?.id, keys.public.deviceId)
+  assert.match(controller.notice()!.text, /Mailbox full/)
+  assert.equal(controller.failure(), '')
+  await run()
+  assert.equal(controller.failure(), '')
+  assert.match(controller.notice()!.text, /Mailbox full/)
   full = false
   await run()
   assert.equal(delay, 1500)
-  assert.match(controller.status(), /queued for delivery/)
+  assert.equal(controller.notice(), undefined)
+  assert.equal(controller.failure(), '')
+  assert.ok(controller.current().mailbox?.waiting.length)
 })

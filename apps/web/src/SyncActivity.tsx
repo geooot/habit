@@ -9,7 +9,7 @@ const access = {
   edit: 'Can read your full history, edit goals and log entries.',
 }
 
-export function SyncActivity(props: { sync: SyncController; inSheet?: boolean }) {
+export function SyncActivity(props: { sync: SyncController }) {
   const sync = props.sync
   let duration: HTMLSelectElement | undefined
   return (
@@ -69,11 +69,6 @@ export function SyncActivity(props: { sync: SyncController; inSheet?: boolean })
                 </button>
               </>
             )}
-          </Show>
-          <Show when={!props.inSheet && ['Syncing', 'Pairing', 'Waiting for owner'].includes(sync.busy())}>
-            <button class="link" onClick={sync.cancel}>
-              Cancel
-            </button>
           </Show>
         </div>
       </Show>

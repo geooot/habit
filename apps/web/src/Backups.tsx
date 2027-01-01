@@ -22,7 +22,7 @@ export function Backups(props: { sync: SyncController }) {
     <>
       <h2>Backup & recovery</h2>
       <div class="block settings-list">
-        <For each={['key', 'export', 'file', 'peer', 'reset'] as const}>
+        <For each={['key', 'export', 'file', 'reset'] as const}>
           {(item) => (
             <button class={item === 'reset' ? 'remove' : ''} onClick={() => setAction(item)}>
               {titles[item]}
@@ -180,7 +180,7 @@ export function BackupSheet(props: {
             </button>
           </Show>
           <Show when={action() === 'pair'}>
-            <SyncActivity sync={sync} inSheet />
+            <SyncActivity sync={sync} />
             <Show when={!sync.busy()}>
               <Show
                 when={sync.paired()}
@@ -200,7 +200,9 @@ export function BackupSheet(props: {
             </Show>
           </Show>
           <Show when={action() === 'key'}>
-            <p>Save this key in your password manager for storage recovery or older encrypted backups.</p>
+            <p>
+              Save this key in your password manager. It unlocks older encrypted backups from this device.
+            </p>
             <Show when={key()}>
               <div class="backup-secret">
                 <strong>Recovery key</strong>
@@ -210,46 +212,36 @@ export function BackupSheet(props: {
                 </button>
               </div>
             </Show>
-            <Show
-              when={owner()}
-              fallback={
-                <p>
-                  This key opens older encrypted files from this device. Only the owner can provide the
-                  storage recovery key.
-                </p>
-              }
-            >
-              <h3>Storage peers</h3>
-              <Show when={storage().length} fallback={<p>Pair a sync-only device to add online recovery.</p>}>
-                <p>
-                  Save a peer ID with your key. Sync with the peer after enabling recovery. To restore, open
-                  Habit on the same signaling server.
-                </p>
-                <For each={storage()}>
-                  {(m) => (
-                    <div class="backup-secret">
-                      <strong>{m.label}</strong>
-                      <code aria-label="Storage peer ID">{m.device.deviceId}</code>
-                      <button class="link" onClick={() => void copy(m.device.deviceId, 'Peer ID')}>
-                        Copy peer ID
-                      </button>
-                      <button
-                        class="ghost"
-                        disabled={!!sync.busy() || working()}
-                        onClick={() => {
-                          setSending(m.device.deviceId)
-                          void sync.sync(m.device.deviceId)
-                        }}
-                      >
-                        Back up now
-                      </button>
-                      <Show when={sending() === m.device.deviceId}>
-                        <p role="status">{sync.busy() || sync.message()}</p>
-                      </Show>
-                    </div>
-                  )}
-                </For>
-              </Show>
+            <Show when={owner() && storage().length}>
+              <h3>Backup devices</h3>
+              <p>
+                Save the device ID with your key, then back up now. To restore, open Habit on the same
+                signaling server.
+              </p>
+              <For each={storage()}>
+                {(m) => (
+                  <div class="backup-secret">
+                    <strong>{m.label}</strong>
+                    <code aria-label="Backup device ID">{m.device.deviceId}</code>
+                    <button class="link" onClick={() => void copy(m.device.deviceId, 'Device ID')}>
+                      Copy device ID
+                    </button>
+                    <button
+                      class="ghost"
+                      disabled={!!sync.busy() || working()}
+                      onClick={() => {
+                        setSending(m.device.deviceId)
+                        void sync.sync(m.device.deviceId)
+                      }}
+                    >
+                      Back up now
+                    </button>
+                    <Show when={sending() === m.device.deviceId}>
+                      <p role="status">{sync.busy() || sync.message()}</p>
+                    </Show>
+                  </div>
+                )}
+              </For>
             </Show>
           </Show>
           <Show when={action() === 'export'}>

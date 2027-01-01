@@ -27,7 +27,7 @@ function location(accountId: string, sequence: number) {
   return 'journal/' + accountId + '/' + sequence
 }
 
-type Head = Pick<Installation, 'automatic' | 'lastSync' | 'peerSync' | 'mailbox'> & {
+type Head = Pick<Installation, 'lastSync' | 'peerSync' | 'mailbox'> & {
   count: number
   pendingCount: number
   identity: number
@@ -52,7 +52,7 @@ async function prepare(
     head: Head
   },
 ) {
-  const { profile, peer, pending, automatic, lastSync, peerSync, mailbox } = state
+  const { profile, peer, pending, lastSync, peerSync, mailbox } = state
   const changed = profile !== previous?.state.profile
   const identity = changed ? generation : previous.head.identity
   const account = profile.accountId
@@ -61,7 +61,7 @@ async function prepare(
   // removes a prefix, so only its length needs to change on disk.
   const added = pending.slice(previous?.state.pending.length ?? 0)
   const count = (previous?.head.count ?? 0) + (update || added.length ? 1 : 0)
-  const head: Head = { count, identity, pendingCount: pending.length, automatic, lastSync, peerSync, mailbox }
+  const head: Head = { count, identity, pendingCount: pending.length, lastSync, peerSync, mailbox }
   const [data, credentials, chunk] = await Promise.all([
     seal(key, 'head/' + generation, head),
     changed ? seal(key, 'identity/' + identity, profile) : undefined,
@@ -131,8 +131,8 @@ async function readState(db: IDBPDatabase<Preview>, journal: PeerJournal) {
       const peer = prefix
         ? await journal.resume(profile, prefix.journal, updates)
         : restorePeer(profile.accountId, updates)
-      const { automatic, lastSync, peerSync, mailbox } = head
-      const state: Installation = { profile, peer, pending, automatic, lastSync, peerSync, mailbox }
+      const { lastSync, peerSync, mailbox } = head
+      const state: Installation = { profile, peer, pending, lastSync, peerSync, mailbox }
       return {
         key: local,
         home,

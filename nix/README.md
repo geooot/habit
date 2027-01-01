@@ -55,7 +55,7 @@ sudo -u habit-peer /run/current-system/sw/bin/habit --dir /var/lib/habit-peer \
   storage pair --server https://habit.example --label Homelab
 ```
 
-On the owner device, open **Settings → Connections → Storage peers → I have a code**. Compare the verification text and approve on both devices. Wait for the terminal command to exit, then choose **Check connection**. To add another independent account, run
+On the owner device, open **Settings → Connections → Pair a device**. Enter the code and verify the request says **Sync only**. Compare the verification text and approve on both devices. Wait for the terminal command to exit, then choose **⋯ → Sync now** next to the paired device. To add another independent account, run
 
 ```sh
 sudo -u habit-peer habit --dir /var/lib/habit-peer profile create family

@@ -11,9 +11,14 @@ import { mkdir, mkdtemp, rm, readFile, rename, stat, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { chromium, type Page } from 'playwright-core'
+import { chromium, type Locator, type Page } from 'playwright-core'
 import { listen } from '../../server/src/server.ts'
 import { openStore, readStore } from '../src/store.ts'
+
+async function deviceAction(row: Locator, action: string) {
+  await row.getByRole('button', { name: /^Actions for / }).click()
+  await row.getByRole('button', { name: action, exact: true }).click()
+}
 
 test(
   'offline web check-in survives a restart on the sync-only peer and reaches a separate CLI',
@@ -96,64 +101,28 @@ test(
       cli.child.stdin.write('yes\n')
       await button('Match and approve').click()
       assert.match(await cli.result(), /Paired and synchronized/)
-      await page.getByText('Device paired and synced').waitFor()
+      await page.getByRole('dialog').waitFor({ state: 'hidden' })
+      await page.locator('.device-row').getByText(name, { exact: true }).waitFor()
     }
     try {
-      await button('Storage peers').click()
+      await button('Pair a device').click()
       const setup = page.getByRole('dialog')
-      const cmd = setup.locator('code[aria-label="Setup command"]')
-      assert.equal(await cmd.innerText(), "pnpm habit storage --server '" + server.url + "'")
-      await setup.getByText('Server and profile').click()
-      const address = setup.getByLabel('Signaling server')
-      await address.fill('http://unsafe.example')
-      assert.equal(await setup.getByText('Copy command').count(), 0)
-      await address.fill('https://habit.example/')
-      assert.match(await cmd.innerText(), /--server 'https:\/\/habit.example'$/)
-      await address.fill(server.url)
-      await setup.getByLabel('Installation').selectOption('nixos')
-      assert.match(await cmd.innerText(), /habit-peer .*--profile default storage pair/)
-      const profileName = setup.getByLabel('Profile name')
-      for (const invalid of ['default', 'hosted', '../invalid', 'bad; echo secret']) {
-        await profileName.fill(invalid)
-        assert.equal(await cmd.count(), 0)
-      }
-      await profileName.fill('family')
-      assert.match(
-        await cmd.innerText(),
-        /profile create family &&\nsudo .*--profile family storage pair --label family/,
-      )
-      await setup.getByLabel('Create this profile first').uncheck()
-      assert.doesNotMatch(await cmd.innerText(), /profile create/)
-      assert.match(await cmd.innerText(), /--profile family storage pair/)
-      await profileName.fill('')
-      await setup.getByText('Server and profile').click()
-      await setup.getByLabel('Installation').selectOption('installed')
-      assert.equal(await cmd.innerText(), "habit storage --server '" + server.url + "'")
-      await button('I have a code').click()
-      const wrong = command('Wrong', 'pair', '--server', server.url, '--access', 'read')
-      await setup.getByLabel('Storage peer code').fill(await wrong.wait(/Device code (\S+)/))
-      await button('Review storage peer').click()
-      await setup.getByText(/Use a sync-only storage code/).waitFor()
-      assert.equal(await setup.getByText('Match and approve').count(), 0)
-      wrong.child.kill()
-      await wrong.done
       const initial = command('Homelab', 'storage', '--server', server.url)
-      await setup.getByLabel('Storage peer code').fill(await initial.wait(/Device code (\S+)/))
-      await button('Review storage peer').click()
+      await setup.getByLabel('Device code').fill(await initial.wait(/Device code (\S+)/))
+      await button('Review device').click()
       const verification = await initial.wait(/Compare on both devices: (.+)\nMatch\? Type yes to pair/)
       assert.equal(await setup.locator('code[aria-label="Verification"]').textContent(), verification)
       initial.child.stdin.write('yes\n')
       await button('Match and approve').click()
       const firstId = await initial.wait(/Listening as (\S+)/)
-      await button('Check connection').click()
-      await setup.getByText('Storage is ready').waitFor()
-      await button('View recovery key').click()
-      assert.equal(await setup.locator('code[aria-label="Storage peer ID"]').innerText(), firstId)
+      await setup.waitFor({ state: 'hidden' })
+      await page.locator('.device-row').getByText('Homelab').waitFor()
+      assert.equal(await page.getByText('Device paired and synced').count(), 0)
+      await button('Recovery key').click()
+      assert.equal(await setup.locator('code[aria-label="Backup device ID"]').innerText(), firstId)
       await button('Done').click()
       initial.child.kill()
       await initial.done
-      await page.getByRole('switch').click()
-      await page.locator('input[role=switch]:not(:checked):enabled').waitFor()
       await pair('Laptop', 'log')
       assert.match(await command('Laptop', 'storage').result(1), /sync-only profile/)
       const goal = (target = '3') => [
@@ -201,11 +170,15 @@ test(
         (device: { capabilities: string[] }) => device.capabilities.includes('manage'),
       ).deviceId
       await command('Agent', 'sync', '--peer', ownerId).result()
-      await page.locator('.device-row').filter({ hasText: 'Agent' }).getByText('Sync now').click()
-      await page
-        .getByText(/Up to date|Queued for delivery/)
-        .first()
-        .waitFor()
+      const agentRow = page.locator('.device-row').filter({ hasText: 'Agent' })
+      await browser.setOffline(true)
+      await deviceAction(agentRow, 'Sync now')
+      await agentRow.getByText('Sync failed. Check your connection and try again.').waitFor()
+      assert.equal(await page.getByRole('alert').count(), 1)
+      await browser.setOffline(false)
+      await deviceAction(agentRow, 'Sync now')
+      await agentRow.getByText(/Up to date|Queued for delivery/).waitFor()
+      assert.equal(await agentRow.getByRole('alert').count(), 0)
       await button('Day').click()
       await button('Add one to Morning walk').waitFor()
       await page.getByText('0 of 3', { exact: true }).waitFor()
@@ -215,12 +188,17 @@ test(
       await page.reload()
       await page.getByText('1 of 2', { exact: true }).waitFor()
       await browser.setOffline(false)
+      await button('Settings').click()
+      const homelab = page.locator('.device-row').filter({ hasText: 'Homelab' })
+      await deviceAction(homelab, 'Sync now')
+      await homelab.locator('small').filter({ hasText: 'Syncing…' }).waitFor()
+      assert.equal(await homelab.getByText('Awaiting receipt').count(), 0)
       const storage = command('Homelab', 'storage')
       const id = await storage.wait(/Listening as (\S+)/)
       assert.equal(id, firstId)
-      await button('Settings').click()
-      await page.locator('.device-row').filter({ hasText: 'Homelab' }).getByText('Sync now').click()
-      await page.getByText('Synced with device').waitFor()
+      await homelab.locator('small').filter({ hasText: 'Synced with device' }).waitFor()
+      assert.equal(await homelab.getByText(/Last sync/).count(), 0)
+      assert.equal(await homelab.locator('.sync-message').count(), 0)
       await storage.wait(/Synchronized/)
       await browser.close()
       storage.child.kill()
@@ -259,17 +237,20 @@ test(
       owner.setDefaultTimeout(12000)
       await owner.goto(server.url)
       await owner.getByRole('button', { name: 'Settings' }).click()
-      await owner.getByRole('switch').click()
       await owner.getByRole('button', { name: 'Day', exact: true }).click()
       await owner.getByText('2 of 2 · Done').waitFor()
       await owner.getByRole('button', { name: 'Settings' }).click()
+      await phone.setOffline(true)
       owner.once('dialog', (dialog) => dialog.accept())
-      await owner.locator('.device-row').filter({ hasText: 'Laptop' }).getByText('Revoke').click()
-      await owner.getByText(/Device revoked/).waitFor()
+      await deviceAction(owner.locator('.device-row').filter({ hasText: 'Laptop' }), 'Revoke')
+      const pendingRevocation = owner.getByText(/Device revoked here/)
+      await pendingRevocation.waitFor()
+      await phone.setOffline(false)
+      await pendingRevocation.waitFor({ state: 'hidden' })
       const press = (name: string) => owner.getByRole('button', { name, exact: true }).click()
       await press('Recovery key')
       const recoveryKey = await owner.locator('code[aria-label="Recovery key"]').innerText()
-      assert.equal(await owner.locator('code[aria-label="Storage peer ID"]').innerText(), id)
+      assert.equal(await owner.locator('code[aria-label="Backup device ID"]').innerText(), id)
       await press('Back up now')
       await owner.getByRole('dialog').getByText('Synced with device').waitFor()
       await press('Done')
@@ -296,19 +277,18 @@ test(
       assert.match(await peer('profile', 'list').result(), /\* family/)
       assert.equal(JSON.parse(await peer('storage', 'status').result()).paired, false)
       const family = peer('storage', 'pair', '--server', server.url)
-      await press('Storage peers')
-      await press('I have a code')
-      await owner.getByLabel('Storage peer code').fill(await family.wait(/Device code (\S+)/))
-      await press('Review storage peer')
+      await press('Pair a device')
+      await owner.getByLabel('Device code').fill(await family.wait(/Device code (\S+)/))
+      await press('Review device')
       const comparison = await family.wait(/Compare on both devices: (.+)\nMatch\? Type yes to pair/)
       assert.equal(await owner.getByLabel('Verification').innerText(), comparison)
       family.child.stdin.write('yes\n')
       await press('Match and approve')
       await family.result()
       await restarted.wait(/Serving storage profile family/)
-      await press('Check connection')
-      await owner.getByText('Storage is ready').waitFor()
-      await press('Done')
+      await owner.getByRole('dialog').waitFor({ state: 'hidden' })
+      await deviceAction(owner.locator('.device-row'), 'Sync now')
+      await owner.getByText('Synced with device').waitFor()
       await owner
         .locator('.device-row')
         .getByText(/Last sync/)
@@ -460,20 +440,15 @@ test(
     assert.equal(await a.getByRole('dialog').count(), 1)
     await sheet.getByRole('button', { name: 'Close' }).waitFor()
     await Promise.all(pages.map((p) => click(p, 'Match and approve')))
-    await a.getByText('Device paired and synced').waitFor()
+    await a.getByRole('dialog').waitFor({ state: 'hidden' })
     await b.getByText('Joined and synced').waitFor()
     await click(b, 'Continue to Habit')
     await b.getByText('1 of 1 · Done').waitFor()
     await b.reload()
     await click(b, 'Settings')
     // Disconnect deliberately so both browsers can edit the same original.
-    await Promise.all(pages.map((p) => p.getByText('Sync now', { exact: true }).waitFor()))
-    await Promise.all(
-      pages.map(async (p) => {
-        await p.getByRole('switch').click()
-        await p.locator('input[role=switch]:not(:checked):enabled').waitFor()
-      }),
-    )
+    await Promise.all(pages.map((p) => p.locator('.device-options').waitFor()))
+    await Promise.all(pages.map((p) => p.context().setOffline(true)))
     // Save on the guest last. Its correction should win even against the owner.
     for (const [i, p] of pages.entries()) {
       await click(p, 'Day')
@@ -484,12 +459,13 @@ test(
       await click(p, 'Save changes')
       await click(p, 'Settings')
     }
+    await Promise.all(pages.map((p) => p.context().setOffline(false)))
     // Each sync is independent. Check the inbox after both sends, even if the
     // other device was disconnected when the first one posted.
     for (const p of [a, b, a]) {
-      await click(p, 'Sync now')
+      await deviceAction(p.locator('.device-row'), 'Sync now')
       await p
-        .locator('.sync-message')
+        .locator('.device-row small')
         .filter({ hasText: /Queued for delivery|Up to date/ })
         .first()
         .waitFor()
@@ -553,8 +529,12 @@ test(
     )
     assert.equal(checks[0], checks[1])
     await tabs('Match and approve')
-    await both('Sync now')
-    await tabs('Sync now')
+    await Promise.all(pages.map((p) => p.locator('.device-options').waitFor()))
+    await desktop.locator('.device-options').click()
+    assert.equal(await desktop.getByRole('button', { name: 'Revoke' }).count(), 0)
+    await desktop.keyboard.press('Escape')
+    await desktop.getByText('Sync now').waitFor({ state: 'hidden' })
+    await Promise.all(pages.map((p) => deviceAction(p.locator('.device-row'), 'Sync now')))
     await both('Queued for delivery')
     await tabs('Day')
     await click(desktop, 'Add one to Brush teeth')
@@ -576,7 +556,7 @@ test(
     await phone.reload()
     await both('2 of 2 · Done')
     await tabs('Settings')
-    await both('Sync now')
+    await Promise.all(pages.map((p) => p.locator('.device-options').waitFor()))
   },
 )
 
@@ -634,7 +614,8 @@ test(
     pair.stdin.write('yes\n')
     await click('Match and approve')
     assert.equal((await paired)[0], 0)
-    await page.getByText('Device paired and synced').waitFor()
+    await page.getByRole('dialog').waitFor({ state: 'hidden' })
+    await page.locator('.device-row').first().waitFor()
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [...args, 'serve'] }))
     assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), [
       'habit_create_goal',
