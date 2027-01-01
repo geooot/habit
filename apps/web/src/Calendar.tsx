@@ -140,18 +140,36 @@ export function Calendar(props: CalendarProps) {
     syncScroll()
   }
   onSettled(() => {
+    let frame: number | undefined
+    function flushScroll() {
+      frame = undefined
+      syncScroll()
+    }
+    function onScroll() {
+      if (nativeScroll) syncScroll()
+      else frame ??= requestAnimationFrame(flushScroll)
+    }
+    function removeListeners() {
+      window.removeEventListener('scroll', onScroll)
+      document.removeEventListener('scrollend', syncScroll)
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      frame = undefined
+    }
     function setLayout() {
+      removeListeners()
       nativeScroll = scrollAnimations && singleColumn.matches
       track.classList.toggle('scroll-calendar', nativeScroll)
+      // The native timeline handles the reveal. Update focus and controls after snapping.
+      if (nativeScroll && 'onscrollend' in document) document.addEventListener('scrollend', syncScroll)
+      else window.addEventListener('scroll', onScroll)
       syncScroll()
     }
     setLayout()
     singleColumn.addEventListener('change', setLayout)
     if (!track.closest('[inert]')) scroll(false, false)
-    window.addEventListener('scroll', syncScroll)
     return () => {
       singleColumn.removeEventListener('change', setLayout)
-      window.removeEventListener('scroll', syncScroll)
+      removeListeners()
     }
   })
   createEffect(
