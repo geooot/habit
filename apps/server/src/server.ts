@@ -31,6 +31,7 @@ type Room = {
   peers: WebSocket[]
   timer: NodeJS.Timeout
   exchanged?: boolean
+  matched?: () => void
 }
 
 // Tailscale Serve terminates TLS and preserves Host, including nonstandard
@@ -113,7 +114,7 @@ export async function listen({
     if (request.ws && reply.statusCode >= 400) telemetry?.upgrade(reply.statusCode)
   })
 
-  mailboxes(app, mailboxPath)
+  mailboxes(app, mailboxPath, telemetry)
   app.get('/llms.txt', (request, reply) => {
     const [local, secure] = browserOrigins(request.headers.host, origin)
     if (!local) return reply.code(400).send()
@@ -146,7 +147,10 @@ export async function listen({
     return reply.code(404).send()
   })
 
-  const traffic = websocketTraffic(telemetry, 'signaling')
+  const channels = {
+    pairing: websocketTraffic(telemetry, 'pairing'),
+    recovery: websocketTraffic(telemetry, 'recovery'),
+  }
   const rooms = new Map<string, Room>()
   app.get<{ Params: { id: string } }>(
     '/signal/:id',
@@ -167,9 +171,12 @@ export async function listen({
     (ws, request) => {
       const { id } = request.params
       const current = rooms.get(id)
+      const channel = pairRoom.test(id) ? 'pairing' : 'recovery'
+      const traffic = channels[channel]
       traffic.open(ws)
       const room: Room = current ?? {
-        end: telemetry?.operation('signaling'),
+        end: telemetry?.operation('signaling', channel),
+        matched: channel === 'pairing' ? telemetry?.pairingStarted() : undefined,
         peers: [],
         timer: setTimeout(() => finish(1008, true), roomTtlMs),
       }
@@ -177,7 +184,7 @@ export async function listen({
         if (rooms.get(id) !== room) return
         rooms.delete(id)
         room.end?.(
-          expired ? 'timeout' : code !== 1000 ? 'error' : room.exchanged ? 'success' : 'disconnected',
+          expired ? 'timeout' : code !== 1000 ? 'error' : room.exchanged ? 'exchanged' : 'disconnected',
         )
         clearTimeout(room.timer)
         for (const peer of room.peers) peer.close(code)
@@ -191,13 +198,12 @@ export async function listen({
         traffic.invalid()
         finish(1008)
       }
-      const pairing = pairRoom.test(id)
       let frames = 0
       ws.on('message', (data, binary) => {
         const other = room.peers.find((peer) => peer !== ws)
         if (binary || other?.readyState !== WebSocket.OPEN) return invalid()
         const frame = data.toString()
-        if (pairing) {
+        if (channel === 'pairing') {
           // One ephemeral public key, then opaque authenticated frames. Allow
           // enough queued data for the largest signed directory (1 MiB).
           if (
@@ -211,6 +217,7 @@ export async function listen({
         traffic.send(other, frame)
       })
       if (room.peers.length === 2) {
+        room.matched?.()
         room.timer.refresh()
         for (const peer of room.peers) traffic.send(peer, 'ready')
       }

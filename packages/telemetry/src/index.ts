@@ -1,5 +1,7 @@
 import type { createTelemetry } from './sdk.ts'
 
+export type { MailboxChanges } from './mailbox.ts'
+export type RelayChannel = 'pairing' | 'recovery'
 export type Telemetry = ReturnType<typeof createTelemetry>
 
 export async function startTelemetry(service: 'habit-server' | 'habit-peer') {

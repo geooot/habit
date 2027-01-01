@@ -30,3 +30,25 @@ On `habit-server`, compare the rates of `habit.websocket.messages` and `habit.we
 Counts include complete inbound messages even when Habit rejects them, and outbound messages once the local write succeeds. Bytes include pairing handshakes, encrypted pairing frames and recovery transfers. They exclude framing, ping/pong and TLS. A successful room exchange only records relay activity. Device approval is private to the clients. A successful write doesn't confirm receipt by the peer.
 
 Break down `habit.websocket.errors` by `error.type`. Habit records invalid messages as `protocol` (inbound), failed writes as `delivery` (outbound) and WebSocket library errors as `socket` (direction unknown). One connection failure can cause multiple errors.
+
+## Pairing and recovery
+
+The WebSocket and signaling operation metrics use the fixed `channel` values `pairing` and `recovery`. Storage peers routinely reopen recovery rooms after idle timeouts. Filter to `channel="pairing"` to investigate pairing.
+
+- `habit.pairing.rooms` counts one `started` event per new room and one `matched` event when the second peer joins. A match can fall in a later reporting window than its start.
+- `habit.pairing.wait` measures seconds from the first connection to a match. Unmatched attempts have no wait sample. Compare the p95 with the timeouts in `habit.operation.duration` for `operation="signaling"`.
+- The `exchanged` outcome means the server forwarded at least one frame before the room closed. It cannot establish that the user approved access. Successful GET requests to `/llms.txt` and `/habit.mjs` show guide and CLI usage, including repeat downloads. Neither counts active agents.
+
+## Mailbox delivery
+
+The server observes the SQLite queue at export time. All measurements are service-wide. No account, room, device, code or journal content is included.
+
+| Metric | How to read it |
+| --- | --- |
+| `habit.mailbox.queued` | Encrypted packets awaiting a signed receipt, including backlog present at process startup. One packet can contain several operations. |
+| `habit.mailbox.queued.size` | Total encoded payload bytes in the queue, excluding SQLite overhead. |
+| `habit.mailbox.oldest.age` | Age in seconds of the oldest pending packet, zero when empty. |
+| `habit.mailbox.packets` | Committed packet counts by event. `queued` records insertion and `acknowledged` records a matching signed receipt. `expired` includes dependent packets dropped with an expired stream. `removed` covers revoked or expired memberships. |
+| `habit.mailbox.delivery.duration` | Seconds from enqueue to signed receipt, including time the recipient spent offline. Pending and discarded packets do not contribute. |
+
+Check the oldest age alongside backlog and receipts. A phone can sleep for hours. Steady growth with no acknowledgements or repeated expiry is more concerning. Look at HTTP 507 for capacity or storage trouble and 403 for denied access. Track mailbox 428 directory requests and 409 conflicts separately. The client can retry these, though persistent conflicts deserve investigation. A quiet percentile panel can mean there were no new samples. Check telemetry availability before interpreting missing data.
