@@ -1,3 +1,4 @@
+import { maxPairFrames } from '@habit/client/mail'
 import { mailboxes } from './mailbox.ts'
 import { websocketTraffic } from './websocket.ts'
 import type { Telemetry } from '@habit/telemetry'
@@ -199,10 +200,10 @@ export async function listen({
         const frame = data.toString()
         if (pairing) {
           // One ephemeral public key, then opaque authenticated frames. Allow
-          // enough queued data for the largest signed directory (1 MiB).
+          // enough queued data for the largest signed directory.
           if (
-            ++frames > 129 ||
-            other.bufferedAmount > 2 * 1024 * 1024 ||
+            ++frames > maxPairFrames + 1 ||
+            other.bufferedAmount > maxPairFrames * 16384 ||
             !(frames === 1 ? /^[\w-]{87}$/ : /^[\w-]{22,16384}$/).test(frame)
           )
             return invalid()

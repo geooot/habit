@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium, type Page } from 'playwright-core'
 import { listen } from '../../server/src/server.ts'
-import { openStore } from '../src/store.ts'
+import { openStore, readStore } from '../src/store.ts'
 
 test(
   'offline web check-in survives a restart on the sync-only peer and reaches a separate CLI',
@@ -227,12 +227,14 @@ test(
       await storage.done
       assert.deepEqual(errors, [])
       assert.match(await command('Homelab', 'due').result(1), /encrypted records only/)
+      const laptopId = (await readStore(join(dir, 'Laptop')))!.state.profile.deviceId
       const folder = join(dir, 'Homelab')
       const store = await openStore(folder)
       try {
         const { profile, peer } = store.data!.state
         assert.equal(profile.secret, undefined)
         assert.equal(profile.receiving, undefined)
+        assert.ok(profile.members.some((m) => m.device.deviceId === laptopId))
         assert.ok(!JSON.stringify(peer).includes('Brush teeth'))
         assert.equal((await stat(join(folder, 'profile.blob'))).mode & 0o777, 0o600)
         assert.ok(!(await readFile(join(folder, 'profile.blob'))).includes(profile.accountId))
@@ -342,7 +344,11 @@ test(
       try {
         const { profile } = revoked.data!.state
         assert.equal(profile.epoch, 2)
-        assert.equal(profile.members.filter((m) => m.device.revokedAt).length, 1)
+        // Only readers can open retired signing records. The storage peer
+        // must see the new membership without the revoked laptop.
+        assert.ok(!profile.members.some((m) => m.device.deviceId === laptopId))
+        assert.equal(profile.history, undefined)
+        assert.match(await command('Laptop', 'sync', '--peer', id).result(1), /access denied/)
         assert.equal(profile.secret, undefined)
       } finally {
         revoked.close()

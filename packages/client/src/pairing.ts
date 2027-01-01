@@ -10,7 +10,7 @@ import {
   type JWK,
 } from 'jose'
 import { requireCapability, validateDevice, type Capability, type Device } from '@habit/domain'
-import { protect } from './sealed.ts'
+import { newRecoveryKey, protect, unlock } from './sealed.ts'
 import type { Member, Profile } from './protocol.ts'
 import type { Channel } from './transport.ts'
 
@@ -45,7 +45,13 @@ export type Enrollment = Terms & {
   access: Access
   label: string
 }
+export const maxDirectory = 4 * 1024 * 1024
+// Allow control frames in addition to the encrypted directory chunks.
+export const maxPairFrames = Math.ceil(maxDirectory / 12000) + 16
+export const maxMembers = 128
+
 export type Directory = {
+  archive?: { sealed: string; packages: Record<string, string> }
   recovery?: { signing: JWK; sealed: string }
   accountId: string
   ownerId: string
@@ -54,7 +60,23 @@ export type Directory = {
   members: Member[]
   packages: Record<string, string>
 }
-type Content = Pick<Profile, 'history' | 'secret' | 'timeZone'>
+type Content = Pick<Profile, 'history' | 'secret' | 'timeZone'> & { archiveKey?: string }
+type Archive = { history?: Profile['history']; retired: Member[] }
+
+// Old directories carried the entire cutoff in each encrypted package.
+// Keep new packages separate so legacy readers cannot silently omit history.
+export async function openArchive(directory: Directory, content: Content) {
+  if (!directory.archive && !content.archiveKey) return { history: content.history, retired: [] }
+  if (!directory.archive || !content.archiveKey) throw new Error('Missing membership archive')
+  const archive = await unlock<Archive>(content.archiveKey, 'habit-membership-v1', directory.archive.sealed)
+  for (const { device } of archive.retired) {
+    validateDevice(device)
+    if (!device.revokedAt || device.accountId !== directory.accountId)
+      throw new Error('Invalid retired device')
+  }
+  return archive
+}
+
 function publicKey(key: JWK): JWK {
   if (key.kty !== 'EC' || key.crv !== 'P-256' || !key.x || !key.y) throw new Error('Invalid public key')
   return { kty: key.kty, crv: key.crv, x: key.x, y: key.y }
@@ -112,19 +134,31 @@ async function publish(profile: Profile): Promise<Profile> {
     accountId: profile.accountId,
     revision,
     epoch: profile.epoch,
-    members: profile.members.map((m) => ({ ...m, label: '' })),
+    members: profile.members.filter((m) => !m.device.revokedAt).map((m) => ({ ...m, label: '' })),
     packages: {},
   }
-  for (const m of profile.members) {
+  // Publish one owner-signed, encrypted copy for all readers and recovery.
+  // Retain original grants and signing keys for replay, never receiving keys.
+  const retired = profile.members
+    .filter((m) => m.device.revokedAt)
+    .map(({ device, signing }) => ({ device, signing, label: '' }))
+  const archiveKey = retired.length || profile.history?.length ? newRecoveryKey() : undefined
+  if (archiveKey) {
+    directory.archive = {
+      sealed: await protect(archiveKey, 'habit-membership-v1', { history: profile.history, retired }),
+      packages: {},
+    }
+  }
+  const packages = directory.archive?.packages ?? directory.packages
+  const content: Content = { secret: profile.secret, timeZone: profile.timeZone, archiveKey }
+  for (const m of directory.members) {
     if (
-      m.device.revokedAt ||
       (m.device.expiresAt && Date.parse(m.device.expiresAt) <= Date.now()) ||
       !m.device.capabilities.includes('decrypt')
     )
       continue
     if (!m.receiving) throw new Error('Missing recipient public key')
-    const content: Content = { secret: profile.secret, timeZone: profile.timeZone, history: profile.history }
-    directory.packages[m.device.deviceId] = await new CompactEncrypt(bytes(content))
+    packages[m.device.deviceId] = await new CompactEncrypt(bytes(content))
       .setProtectedHeader({ alg: 'ECDH-ES', enc: 'A256GCM' })
       .encrypt(await importJWK(m.receiving, 'ECDH-ES'))
   }
@@ -137,21 +171,19 @@ async function publish(profile: Profile): Promise<Profile> {
     const proof = await generateKeyPair('ES256', { extractable: true })
     directory.recovery = {
       signing: await exportJWK(proof.publicKey),
-      sealed: await protect(profile.recoveryKey, 'habit-recovery-v1', {
+      sealed: await protect(profile.recoveryKey, archiveKey ? 'habit-recovery-v2' : 'habit-recovery-v1', {
         signing: await exportJWK(proof.privateKey),
         owner: member(profile).signing,
         accountId: profile.accountId,
         ownerId: profile.ownerId,
         epoch: profile.epoch,
         revision,
-        secret: profile.secret,
-        timeZone: profile.timeZone,
-        history: profile.history,
+        ...content,
       }),
     }
   }
   const signed = await sign(profile.signing, 'habit-directory-v1', directory)
-  if (signed.length > 1024 * 1024) throw new Error('Membership history too large')
+  if (signed.length > maxDirectory) throw new Error('Membership history too large')
   return { ...profile, revision, directory: signed }
 }
 
@@ -213,7 +245,8 @@ export async function admit(
       expiresAt: new Date(Date.now() + terms.durationMinutes * 60000).toISOString(),
     }),
   }
-  if (profile.members.length >= 128) throw new Error('Device directory is full.')
+  if (profile.members.filter((m) => !m.device.revokedAt).length >= maxMembers)
+    throw new Error('Device directory is full.')
   const receiving = access === 'sync' ? undefined : publicKey(keys.receiving!)
   const candidate: Member = { device, label, signing: publicKey(keys.signing), receiving }
   return publish({ ...profile, members: [...profile.members, candidate] })
@@ -266,18 +299,26 @@ export async function refresh(profile: Profile, signed: string): Promise<Profile
   const self = active(next, profile.deviceId)
   if (self.signing.x !== profile.signing.x || self.signing.y !== profile.signing.y)
     throw new Error('Wrong device')
+  const packages = directory.archive?.packages ?? directory.packages
   if (!self.device.capabilities.includes('decrypt')) {
-    if (directory.packages[profile.deviceId]) throw new Error('Unexpected key package')
+    if (packages[profile.deviceId]) throw new Error('Unexpected key package')
     return { ...next, receiving: undefined, secret: undefined, timeZone: undefined, history: undefined }
   }
   if (!profile.receiving) throw new Error('No content identity')
   const { plaintext } = await compactDecrypt(
-    directory.packages[profile.deviceId],
+    packages[profile.deviceId],
     await importJWK(profile.receiving, 'ECDH-ES'),
     { keyManagementAlgorithms: ['ECDH-ES'], contentEncryptionAlgorithms: ['A256GCM'] },
   )
   const content: Content = JSON.parse(decoder.decode(plaintext))
-  return { ...next, secret: content.secret, history: content.history, timeZone: content.timeZone }
+  const { history, retired } = await openArchive(directory, content)
+  return {
+    ...next,
+    members: [...members, ...retired],
+    secret: content.secret,
+    history,
+    timeZone: content.timeZone,
+  }
 }
 
 export function pairingCode() {
@@ -306,7 +347,7 @@ export async function pairingRoom(code: string) {
   )
 }
 async function sendText(link: Channel, value: string) {
-  if (!value || value.length > 1024 * 1024) throw new Error('Invalid membership length')
+  if (!value || value.length > maxDirectory) throw new Error('Invalid membership length')
   for (let i = 0; i < value.length; i += 12000) await link.send(value.slice(i, i + 12000))
   await link.send('end.')
 }
@@ -315,7 +356,7 @@ async function receiveText(link: Channel) {
   for (;;) {
     const data = await link.receive()
     if (data === 'end.') return value
-    if (!data || value.length + data.length > 1024 * 1024) throw new Error('Invalid membership length')
+    if (!data || value.length + data.length > maxDirectory) throw new Error('Invalid membership length')
     value += data
   }
 }
@@ -328,6 +369,7 @@ type Sponsor = {
   binding: string
 }
 type Request = Terms & {
+  membershipArchive?: boolean
   agentProof?: boolean
   keys: PublicKeys
   label: string
@@ -421,6 +463,11 @@ export async function approve(
   )
     throw new Error('Invalid joining device')
   validateTerms(request)
+  if (
+    request.membershipArchive !== true &&
+    (profile.history?.length || profile.members.some((m) => m.device.revokedAt))
+  )
+    throw new Error('Update Habit on the joining device before pairing with this account.')
   const proof = request.kind === 'agent' ? await agentProof(link, code, sponsor, request, 'owner') : undefined
   await proof?.verify()
   const terms = await compare(sponsor, request, review)
@@ -449,6 +496,7 @@ export async function join(
   if (keys.kind === 'agent' && (!code || sponsor.agentProof !== true))
     throw new Error('Update and reopen Habit before pairing an agent.')
   const request: Request = {
+    membershipArchive: true,
     agentProof: keys.kind === 'agent' ? true : undefined,
     keys: keys.public,
     kind: keys.kind,

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test": "node --conditions=browser --conditions=development --test test/*.test.ts",
     "dev": "vite",
     "test:offline": "node --test --test-concurrency=1 test/offline.ts test/metrics.ts",
     "build": "vite build && node cache.ts",

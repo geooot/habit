@@ -118,6 +118,13 @@ export function peerVector(peer: PeerState) {
   )
 }
 
+export function coversVector(received: string, expected: string) {
+  const clocks = Y.decodeStateVector(base64url.decode(received))
+  for (const [id, clock] of Y.decodeStateVector(base64url.decode(expected)))
+    if ((clocks.get(id) ?? 0) < clock) return false
+  return true
+}
+
 export function missingUpdates(peer: PeerState, received?: string, queued?: string) {
   const clocks = new Map<number, number>()
   for (const vector of [received, queued]) {
@@ -140,12 +147,18 @@ export function missingUpdates(peer: PeerState, received?: string, queued?: stri
   return Y.parseUpdateMeta(delta).to.size ? base64url.encode(delta) : ''
 }
 
+export class InvalidDelta extends Error {}
+
 export function receiveUpdate(peer: PeerState, accountId: string, update: string) {
   if (!update) return peer
   const doc = openPeer(peer, accountId)
   const vector = checkpoint(doc)
   const count = messages(doc).length
-  apply(doc, base64url.decode(update))
+  try {
+    apply(doc, base64url.decode(update))
+  } catch (cause) {
+    throw new InvalidDelta('Cannot apply incoming journal update', { cause })
+  }
   return messages(doc).length === count ? peer : appendPeer(doc, accountId, peer, vector)
 }
 
